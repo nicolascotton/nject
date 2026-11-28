@@ -1,24 +1,20 @@
 [package]
 name = "nject-macro"
-version = "0.6.0"
-edition = "2024"
 description = "Zero cost dependency injection macros"
-rust-version = "1.85"
-homepage = "https://github.com/nicolascotton/nject"
 keywords = ["dependency", "injection", "dependency-injection", "ioc", "macro"]
-license = "MIT"
-readme = "./README.md"
-repository = "https://github.com/nicolascotton/nject"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 proc-macro = true
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [dependencies]
-syn = { version = "3", features = ["full"] }
-quote = "1"
-proc-macro2 = "1"
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
 
 [dev-dependencies]
-nject = { path = "../nject" }
+nject.workspace = true

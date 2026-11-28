@@ -1,10 +1,8 @@
 [package]
 name = "leptos-example"
-version = "0.1.0"
-edition = "2024"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+edition.workspace = true
+publish = false
 
 [dependencies]
-leptos = "0.8"
-nject = { path = "../../nject" }
+leptos.workspace = true
+nject.workspace = true
