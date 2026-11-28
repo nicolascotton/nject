@@ -41,7 +41,7 @@ struct ModuleProvider(#[import] Module, #[import] ModuleDyn);
 
 #[injectable]
 #[provider]
-struct MultiProvider(#[import] crate::MultiExportModule);
+struct MultiProvider(#[import] MultiExportModule);
 
 #[bench]
 fn by_ref_from_module(b: &mut Bencher) {
