@@ -139,13 +139,30 @@ pub trait Iterable<'prov, T> {
 }
 
 /// For internal purposes only. Should not be used.
+/// Associates a module type (whatever its generic args) to a unique marker type.
+#[doc(hidden)]
+pub trait ModuleFamily {
+    type Family;
+}
+
+/// For internal purposes only. Should not be used.
+/// Like [`Import`], but keyed by the module family: a provider imports at most one module
+/// of a given family, which lets the associated `Module` type determine the module's
+/// generic args.
+#[doc(hidden)]
+pub trait ImportFamily<Family> {
+    type Module;
+    fn reference(&self) -> &Self::Module;
+}
+
+/// For internal purposes only. Should not be used.
 /// Orchestrates chaining through module macros, accumulating exports.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __nject_next {
     // Recursive case: more modules to process
     (
-        next = [($next_macro:path, [$($next_field:tt)*], [$($next_args:tt)*]) $(, ($($remaining:tt)*))*],
+        next = [($next_macro:path, [$($next_field:tt)*], [$($next_ty:tt)*], [$($next_args:tt)*]) $(, ($($remaining:tt)*))*],
         exports = [$($exports:tt)*],
         $($provider_info:tt)*
     ) => {
@@ -153,6 +170,7 @@ macro_rules! __nject_next {
             @nject_collect
             next = [$(($($remaining)*)),*],
             field = [$($next_field)*],
+            module_ty = [$($next_ty)*],
             module_args = [$($next_args)*],
             exports = [$($exports)*],
             $($provider_info)*

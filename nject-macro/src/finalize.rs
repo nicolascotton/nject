@@ -36,9 +36,10 @@ fn parse_named_bracketed_entries<T: Parse>(input: ParseStream, name: &str) -> sy
     Ok(entries)
 }
 
-/// A single export entry: `{ field = [field_tokens], ty = [type_tokens] }`
+/// A single export entry: `{ field = [field_tokens], module = [module_type], ty = [type_tokens] }`
 struct ExportEntry {
     field: TokenStream2,
+    module: TokenStream2,
     ty: TokenStream2,
 }
 
@@ -49,10 +50,12 @@ impl Parse for ExportEntry {
 
         let field = parse_named_bracketed_tokens(&content, "field")?;
         content.parse::<Token![,]>()?;
+        let module = parse_named_bracketed_tokens(&content, "module")?;
+        content.parse::<Token![,]>()?;
         let ty = parse_named_bracketed_tokens(&content, "ty")?;
         let _ = content.parse::<Token![,]>();
 
-        Ok(ExportEntry { field, ty })
+        Ok(ExportEntry { field, module, ty })
     }
 }
 
@@ -112,10 +115,14 @@ fn gen_provider_impl(
 ) -> TokenStream2 {
     let ty = &entry.ty;
     let field = &entry.field;
+    let module = &entry.module;
+    let where_clause = with_trailing_comma(where_clause);
 
+    // Bounding on the module impl defers its requirements (e.g. `'prov: 'module_lifetime`)
+    // to the call site instead of requiring them for every `'prov`.
     quote! {
         impl<'prov, #provider_generics> nject::Provider<'prov, #ty> for #provider_type
-            where #where_clause
+            where #where_clause #module: nject::RefInjectable<'prov, #ty, #provider_type>
         {
             #[inline]
             fn provide(&'prov self) -> #ty {
@@ -160,10 +167,18 @@ fn gen_iterable_impl(
     fields_prefix: &TokenStream2,
 ) -> TokenStream2 {
     let iter_match_arms_with_subindex = gen_iter_match_arms(entries, provider_type, fields_prefix);
+    let where_clause = with_trailing_comma(where_clause);
+    let module_bounds = entries
+        .iter()
+        .map(|(_, entry)| {
+            let module = &entry.module;
+            quote! { #module: nject::RefIterable<'prov, #ty, #provider_type>, }
+        })
+        .collect::<Vec<_>>();
 
     quote! {
         impl<'prov, #provider_generics> nject::Iterable<'prov, #ty> for #provider_type
-            where #where_clause
+            where #where_clause #(#module_bounds)*
         {
             #[inline]
             fn iter(&'prov self) -> impl Iterator<Item = #ty> {
@@ -171,7 +186,9 @@ fn gen_iterable_impl(
                     provider: &'prov #provider_type,
                     index: usize,
                 }
-                impl<'prov, #provider_generics> Iterator for NjectIterator<'prov, #provider_generics> {
+                impl<'prov, #provider_generics> Iterator for NjectIterator<'prov, #provider_generics>
+                    where #where_clause #(#module_bounds)*
+                {
                     type Item = #ty;
 
                     fn next(&mut self) -> Option<Self::Item> {
@@ -191,6 +208,14 @@ fn gen_iterable_impl(
                 }
             }
         }
+    }
+}
+
+fn with_trailing_comma(tokens: &TokenStream2) -> TokenStream2 {
+    match tokens.clone().into_iter().last() {
+        None => quote! {},
+        Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == ',' => tokens.clone(),
+        Some(_) => quote! { #tokens, },
     }
 }
 
