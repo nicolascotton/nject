@@ -208,6 +208,23 @@ fn provide_with_generic_module_with_public_exports_should_substitute_its_generic
 }
 
 #[test]
+fn provide_with_generic_module_with_params_named_like_paths_or_assoc_types_should_only_substitute_params()
+ {
+    // Given
+    #[injectable]
+    #[provider]
+    #[provide(i32, 5)]
+    struct Provider(#[import] sub::ShadowingModule<i32, u8>);
+    let provider: Provider = init!();
+    // When
+    let iter = provider.provide::<Box<dyn Iterator<Item = i32>>>();
+    let option = provider.provide::<Option<u8>>();
+    // Then
+    assert_eq!(iter.collect::<Vec<_>>(), vec![5]);
+    assert_eq!(option, Some(0));
+}
+
+#[test]
 fn provide_with_same_generic_module_imported_twice_should_export_both_instantiations() {
     // Given
     #[injectable]
@@ -386,6 +403,19 @@ mod sub {
         pub fn new(value: &'a str) -> Self {
             Self(value, [T::default(); N])
         }
+    }
+
+    /// Generic params named like an associated type (`Item`) and a path segment (`Option`).
+    #[injectable]
+    #[module]
+    #[export(
+        std::boxed::Box<dyn core::iter::Iterator<Item = Item>>,
+        |x: Item| std::boxed::Box::new(core::iter::once(x))
+    )]
+    #[export(core::option::Option<Option>, core::option::Option::Some(Option::default()))]
+    pub struct ShadowingModule<Item: 'static, Option: Default> {
+        #[inject(core::marker::PhantomData)]
+        marker: core::marker::PhantomData<(Item, Option)>,
     }
 
     #[derive(PartialEq, Debug)]
