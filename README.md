@@ -286,8 +286,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Internal dependencies can only be exported by a single module.
-1. Generic parameters are not supported on modules.
+1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
 
 ### Use modules to export public dependencies
 ```rust
@@ -335,7 +334,7 @@ mod sub {
 #[provider]
 struct Provider {
     #[import]
-    // To import module public exports, use the absolute path to its definition.
+    // Modules can be imported through any path, including `use` aliases and re-exports.
     sub_mod: crate::sub::Module,
 }
 
@@ -344,10 +343,40 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
-#### Limitations
-1. Generic parameters are not supported on modules.
-1. Module name must be unique within the same crate.
-1. Importing a re-exported module from an external crate is not supported. The module must be imported directly from the crate where it is defined.
+### Use generic modules
+```rust
+use nject::{init, injectable, provider};
+
+mod sub {
+    use nject::{injectable, module};
+
+    #[injectable]
+    struct Repeat(#[inject(3)] usize); // Not visible outside of module.
+
+    #[injectable]
+    #[module]
+    // Generic parameters can be used in public exports.
+    #[export(std::vec::Vec<T>, |x: T| vec![x; self.repeat.0])]
+    pub struct Module<T: Clone> {
+        // Internal exports don't need to use the generic parameters. When they don't,
+        // the module can only be imported once per provider (scopes included).
+        #[export]
+        repeat: Repeat,
+        #[inject(core::marker::PhantomData)]
+        marker: core::marker::PhantomData<T>,
+    }
+}
+
+#[injectable]
+#[provider]
+#[provide(i32, 7)]
+struct Provider(#[import] crate::sub::Module<i32>);
+
+fn main() {
+    let provider: Provider = init!();
+    assert_eq!(provider.provide::<Vec<i32>>(), vec![7, 7, 7]);
+}
+```
 
 ### Use modules to export multiple implementations for a public type
 ```rust
@@ -421,9 +450,6 @@ fn main() {
     assert_eq!(greeter.greet(), "Two");
 }
 ```
-#### Limitations
-Same as [module public exports](#limitations-1)
-
 ### Use scopes to scope dependencies
 ```rust
 use nject::{init, injectable, module, provider};
