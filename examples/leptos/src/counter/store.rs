@@ -2,7 +2,7 @@ use crate::Provider;
 use leptos::prelude::*;
 use nject::inject;
 
-#[inject({ 
+#[inject({
 	let (read, write) = signal(0);
 	Self { read, write }
 })]
