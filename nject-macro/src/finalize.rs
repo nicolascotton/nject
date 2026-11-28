@@ -217,6 +217,7 @@ fn gen_iterable_impl(
                 {
                     type Item = #ty;
 
+                    #[inline]
                     fn next(&mut self) -> Option<Self::Item> {
                         let result = match self.index {
                             #(#iter_match_arms_with_subindex)*
