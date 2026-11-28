@@ -1,8 +1,12 @@
 mod counter;
 pub use counter::*;
 use nject::{init, injectable, provider};
+use std::cell::OnceCell;
 
-const PROVIDER: *mut Provider = std::ptr::null_mut();
+thread_local! {
+    /// The provider shared by the application, leaked to live for the whole program.
+    static PROVIDER: OnceCell<&'static Provider> = const { OnceCell::new() };
+}
 
 #[injectable]
 #[provider]
@@ -12,18 +16,23 @@ pub struct Provider {
 }
 
 impl Provider {
-    /// Initialize the Provider in static const PROVIDER.
+    /// Initialize the shared provider. Must be called once, before any injection.
     pub fn init() {
-        let prov: Provider = init!();
-        unsafe { std::ptr::swap(PROVIDER, Box::leak(Box::from(prov))) };
+        let provider: &'static Provider = Box::leak(Box::new(init!()));
+        PROVIDER.with(|cell| {
+            if cell.set(provider).is_err() {
+                panic!("Provider already initialized");
+            }
+        });
     }
 
-    /// Injects types providable by static PROVIDER.
-    /// The PROVIDER must be initialized before calling inject.
-    pub fn inject<'prov, T>() -> T
+    /// Injects types providable by the shared provider.
+    /// The provider must be initialized before calling inject.
+    pub fn inject<T>() -> T
     where
-        Provider: nject::Provider<'prov, T>,
+        Provider: nject::Provider<'static, T>,
     {
-        unsafe { (*PROVIDER).provide() }
+        let provider = PROVIDER.with(|cell| *cell.get().expect("Provider not initialized"));
+        provider.provide()
     }
 }
