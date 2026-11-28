@@ -25,8 +25,10 @@ fn provide_with_renamed_external_module_should_export_its_members_correctly() {
     let provider: Provider = init!();
     // When
     let value = provider.provide::<u16>();
+    let token = provider.provide::<nject_test_external::api::Token>();
     // Then
     assert_eq!(value, 2);
+    assert_eq!(token, nject_test_external::api::Token(3));
 }
 
 #[test]

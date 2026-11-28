@@ -36,11 +36,23 @@ fn parse_named_bracketed_entries<T: Parse>(input: ParseStream, name: &str) -> sy
     Ok(entries)
 }
 
-/// A single export entry: `{ field = [field_tokens], module = [module_type], ty = [type_tokens] }`
+/// A single export entry: `{ field = [...], module = [...], index = [...], key = [...] }`
+///
+/// The exported type is `<module as nject::Export<'prov, index, Provider>>::Ty`, resolved in the module's
+/// scope. `key` is its written type, used to merge the exports of the same type.
 struct ExportEntry {
     field: TokenStream2,
     module: TokenStream2,
-    ty: TokenStream2,
+    index: TokenStream2,
+    key: TokenStream2,
+}
+
+impl ExportEntry {
+    fn ty(&self, provider_type: &TokenStream2) -> TokenStream2 {
+        let module = &self.module;
+        let index = &self.index;
+        quote! { <#module as nject::Export<'prov, #index, #provider_type>>::Ty }
+    }
 }
 
 impl Parse for ExportEntry {
@@ -52,10 +64,17 @@ impl Parse for ExportEntry {
         content.parse::<Token![,]>()?;
         let module = parse_named_bracketed_tokens(&content, "module")?;
         content.parse::<Token![,]>()?;
-        let ty = parse_named_bracketed_tokens(&content, "ty")?;
+        let index = parse_named_bracketed_tokens(&content, "index")?;
+        content.parse::<Token![,]>()?;
+        let key = parse_named_bracketed_tokens(&content, "key")?;
         let _ = content.parse::<Token![,]>();
 
-        Ok(ExportEntry { field, module, ty })
+        Ok(ExportEntry {
+            field,
+            module,
+            index,
+            key,
+        })
     }
 }
 
@@ -63,7 +82,7 @@ impl Parse for ExportEntry {
 ///
 /// ```text
 /// exports = [
-///     { field = [...], ty = [...] }
+///     { field = [...], module = [...], index = [...], key = [...] }
 ///     ...
 /// ],
 /// provider_generics = [...],
@@ -113,7 +132,7 @@ fn gen_provider_impl(
     where_clause: &TokenStream2,
     fields_prefix: &TokenStream2,
 ) -> TokenStream2 {
-    let ty = &entry.ty;
+    let ty = entry.ty(provider_type);
     let field = &entry.field;
     let module = &entry.module;
     let where_clause = with_trailing_comma(where_clause);
@@ -134,6 +153,7 @@ fn gen_provider_impl(
 
 fn gen_iter_match_arms(
     entries: &[&(usize, &ExportEntry)],
+    ty: &TokenStream2,
     provider_type: &TokenStream2,
     fields_prefix: &TokenStream2,
 ) -> Vec<TokenStream2> {
@@ -144,15 +164,19 @@ fn gen_iter_match_arms(
         .enumerate()
         .map(|(iter_index, (_, entry))| {
             let entry_field = &entry.field;
-            let entry_ty = &entry.ty;
+            let entry_ty = entry.ty(provider_type);
             let field_key = entry_field.to_string();
             let sub_index = *field_counters.get(&field_key).unwrap_or(&0);
             field_counters.insert(field_key, sub_index + 1);
             let sub_index_lit =
                 syn::LitInt::new(&sub_index.to_string(), proc_macro2::Span::call_site());
 
+            // Merged exports must resolve to the same type: `into_same` is the identity, but only
+            // compiles when the entry's type is the iterated type.
             quote! {
-                #iter_index => nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit),
+                #iter_index => nject::SameExport::<#ty>::into_same(
+                    nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
+                ),
             }
         })
         .collect()
@@ -166,13 +190,15 @@ fn gen_iterable_impl(
     where_clause: &TokenStream2,
     fields_prefix: &TokenStream2,
 ) -> TokenStream2 {
-    let iter_match_arms_with_subindex = gen_iter_match_arms(entries, provider_type, fields_prefix);
+    let iter_match_arms_with_subindex =
+        gen_iter_match_arms(entries, ty, provider_type, fields_prefix);
     let where_clause = with_trailing_comma(where_clause);
     let module_bounds = entries
         .iter()
         .map(|(_, entry)| {
             let module = &entry.module;
-            quote! { #module: nject::RefIterable<'prov, #ty, #provider_type>, }
+            let entry_ty = entry.ty(provider_type);
+            quote! { #module: nject::RefIterable<'prov, #entry_ty, #provider_type>, }
         })
         .collect::<Vec<_>>();
 
@@ -231,16 +257,17 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
     let where_clause = &input.where_clause;
     let fields_prefix = &input.fields_prefix;
 
-    // Group exports by type (string representation for grouping)
+    // Merge exports of the same written type (with the import's generic args).
     let exports_with_index: Vec<(usize, &ExportEntry)> = input.exports.iter().enumerate().collect();
 
-    let grouped = group_by(exports_with_index.iter(), |(_, e)| e.ty.to_string());
+    let grouped = group_by(exports_with_index.iter(), |(_, e)| e.key.to_string());
 
     let mut outputs = Vec::new();
 
     for entries in grouped.values() {
+        let (_, first_entry) = entries.first().unwrap();
         let (_, last_entry) = entries.last().unwrap();
-        let ty = &last_entry.ty;
+        let ty = first_entry.ty(provider_type);
 
         // Generate Provider<T> impl - last field wins
         outputs.push(gen_provider_impl(
@@ -254,7 +281,7 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
         // Generate Iterable<T> for all exported types
         outputs.push(gen_iterable_impl(
             entries,
-            ty,
+            &ty,
             provider_generics,
             provider_type,
             where_clause,

@@ -139,6 +139,73 @@ pub trait Iterable<'prov, T> {
 }
 
 /// For internal purposes only. Should not be used.
+/// The `N`-th type exported on a module struct. The type is written in the module's scope,
+/// so providers can name it through the module type, whatever the path used to import it.
+///
+/// `Provider` is the importing provider. It does not change the exported type, but makes the
+/// trait reference local to the provider's crate: without a local type, coherence cannot rely
+/// on impls from other crates and would consider the exports of imported modules as
+/// overlapping with the provider's blanket impl.
+#[doc(hidden)]
+pub trait Export<'prov, const N: usize, Provider> {
+    type Ty;
+}
+
+/// For internal purposes only. Should not be used.
+/// Implemented only when `Self` and `Other` are the same type. Exports from different
+/// modules sharing the same written type are merged, so they must resolve to the same type.
+/// ```compile_fail,E0277
+/// use nject::{init, injectable, provider};
+///
+/// mod one {
+///     use nject::{injectable, module};
+///     pub trait Greeter {}
+///     #[injectable]
+///     struct One;
+///     impl Greeter for One {}
+///     #[injectable]
+///     #[module]
+///     #[export(&'prov dyn Greeter, &self.0)]
+///     pub struct OneModule(One);
+/// }
+///
+/// mod two {
+///     use nject::{injectable, module};
+///     pub trait Greeter {} // A different trait, written the same way.
+///     #[injectable]
+///     struct Two;
+///     impl Greeter for Two {}
+///     #[injectable]
+///     #[module]
+///     #[export(&'prov dyn Greeter, &self.0)]
+///     pub struct TwoModule(Two);
+/// }
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider(#[import] one::OneModule, #[import] two::TwoModule);
+///
+/// let provider: Provider = init!();
+/// let _ = provider.iter::<&dyn one::Greeter>().count();
+/// ```
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "modules export different types under the same written type",
+    label = "`{Self}` is not the same type as `{Other}`",
+    note = "exports with the same written type are merged for `provide` and `iter`, so they must resolve to the same type in every module"
+)]
+pub trait SameExport<Other> {
+    fn into_same(self) -> Other;
+}
+
+impl<T> SameExport<T> for T {
+    #[inline(always)]
+    fn into_same(self) -> T {
+        self
+    }
+}
+
+/// For internal purposes only. Should not be used.
 /// Associates a module type (whatever its generic args) to a unique marker type.
 #[doc(hidden)]
 pub trait ModuleFamily {

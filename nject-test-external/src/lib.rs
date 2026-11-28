@@ -19,9 +19,9 @@ mod greeting {
 
     #[injectable]
     #[module]
-    // `crate::` resolves to this crate, even when imported from another one.
-    #[export(&'prov dyn crate::Greeter, &self.greeter)]
-    #[export(std::vec::Vec<T>, std::vec::Vec::new())]
+    // Relative paths, resolved here even when imported from another crate.
+    #[export(&'prov dyn Greeter, &self.greeter)]
+    #[export(Vec<T>, Vec::new())]
     pub struct Module<T> {
         greeter: HiddenGreeter,
         #[inject(core::marker::PhantomData)]
@@ -35,8 +35,17 @@ mod config {
     #[injectable]
     #[module]
     #[export(u16, 2)]
+    // `crate::Token` is a private import: it is only valid in this crate.
+    #[export(crate::Token, crate::Token(3))]
     pub struct Module;
 }
+
+mod token {
+    #[derive(Debug, PartialEq)]
+    pub struct Token(pub u8);
+}
+
+use token::Token;
 
 mod internal {
     use nject::{injectable, module};
@@ -69,4 +78,5 @@ pub use internal::InternalDep;
 pub mod api {
     pub use crate::config::Module as ConfigModule;
     pub use crate::internal::InternalModule;
+    pub use crate::token::Token;
 }
