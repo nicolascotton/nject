@@ -85,7 +85,7 @@ pub trait Injectable<'prov, Injecty, Provider> {
 ///
 /// #[injectable]
 /// #[provider]
-/// struct Provider(#[import] crate::sub::SubModule);
+/// struct Provider(#[import] sub::SubModule);
 ///
 /// fn main() {
 ///     let provider: Provider = init!();
