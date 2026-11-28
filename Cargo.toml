@@ -1,12 +1,33 @@
 [workspace]
+# Not "3": it resolves the whole workspace for the lowest `rust-version` (nject's MSRV),
+# which would hold the examples back to old releases of their dependencies.
 resolver = "2"
-default-members = [
-    'nject',
-    'nject-macro'
-]
-members = [
-    'nject',
-    'nject-macro',
-    'nject-test-external',
-    'examples/*'
-]
+members = ["nject", "nject-macro", "nject-test-external", "examples/*"]
+default-members = ["nject", "nject-macro"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/nicolascotton/nject"
+
+[workspace.dependencies]
+nject = { path = "nject" }
+# Must match `nject`'s version exactly: both crates share internal macros.
+nject-macro = { path = "nject-macro", version = "=0.6.0" }
+nject-test-external = { path = "nject-test-external" }
+
+# nject-macro
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["full"] }
+
+# Examples
+actix-web = "4"
+axum = "0.8"
+leptos = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+tokio = { version = "1", features = ["full"] }

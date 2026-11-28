@@ -1,12 +1,10 @@
 [package]
 name = "actix-example"
-version = "0.1.0"
-edition = "2024"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+edition.workspace = true
+publish = false
 
 [dependencies]
-actix-web = "4"
-nject = { path = "../../nject" }
-serde = { version = "1", features = ["derive"] }
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
+actix-web.workspace = true
+nject.workspace = true
+serde.workspace = true
+sqlx.workspace = true
