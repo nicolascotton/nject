@@ -194,8 +194,8 @@ fn substitute_in_path_segment(segment: &mut PathSegment, from: &str, to: &str) {
             }
         }
         syn::PathArguments::Parenthesized(p) => {
-            for ty in &mut p.inputs {
-                substitute_in_type(ty, from, to)
+            for arg in &mut p.inputs {
+                substitute_in_type(&mut arg.ty, from, to)
             }
         }
     };
