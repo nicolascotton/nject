@@ -11,9 +11,6 @@ use syn::{
     spanned::Spanned,
 };
 
-pub const NJECT_MODULE_MACRO_PREFIX: &str = "__absolute_path_required_for_nject_module_";
-pub const NJECT_MODULE_MACRO_LOCAL_PREFIX: &str = "__local_nject_module_";
-
 pub struct DeriveInput(syn::DeriveInput);
 
 impl Deref for DeriveInput {
@@ -161,6 +158,14 @@ pub fn substitute_in_type(ty: &mut Type, from: &str, to: &str) {
     match ty {
         Type::Path(p) => substitute_in_path(&mut p.path, from, to),
         Type::Reference(r) => substitute_in_type(&mut r.elem, from, to),
+        Type::Array(a) => substitute_in_type(&mut a.elem, from, to),
+        Type::Slice(s) => substitute_in_type(&mut s.elem, from, to),
+        Type::Paren(p) => substitute_in_type(&mut p.elem, from, to),
+        Type::Tuple(t) => {
+            for elem in &mut t.elems {
+                substitute_in_type(elem, from, to)
+            }
+        }
         Type::TraitObject(t) => {
             for bound in &mut t.bounds {
                 if let syn::TypeParamBound::Trait(t) = bound {

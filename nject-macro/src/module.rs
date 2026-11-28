@@ -1,7 +1,4 @@
-use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, NJECT_MODULE_MACRO_LOCAL_PREFIX,
-    NJECT_MODULE_MACRO_PREFIX, collection::group_by, error,
-};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -148,7 +145,28 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             }
         });
 
-    let export_outputs = export_attr_indexes.iter().map(|(i, attrs)| {
+    // Type and const params must appear in an impl's trait ref or self type (E0207).
+    // A field export whose type does not mention all of them is resolved through
+    // `nject::ImportFamily`, whose associated `Module` type constrains the params.
+    let constrained_param_names = generic_params
+        .iter()
+        .filter_map(|p| match p {
+            GenericParam::Type(t) => Some(t.ident.to_string()),
+            GenericParam::Const(c) => Some(c.ident.to_string()),
+            GenericParam::Lifetime(_) => None,
+        })
+        .collect::<Vec<_>>();
+    let type_param_idents = generic_params
+        .iter()
+        .filter_map(|p| match p {
+            GenericParam::Type(t) => Some(&t.ident),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let family_ident = format_ident!("__NjectModuleFamily{}", ident);
+    let mut needs_family = false;
+
+    let export_outputs = export_attr_indexes.iter().flat_map(|(i, attrs)| {
         let field = fields[*i];
         let ref_prefix = if let Type::Reference(r) = &field.ty {
             let lifetime = &r.lifetime;
@@ -165,7 +183,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     		Some(i) => quote!{ #i },
     		None => quote!{ #index },
     	};
-        let outputs = inputs.map(|input| {
+        let outputs = inputs.map(|input| -> (TokenStream2, bool) {
             let ty = match &input {
                 ExportFieldInput::None =>  match &field.ty {
                     Type::Reference(r) => {
@@ -187,6 +205,23 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 ExportFieldInput::TypeExpr(t, _, _) => quote! { #t },
             };
 
+            let use_family = constrained_param_names
+                .iter()
+                .any(|name| !mentions_ident(&ty, name));
+            let (provider_bound, module_ref) = if use_family {
+                (
+                    quote! {
+                        NjectProvider: nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
+                        #(#type_param_idents: 'prov,)*
+                    },
+                    quote! { nject::ImportFamily::<#family_ident>::reference(provider) },
+                )
+            } else {
+                (
+                    quote! { NjectProvider: nject::Import<#ident<#(#generic_keys),*>>, },
+                    quote! { nject::Import::<#ident<#(#generic_keys),*>>::reference(provider) },
+                )
+            };
             let body = match &input {
                 ExportFieldInput::TypeExpr(_, i, e) => {
                     let ref_prefix = match & field.ty {
@@ -194,33 +229,59 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                         _ => quote!{&},
                     };
                     quote!{
-                        let #i = #ref_prefix provider.reference(). #field_key;
+                        let #i = #ref_prefix #module_ref. #field_key;
                         #e
                     }
                 },
-                _ => quote!{ & provider.reference(). #field_key }
+                _ => quote!{ & #module_ref. #field_key }
             };
-            quote! {
+            let output = quote! {
                 #[allow(non_local_definitions)]
                 impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, #ty, NjectProvider> for #ty
                     where
                         #prov_lifetimes
-                        NjectProvider: nject::Import<#ident<#(#generic_keys),*>>, #where_predicates
+                        #provider_bound #where_predicates
                 {
                     #[inline]
                     fn inject(provider: &'prov NjectProvider) -> #ty {
                         #body
                     }
                 }
-            }
+            };
+            (output, use_family)
         });
-        quote!{
-            #(#outputs)*
+        outputs.collect::<Vec<_>>()
+    })
+    .map(|(output, use_family)| {
+        needs_family |= use_family;
+        output
+    })
+    .collect::<Vec<_>>();
+
+    let family_output = if needs_family {
+        let vis = &input.vis;
+        quote! {
+            #[doc(hidden)]
+            #vis struct #family_ident;
+
+            impl<#(#generic_params),*> nject::ModuleFamily for #ident<#(#generic_keys),*>
+                where #where_predicates
+            {
+                type Family = #family_ident;
+            }
         }
-    });
+    } else {
+        quote! {}
+    };
 
     // Generate the macro_rules! for this module
-    let module_macro_output = gen_module_macro(ident, &generic_params, &struct_type_exports);
+    let module_macro_output = gen_module_macro(
+        &input,
+        ident,
+        &generic_params,
+        &struct_type_exports,
+        needs_family,
+    );
 
     let output = quote! {
         #[derive(nject::ModuleHelperAttr)]
@@ -228,71 +289,137 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         #input
         #(#struct_export_outputs)*
         #(#export_outputs)*
+        #family_output
         #module_macro_output
     };
     Ok(output.into())
 }
 
-/// Generate the `#[macro_export] macro_rules! __nject_module_{Ident}` macro
-/// that participates in the chaining protocol.
+/// Whether the token stream contains the given identifier (at any depth).
+fn mentions_ident(ts: &TokenStream2, name: &str) -> bool {
+    ts.clone().into_iter().any(|tt| match tt {
+        proc_macro2::TokenTree::Ident(i) => i == name,
+        proc_macro2::TokenTree::Group(g) => mentions_ident(&g.stream(), name),
+        _ => false,
+    })
+}
+
+/// Replace occurrences of the module generic params in an export type by the
+/// corresponding `macro_rules!` metavariables (`$__nject_gN`), so the provider
+/// side receives a concrete type built from the import's generic args.
+fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStream2 {
+    use proc_macro2::{Group, TokenTree};
+    let names: Vec<(String, bool)> = params
+        .iter()
+        .map(|p| match p {
+            GenericParam::Lifetime(l) => (l.lifetime.ident.to_string(), true),
+            GenericParam::Type(t) => (t.ident.to_string(), false),
+            GenericParam::Const(c) => (c.ident.to_string(), false),
+        })
+        .collect();
+    let var = |i: usize| {
+        let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
+        let v = format_ident!("__nject_g{}", i);
+        quote! { #d #v }
+    };
+    let mut out = TokenStream2::new();
+    let mut iter = ts.into_iter().peekable();
+    while let Some(tt) = iter.next() {
+        match tt {
+            TokenTree::Group(g) => {
+                let mut ng = Group::new(g.delimiter(), substitute_generics(g.stream(), params));
+                ng.set_span(g.span());
+                out.extend([TokenTree::Group(ng)]);
+            }
+            TokenTree::Punct(p) if p.as_char() == '\'' => {
+                if let Some(TokenTree::Ident(id)) = iter.peek() {
+                    let name = id.to_string();
+                    if let Some(i) = names.iter().position(|(n, lt)| *lt && *n == name) {
+                        iter.next();
+                        out.extend(var(i));
+                        continue;
+                    }
+                }
+                out.extend([TokenTree::Punct(p)]);
+            }
+            TokenTree::Ident(id) if id == "crate" => {
+                // `crate` in a macro_rules body resolves at the call site; `$crate` resolves
+                // to the crate that defines the module.
+                let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
+                out.extend(quote! { #d #id });
+            }
+            TokenTree::Ident(id) => {
+                let name = id.to_string();
+                match names.iter().position(|(n, lt)| !*lt && *n == name) {
+                    Some(i) => out.extend(var(i)),
+                    None => out.extend([TokenTree::Ident(id)]),
+                }
+            }
+            other => out.extend([other]),
+        }
+    }
+    out
+}
+
+/// Generate the module's `macro_rules!` that participates in the import chaining protocol.
 ///
-/// The macro name is based solely on the struct name. This means module struct names
-/// must be unique within a single crate.
+/// The `#[macro_export]` name is unique per definition (hash of the struct tokens and its
+/// location) so modules sharing a name never collide at the crate root. The macro is then
+/// re-imported under the struct's own name: types and macros live in different namespaces,
+/// so the macro is reachable through any path (including re-exports) that names the struct.
 fn gen_module_macro(
+    input: &DeriveInput,
     ident: &syn::Ident,
     generic_params: &[&GenericParam],
     struct_type_exports: &[&Type],
+    needs_family: bool,
 ) -> TokenStream2 {
-    let macro_name = format_ident!("{}{}", NJECT_MODULE_MACRO_PREFIX, ident);
-    let local_macro_name = format_ident!("{}{}", NJECT_MODULE_MACRO_LOCAL_PREFIX, ident);
-
-    // To emit $ in macro_rules! from a proc macro, we use a dollar-sign token
-    let dollar = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-
-    // Build the module_args pattern and the export entries
-    let module_args_pattern = if generic_params.is_empty() {
-        quote! {}
-    } else {
-        let patterns: Vec<TokenStream2> = generic_params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let var_name = format_ident!("__nject_g{}", i);
-                let d = &dollar;
-                match p {
-                    GenericParam::Lifetime(_) => quote! { #d #var_name:lifetime },
-                    GenericParam::Type(_) => quote! { #d #var_name:ty },
-                    GenericParam::Const(_) => quote! { #d #var_name:expr },
-                }
-            })
-            .collect();
+    let unique = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        quote!(#input).to_string().hash(&mut h);
+        format!("{:?}", ident.span().unwrap()).hash(&mut h);
+        h.finish()
+    };
+    let macro_name = format_ident!("__nject_module_{}_{:016x}", ident, unique);
+    let vis = &input.vis;
+    let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
+    let module_args_pattern = {
+        let patterns = generic_params.iter().enumerate().map(|(i, p)| {
+            let var_name = format_ident!("__nject_g{}", i);
+            match p {
+                GenericParam::Lifetime(_) => quote! { #d #var_name:lifetime },
+                GenericParam::Type(_) => quote! { #d #var_name:ty },
+                GenericParam::Const(_) => quote! { #d #var_name:expr },
+            }
+        });
         quote! { #(#patterns),* }
     };
-
-    // Build the export type tokens
-    let export_entries: Vec<TokenStream2> = struct_type_exports
-        .iter()
-        .map(|ty| {
-            let d = &dollar;
-            quote! { { field = [#d(#d __nject_field)*], ty = [#ty] } }
-        })
-        .collect();
-
-    let d = &dollar;
-
-    let exports_addition = if export_entries.is_empty() {
-        quote! { #d(#d __nject_exports)* }
-    } else {
+    let export_entries = struct_type_exports.iter().map(|ty| {
+        let ty = substitute_generics(quote!(#ty), generic_params);
+        quote! { { field = [#d(#d __nject_field)*], module = [#d(#d __nject_module_ty)*], ty = [#ty] } }
+    });
+    // Lets the module's field exports find this module in the importing provider,
+    // even when they cannot name all of the module's generic params.
+    let family_impl = if needs_family {
         quote! {
-            #d(#d __nject_exports)*
-            #(#export_entries)*
+            impl<#d(#d __nject_pg)*> ::nject::ImportFamily<
+                <#d(#d __nject_module_ty)* as ::nject::ModuleFamily>::Family
+            > for #d(#d __nject_pt)*
+                where #d(#d __nject_wc)*
+            {
+                type Module = #d(#d __nject_module_ty)*;
+                #[inline]
+                fn reference(&self) -> &Self::Module {
+                    &self.#d(#d __nject_fp)* #d(#d __nject_field)*
+                }
+            }
         }
+    } else {
+        quote! {}
     };
-
     quote! {
-        /// For internal purposes only. Should not be used.
         #[allow(non_local_definitions)]
-        #[allow(clippy::crate_in_macro_def)]
         #[doc(hidden)]
         #[macro_export]
         macro_rules! #macro_name {
@@ -300,38 +427,28 @@ fn gen_module_macro(
                 @nject_collect
                 next = [#d(#d __nject_next:tt)*],
                 field = [#d(#d __nject_field:tt)*],
+                module_ty = [#d(#d __nject_module_ty:tt)*],
                 module_args = [#module_args_pattern],
                 exports = [#d(#d __nject_exports:tt)*],
-                #d(#d __nject_provider_info:tt)*
+                provider_generics = [#d(#d __nject_pg:tt)*],
+                provider_type = [#d(#d __nject_pt:tt)*],
+                where_clause = [#d(#d __nject_wc:tt)*],
+                fields_prefix = [#d(#d __nject_fp:tt)*] #d(,)?
             ) => {
+                #family_impl
                 ::nject::__nject_next! {
                     next = [#d(#d __nject_next)*],
-                    exports = [
-                        #exports_addition
-                    ],
-                    #d(#d __nject_provider_info)*
+                    exports = [ #d(#d __nject_exports)* #(#export_entries)* ],
+                    provider_generics = [#d(#d __nject_pg)*],
+                    provider_type = [#d(#d __nject_pt)*],
+                    where_clause = [#d(#d __nject_wc)*],
+                    fields_prefix = [#d(#d __nject_fp)*],
                 }
             };
         }
-
-        // Re-export the module's collection macro under a different name
-        // through the module's own path, so callers in other parts of the
-        // same crate can refer to it as `<path-to-module>::<local_name>`.
-        // Without this `pub(crate) use`, providers declared in a different
-        // module would have no usable path to reach the macro:
-        // `#[macro_export]` macros created by a proc-macro expansion cannot
-        // be reached through `crate::...` absolute paths from within the
-        // same crate (see rust-lang/rust issue #52234), and bare-name
-        // lookup only works in the lexical scope where the `macro_rules!`
-        // is defined.
-        //
-        // The alias intentionally uses a different name from the
-        // `#[macro_export]` macro: re-importing under the same name would
-        // collide with the crate-root entry created by `#[macro_export]`
-        // when the module is declared at crate root.
         #[allow(non_local_definitions)]
         #[allow(unused_imports)]
         #[doc(hidden)]
-        pub(crate) use #macro_name as #local_macro_name;
+        #vis use #macro_name as #ident;
     }
 }

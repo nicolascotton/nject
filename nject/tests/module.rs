@@ -156,6 +156,154 @@ fn provide_with_module_with_factory_internal_export_should_provide_its_members_c
     assert_eq!(*dep_ref.0, *provider.0.1.0);
 }
 
+#[test]
+fn provide_with_modules_sharing_the_same_name_should_export_their_members_correctly() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(
+        #[import] crate::same_name_one::Module,
+        #[import] crate::same_name_two::Module,
+    );
+    let provider: Provider = init!();
+    // When
+    let one = provider.provide::<u8>();
+    let two = provider.provide::<u16>();
+    // Then
+    assert_eq!(one, 1);
+    assert_eq!(two, 2);
+}
+
+#[test]
+fn provide_with_module_imported_through_a_use_alias_should_export_its_members_correctly() {
+    // Given
+    use crate::same_name_one::Module as AliasedModule;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] AliasedModule);
+    let provider: Provider = init!();
+    // When
+    let value = provider.provide::<u8>();
+    // Then
+    assert_eq!(value, 1);
+}
+
+#[test]
+fn provide_with_generic_module_with_public_exports_should_substitute_its_generic_args() {
+    // Given
+    #[injectable]
+    #[provider]
+    #[provide(i32, 123)]
+    struct Provider<'a>(#[import] crate::sub::GenericPublicModule<'a, i32, 3>);
+    let value = String::from("borrowed");
+    let provider = Provider(sub::GenericPublicModule::new(&value));
+    // When
+    let boxed = provider.provide::<Box<i32>>();
+    let array = provider.provide::<[i32; 3]>();
+    let str_ref = provider.provide::<&str>();
+    // Then
+    assert_eq!(*boxed, 123);
+    assert_eq!(array, [0; 3]);
+    assert_eq!(str_ref, "borrowed");
+}
+
+#[test]
+fn provide_with_same_generic_module_imported_twice_should_export_both_instantiations() {
+    // Given
+    #[injectable]
+    #[provider]
+    #[provide(&'prov i32, &123)]
+    #[provide(&'prov u8, &45)]
+    struct SeedProvider;
+    #[injectable]
+    #[provider]
+    struct Provider<'a>(
+        #[import] crate::sub::GenericModule<'a, i32>,
+        #[import] crate::sub::GenericModule<'a, u8>,
+    );
+    let provider = SeedProvider.provide::<Provider>();
+    // When
+    let facade_i32 = provider.provide::<sub::GenericFacade<i32>>();
+    let facade_u8 = provider.provide::<sub::GenericFacade<u8>>();
+    // Then
+    assert_eq!(facade_i32, sub::expected_generic_facade(&provider.0));
+    assert_eq!(facade_u8, sub::expected_generic_facade(&provider.1));
+}
+
+#[test]
+fn provide_with_generic_module_with_internal_exports_not_using_its_generics_should_export_its_members_correctly()
+ {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] crate::sub::GenericInternalModule<String, 2>);
+    let provider: Provider = init!();
+    // When
+    let facade = provider.provide::<sub::GenericInternalFacade>();
+    let token = provider.provide::<sub::Token>();
+    // Then
+    assert_eq!(facade, sub::expected_generic_internal_facade(&provider.0));
+    assert_eq!(token, sub::Token(7));
+}
+
+#[test]
+fn provide_with_generic_provider_importing_generic_module_with_internal_exports_should_export_its_members_correctly()
+ {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider<'a, T: 'a>(#[import] &'a crate::sub::GenericInternalModule<T, 2>);
+    let module: sub::GenericInternalModule<Vec<u8>, 2> = init!();
+    let provider = Provider(&module);
+    // When
+    let facade = provider.provide::<sub::GenericInternalFacade>();
+    // Then
+    assert_eq!(facade, sub::expected_generic_internal_facade(&module));
+}
+
+#[test]
+fn provide_with_scope_and_generic_module_with_internal_exports_should_export_its_members_correctly()
+{
+    // Given
+    #[injectable]
+    #[provider]
+    #[scope(#[import] crate::same_name_one::Module)]
+    struct Provider(#[import] crate::sub::GenericInternalModule<String, 2>);
+    let provider: Provider = init!();
+    let scope = provider.scope();
+    // When
+    let root_facade = provider.provide::<sub::GenericInternalFacade>();
+    let scope_facade = scope.provide::<sub::GenericInternalFacade>();
+    // Then
+    assert_eq!(
+        root_facade,
+        sub::expected_generic_internal_facade(&provider.0)
+    );
+    assert_eq!(
+        scope_facade,
+        sub::expected_generic_internal_facade(&provider.0)
+    );
+    assert_eq!(scope.provide::<u8>(), 1);
+}
+
+mod same_name_one {
+    use nject::{injectable, module};
+
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    pub struct Module;
+}
+
+mod same_name_two {
+    use nject::{injectable, module};
+
+    #[injectable]
+    #[module]
+    #[export(u16, 2)]
+    pub struct Module;
+}
+
 mod sub {
     use nject::{injectable, module};
 
@@ -225,6 +373,51 @@ mod sub {
         #[export]
         #[inject(REF_DEP)]
         hidden: &'a SimpleRefDep,
+    }
+
+    #[injectable]
+    #[module]
+    #[export(std::boxed::Box<T>, |x: T| std::boxed::Box::new(x))]
+    #[export([T; N], [T::default(); N])]
+    #[export(&'a str, self.0)]
+    pub struct GenericPublicModule<'a, T: Default + Copy, const N: usize>(&'a str, [T; N]);
+
+    impl<'a, T: Default + Copy, const N: usize> GenericPublicModule<'a, T, N> {
+        pub fn new(value: &'a str) -> Self {
+            Self(value, [T::default(); N])
+        }
+    }
+
+    #[derive(PartialEq, Debug)]
+    #[injectable]
+    struct GenericInternalDep(#[inject(456)] i32);
+
+    #[injectable]
+    struct InternalCounter(#[inject(7)] u32);
+
+    #[derive(PartialEq, Debug)]
+    pub struct Token(pub u32);
+
+    #[derive(PartialEq, Debug)]
+    #[injectable]
+    pub struct GenericInternalFacade<'a>(&'a GenericInternalDep, Token);
+
+    /// Field exports that do not mention `T` nor `N`.
+    #[injectable]
+    #[module]
+    pub struct GenericInternalModule<T, const N: usize> {
+        #[export]
+        hidden: GenericInternalDep,
+        #[export(Token, |x| Token(x.0))]
+        counter: InternalCounter,
+        #[inject(core::marker::PhantomData)]
+        marker: core::marker::PhantomData<[T; N]>,
+    }
+
+    pub fn expected_generic_internal_facade<T, const N: usize>(
+        module: &GenericInternalModule<T, N>,
+    ) -> GenericInternalFacade<'_> {
+        GenericInternalFacade(&module.hidden, Token(module.counter.0))
     }
 
     pub fn expected_simple_facade<'a>(module: &'a SimpleModule) -> SimpleFacade<'a> {

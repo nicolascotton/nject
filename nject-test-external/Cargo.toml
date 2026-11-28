@@ -1,0 +1,9 @@
+[package]
+name = "nject-test-external"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Modules defined in an external crate, used by nject's integration tests"
+
+[dependencies]
+nject = { path = "../nject" }

@@ -1,0 +1,73 @@
+use nject::{init, injectable, provider};
+use nject_test_external::{Greeter, InternalDep};
+
+#[test]
+fn provide_with_re_exported_external_module_should_export_its_members_correctly() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] nject_test_external::Module<i64>);
+    let provider: Provider = init!();
+    // When
+    let greeter = provider.provide::<&dyn Greeter>();
+    let values = provider.provide::<Vec<i64>>();
+    // Then
+    assert_eq!(greeter.greet(), "external");
+    assert!(values.is_empty());
+}
+
+#[test]
+fn provide_with_renamed_external_module_should_export_its_members_correctly() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] nject_test_external::api::ConfigModule);
+    let provider: Provider = init!();
+    // When
+    let value = provider.provide::<u16>();
+    // Then
+    assert_eq!(value, 2);
+}
+
+#[test]
+fn provide_with_generic_external_module_with_internal_exports_should_export_its_members_correctly()
+{
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] nject_test_external::api::InternalModule<String>);
+    let provider: Provider = init!();
+    // When
+    let dep = provider.provide::<&InternalDep>();
+    // Then
+    assert_eq!(dep.value(), 42);
+}
+
+#[test]
+fn provide_with_external_modules_sharing_the_same_name_should_export_their_members_correctly() {
+    // Given
+    mod local {
+        use nject::{injectable, module};
+
+        #[injectable]
+        #[module]
+        #[export(u8, 1)]
+        pub struct Module;
+    }
+    #[injectable]
+    #[provider]
+    struct Provider(
+        #[import] local::Module,
+        #[import] nject_test_external::Module<u32>,
+        #[import] nject_test_external::api::ConfigModule,
+    );
+    let provider: Provider = init!();
+    // When
+    let local_value = provider.provide::<u8>();
+    let external_value = provider.provide::<u16>();
+    let greeter = provider.provide::<&dyn Greeter>();
+    // Then
+    assert_eq!(local_value, 1);
+    assert_eq!(external_value, 2);
+    assert_eq!(greeter.greet(), "external");
+}

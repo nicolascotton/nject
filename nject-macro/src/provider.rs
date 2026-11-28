@@ -1,7 +1,4 @@
-use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, NJECT_MODULE_MACRO_LOCAL_PREFIX,
-    NJECT_MODULE_MACRO_PREFIX, collection::group_by, error,
-};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error};
 use proc_macro2::Span;
 use quote::{format_ident, quote};
 use syn::{
@@ -267,12 +264,12 @@ fn gen_chain_invocation(
             };
 
             // Extract the module path and compute the macro path
-            let (macro_path, module_args) = match extract_module_macro_path(ty) {
+            let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
                 Ok(result) => result,
-                Err(e) => (e.to_compile_error(), quote! {}),
+                Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
             };
 
-            (macro_path, field_key, module_args)
+            (macro_path, field_key, module_ty, module_args)
         })
         .collect();
 
@@ -283,15 +280,15 @@ fn gen_chain_invocation(
     // Build the `next` list (all modules except the first)
     let next_entries: Vec<proc_macro2::TokenStream> = module_infos[1..]
         .iter()
-        .map(|(macro_path, field_key, module_args)| {
-            quote! { (#macro_path, [#field_key], [#module_args]) }
+        .map(|(macro_path, field_key, module_ty, module_args)| {
+            quote! { (#macro_path, [#field_key], [#module_ty], [#module_args]) }
         })
         .collect();
 
     let next_list = quote! { #(#next_entries),* };
 
     // First module info
-    let (first_macro_path, first_field_key, first_module_args) = &module_infos[0];
+    let (first_macro_path, first_field_key, first_module_ty, first_module_args) = &module_infos[0];
 
     // Provider context info
     let provider_generics = quote! { #(#generic_params),* };
@@ -303,6 +300,7 @@ fn gen_chain_invocation(
             @nject_collect
             next = [#next_list],
             field = [#first_field_key],
+            module_ty = [#first_module_ty],
             module_args = [#first_module_args],
             exports = [],
             provider_generics = [#provider_generics],
@@ -313,31 +311,21 @@ fn gen_chain_invocation(
     })
 }
 
-/// Extract the macro path from a module type.
-/// Given a type like `crate::sub::MyModule` or `other_crate::MyModule`,
-/// returns the macro invocation path and the generic args (if any).
+/// (macro path, module type, module generic args)
+type ModuleMacroInfo = (
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+);
+
+/// Extract the macro path, the module type and its generic args from an import type.
 ///
-/// Rules:
-/// - `crate::path::to::Module` → `crate::path::to::__nject_module_Module`
-/// - `self::path::to::Module` → `self::path::to::__nject_module_Module`
-/// - `super::path::to::Module` → `super::path::to::__nject_module_Module`
-/// - `Module` (single segment) → bare `__nject_module_Module` (textually
-///   in scope since the module's `macro_rules!` lives in the same module).
-/// - `external_crate::path::to::Module` →
-///   `external_crate::__nject_module_Module` (relies on `#[macro_export]`).
-///
-/// For same-crate paths, we reach the macro through the module's own path
-/// rather than via the crate root. The `#[module]` proc-macro emits a
-/// `pub(crate) use __nject_module_Module;` next to the `macro_rules!`, which
-/// makes the macro reachable through the same path as the module struct.
-/// This avoids the
-/// `macro_expanded_macro_exports_accessed_by_absolute_paths`
-/// future-incompatibility error that would be triggered by writing
-/// `crate::__nject_module_Module!()` for a macro defined inside a
-/// proc-macro expansion.
-fn extract_module_macro_path(
-    ty: &Type,
-) -> syn::Result<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
+/// The `#[module]` macro re-imports its `macro_rules!` under the struct's own name (in the
+/// macro namespace), so the macro path is simply the type path without generic args:
+/// `crate::sub::Module<T>` → `crate::sub::Module!`. This follows `use` re-exports and
+/// renames, in this crate or in external ones. References are stripped: `&'a Module`
+/// yields the module type `Module`.
+fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInfo> {
     let path = match ty {
         Type::Path(p) => &p.path,
         Type::Reference(r) => match &*r.elem {
@@ -357,61 +345,23 @@ fn extract_module_macro_path(
         }
     };
 
-    let segments: Vec<_> = path.segments.iter().collect();
-    if segments.is_empty() {
-        return Err(syn::Error::new_spanned(ty, "Empty path for import type"));
-    }
-
-    // The last segment is the struct name
-    let last_segment = segments.last().unwrap();
-    let struct_name = &last_segment.ident;
-    let macro_name = format_ident!("{}{}", NJECT_MODULE_MACRO_PREFIX, struct_name);
-    let local_macro_name = format_ident!("{}{}", NJECT_MODULE_MACRO_LOCAL_PREFIX, struct_name);
-
-    // Extract generic args from the last segment
+    let last_segment = match path.segments.last() {
+        Some(s) => s,
+        None => return Err(syn::Error::new_spanned(ty, "Empty path for import type")),
+    };
     let module_args = match &last_segment.arguments {
-        syn::PathArguments::None => quote! {},
         syn::PathArguments::AngleBracketed(args) => {
             let args_iter = &args.args;
             quote! { #args_iter }
         }
-        syn::PathArguments::Parenthesized(_) => quote! {},
+        _ => quote! {},
     };
-
-    if segments.len() == 1 {
-        // Single segment like `MyModule` - same crate, same scope. The
-        // `macro_rules!` is textually in scope, so the bare name resolves.
-        return Ok((quote! { #macro_name }, module_args));
-    }
-
-    let first_segment_name = segments[0].ident.to_string();
-    let is_same_crate = first_segment_name == "crate"
-        || first_segment_name == "self"
-        || first_segment_name == "super";
-
-    // Build the qualified path to where the macro lives. For same-crate
-    // imports, we replace the module struct identifier with the local-alias
-    // macro identifier (`__local_nject_module_…`) and keep the rest of the
-    // path intact:
-    //     `crate::a::b::Module`     →  `crate::a::b::__local_nject_module_Module`
-    //     `self::Module`            →  `self::__local_nject_module_Module`
-    //     `super::a::Module`        →  `super::a::__local_nject_module_Module`
-    //     `other_crate::a::Module`  →  `other_crate::__absolute_path_required_for_nject_module_Module`
-    //
-    // The local alias is required because absolute `crate::…` paths to a
-    // `#[macro_export]` macro defined inside a proc-macro expansion are
-    // refused by rustc (see issue #52234).
-    let macro_path = if is_same_crate {
-        let leading = segments.iter().take(segments.len() - 1).map(|s| &s.ident);
-        quote! { #(#leading::)* #local_macro_name }
-    } else {
-        // External crate – `#[macro_export]` makes the macro available at the
-        // external crate's root, so we drop the intermediate path segments.
-        let crate_prefix = &segments[0].ident;
-        quote! { #crate_prefix :: #macro_name }
-    };
-
-    Ok((macro_path, module_args))
+    // The macro lives in the macro namespace under the same path as the struct.
+    let mut macro_path = path.clone();
+    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+    let macro_path = quote! { #macro_path };
+    let module_ty = quote! { #path };
+    Ok((macro_path, module_ty, module_args))
 }
 
 struct GenUnifiedScopeImportsInput<'a> {
@@ -505,6 +455,7 @@ fn gen_unified_scope_imports(
         proc_macro2::TokenStream,
         proc_macro2::TokenStream,
         proc_macro2::TokenStream,
+        proc_macro2::TokenStream,
     )> = Vec::new();
 
     // Root's modules: accessed via self.{root_path}.{field_key}
@@ -516,11 +467,11 @@ fn gen_unified_scope_imports(
             Some(ident) => quote! { #root_path.#ident },
             None => quote! { #root_path.#index },
         };
-        let (macro_path, module_args) = match extract_module_macro_path(ty) {
+        let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
             Ok(result) => result,
-            Err(e) => (e.to_compile_error(), quote! {}),
+            Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
         };
-        all_module_infos.push((macro_path, field_key, module_args));
+        all_module_infos.push((macro_path, field_key, module_ty, module_args));
     }
 
     // Scope's own modules: accessed via self.{scope_field_index}
@@ -529,11 +480,11 @@ fn gen_unified_scope_imports(
         let ty = &field.ty;
         let index = syn::Index::from(*i);
         let field_key = quote! { #index };
-        let (macro_path, module_args) = match extract_module_macro_path(ty) {
+        let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
             Ok(result) => result,
-            Err(e) => (e.to_compile_error(), quote! {}),
+            Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
         };
-        all_module_infos.push((macro_path, field_key, module_args));
+        all_module_infos.push((macro_path, field_key, module_ty, module_args));
     }
 
     let mut outputs = Vec::new();
@@ -544,14 +495,15 @@ fn gen_unified_scope_imports(
     if !all_module_infos.is_empty() {
         let next_entries: Vec<proc_macro2::TokenStream> = all_module_infos[1..]
             .iter()
-            .map(|(macro_path, field_key, module_args)| {
-                quote! { (#macro_path, [#field_key], [#module_args]) }
+            .map(|(macro_path, field_key, module_ty, module_args)| {
+                quote! { (#macro_path, [#field_key], [#module_ty], [#module_args]) }
             })
             .collect();
 
         let next_list = quote! { #(#next_entries),* };
 
-        let (first_macro_path, first_field_key, first_module_args) = &all_module_infos[0];
+        let (first_macro_path, first_field_key, first_module_ty, first_module_args) =
+            &all_module_infos[0];
 
         let provider_generics = quote! { #(#scope_generic_params),* };
         let provider_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
@@ -562,6 +514,7 @@ fn gen_unified_scope_imports(
                 @nject_collect
                 next = [#next_list],
                 field = [#first_field_key],
+                module_ty = [#first_module_ty],
                 module_args = [#first_module_args],
                 exports = [],
                 provider_generics = [#provider_generics],
