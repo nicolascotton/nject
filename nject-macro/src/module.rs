@@ -322,9 +322,17 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
         let v = format_ident!("__nject_g{}", i);
         quote! { #d #v }
     };
+    let is_punct = |tt: Option<&TokenTree>, c: char, spacing: proc_macro2::Spacing| matches!(tt, Some(TokenTree::Punct(p)) if p.as_char() == c && p.spacing() == spacing);
     let mut out = TokenStream2::new();
     let mut iter = ts.into_iter().peekable();
+    // Whether the previous two tokens form a `::` path separator.
+    let mut after_path_sep = false;
+    let mut prev_is_joint_colon = false;
     while let Some(tt) = iter.next() {
+        let is_after_path_sep = after_path_sep;
+        after_path_sep =
+            prev_is_joint_colon && is_punct(Some(&tt), ':', proc_macro2::Spacing::Alone);
+        prev_is_joint_colon = is_punct(Some(&tt), ':', proc_macro2::Spacing::Joint);
         match tt {
             TokenTree::Group(g) => {
                 let mut ng = Group::new(g.delimiter(), substitute_generics(g.stream(), params));
@@ -350,9 +358,14 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
             }
             TokenTree::Ident(id) => {
                 let name = id.to_string();
+                // Not a generic param: a later path segment (`std::option::Option`) or an
+                // associated item binding/bound (`Iterator<Item = T>`, `Iterator<Item: Clone>`).
+                let is_not_param = is_after_path_sep
+                    || is_punct(iter.peek(), '=', proc_macro2::Spacing::Alone)
+                    || is_punct(iter.peek(), ':', proc_macro2::Spacing::Alone);
                 match names.iter().position(|(n, lt)| !*lt && *n == name) {
-                    Some(i) => out.extend(var(i)),
-                    None => out.extend([TokenTree::Ident(id)]),
+                    Some(i) if !is_not_param => out.extend(var(i)),
+                    _ => out.extend([TokenTree::Ident(id)]),
                 }
             }
             other => out.extend([other]),
