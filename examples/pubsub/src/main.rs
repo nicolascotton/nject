@@ -1,12 +1,11 @@
 use nject::{Iterable, init, injectable, provider};
+use pubsub::first::FirstModule;
+use pubsub::second::SecondModule;
 use pubsub::{FirstMessage, SecondMessage, Subscriber};
 
 #[injectable]
 #[provider]
-struct Publisher(
-    #[import] pubsub::first::FirstModule,
-    #[import] pubsub::second::SecondModule,
-);
+struct Publisher(#[import] FirstModule, #[import] SecondModule);
 
 impl Publisher {
     fn publish<'prov, Message>(&'prov self, msg: &'prov Message) -> Result<(), String>

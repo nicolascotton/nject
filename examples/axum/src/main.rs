@@ -6,12 +6,13 @@ use axum::{
     routing::{get, post},
 };
 use axum_example::CreateUser;
+use axum_example::Module;
 use axum_example::UserService;
 use nject::{init, injectable, provider};
 
 #[provider]
 #[injectable]
-pub struct Provider(#[import] axum_example::Module);
+pub struct Provider(#[import] Module);
 
 #[tokio::main]
 async fn main() {

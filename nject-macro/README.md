@@ -277,7 +277,7 @@ mod sub {
 #[provider]
 struct Provider {
     #[import]
-    sub_mod: crate::sub::Module,
+    sub_mod: sub::Module,
 }
 
 fn main() {
@@ -335,7 +335,7 @@ mod sub {
 struct Provider {
     #[import]
     // Modules can be imported through any path, including `use` aliases and re-exports.
-    sub_mod: crate::sub::Module,
+    sub_mod: sub::Module,
 }
 
 fn main() {
@@ -370,7 +370,7 @@ mod sub {
 #[injectable]
 #[provider]
 #[provide(i32, 7)]
-struct Provider(#[import] crate::sub::Module<i32>);
+struct Provider(#[import] sub::Module<i32>);
 
 fn main() {
     let provider: Provider = init!();
@@ -434,9 +434,9 @@ trait Greeter {
 #[provider]
 struct Provider {
     #[import]
-    one: crate::one::OneModule,
+    one: one::OneModule,
     #[import]
-    two: crate::two::TwoModule,
+    two: two::TwoModule,
 }
 
 fn main() {

@@ -73,7 +73,7 @@ fn by_ref_from_root(b: &mut Bencher) {
 fn by_value_from_multiple(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    #[scope(#[import] crate::MultiExportModule)]
+    #[scope(#[import] MultiExportModule)]
     struct MultiProvider;
     let scope = MultiProvider.scope();
     b.iter(move || {
@@ -98,7 +98,7 @@ fn by_value_from_multiple(b: &mut Bencher) {
 fn by_ref_dyn_from_multiple(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    #[scope(#[import] crate::MultiExportModule)]
+    #[scope(#[import] MultiExportModule)]
     struct MultiProvider;
     let scope = MultiProvider.scope();
     b.iter(move || {
@@ -123,7 +123,7 @@ fn by_ref_dyn_from_multiple(b: &mut Bencher) {
 fn iter_by_value_from_scope(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    #[scope(#[import] crate::MultiExportModule)]
+    #[scope(#[import] MultiExportModule)]
     struct MultiProvider;
     let scope = MultiProvider.scope();
     b.iter(move || {
@@ -139,7 +139,7 @@ fn iter_by_value_from_scope(b: &mut Bencher) {
 fn iter_by_dyn_ref_from_scope(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    #[scope(#[import] crate::MultiExportModule)]
+    #[scope(#[import] MultiExportModule)]
     struct MultiProvider;
     let scope = MultiProvider.scope();
     b.iter(move || {

@@ -102,7 +102,7 @@ fn by_ref_dyn(b: &mut Bencher) {
 fn by_value_from_multiple(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    struct MultiProvider(#[import] crate::MultiExportModule);
+    struct MultiProvider(#[import] MultiExportModule);
     let provider = Provider.provide::<MultiProvider>();
     b.iter(move || {
         for _ in 0..ITERATION_COUNT {
@@ -126,7 +126,7 @@ fn by_value_from_multiple(b: &mut Bencher) {
 fn by_ref_dyn_from_multiple(b: &mut Bencher) {
     #[provider]
     #[injectable]
-    struct MultiProvider(#[import] crate::MultiExportModule);
+    struct MultiProvider(#[import] MultiExportModule);
     let provider = Provider.provide::<MultiProvider>();
     b.iter(move || {
         for _ in 0..ITERATION_COUNT {

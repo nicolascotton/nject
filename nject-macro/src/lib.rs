@@ -146,8 +146,7 @@ pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// #[provider]
 /// struct Provider {
 ///     #[import]
-///     // To import module public exports, use the absolute path to its definition.
-///     sub_mod: crate::sub::Module,
+///     sub_mod: sub::Module,
 /// }
 ///
 /// fn main() {

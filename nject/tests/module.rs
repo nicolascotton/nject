@@ -7,7 +7,7 @@ fn provide_with_simple_module_should_export_its_members_correctly() {
     // Given
     #[injectable]
     #[provider]
-    struct Provider(#[import] crate::sub::SimpleModule);
+    struct Provider(#[import] sub::SimpleModule);
     let provider: Provider = init!();
     // When
     let facade = provider.provide::<sub::SimpleFacade>();
@@ -20,7 +20,7 @@ fn provide_with_ref_to_module_should_export_its_members_correctly() {
     // Given
     #[injectable]
     #[provider]
-    struct Provider<'a>(#[import] &'a crate::sub::SimpleModule);
+    struct Provider<'a>(#[import] &'a sub::SimpleModule);
     let module: sub::SimpleModule = init!();
     let provider = Provider(&module);
     // When
@@ -38,7 +38,7 @@ fn provide_with_generic_module_should_export_its_members_correctly() {
     struct SeedProvider(#[inject(123)] i32);
     #[injectable]
     #[provider]
-    struct Provider<'a, T>(#[import] crate::sub::GenericModule<'a, T>);
+    struct Provider<'a, T>(#[import] sub::GenericModule<'a, T>);
     let init_prov: SeedProvider = init!();
     let provider = init_prov.provide::<Provider<i32>>();
     // When
@@ -52,7 +52,7 @@ fn provide_with_module_with_ref_dep_should_export_its_members_correctly() {
     // Given
     #[injectable]
     #[provider]
-    struct Provider<'a>(#[import] crate::sub::ModuleWithRef<'a>);
+    struct Provider<'a>(#[import] sub::ModuleWithRef<'a>);
     let provider: Provider = init!();
     // When
     let facade = provider.provide::<sub::SimpleRefFacade>();
@@ -65,7 +65,7 @@ fn provide_with_module_with_dyn_dep_should_export_its_members_correctly() {
     // Given
     #[injectable]
     #[provider]
-    struct Provider(#[import] crate::sub::DynDepModule);
+    struct Provider(#[import] sub::DynDepModule);
     let provider: Provider = init!();
     // When
     let dep = provider.provide::<&dyn sub::Greeter>();
@@ -84,7 +84,7 @@ fn provide_with_module_with_external_type_export_with_simple_factory_should_prov
     // Given
     #[injectable]
     #[provider]
-    struct Provider(#[import] crate::TestModule1);
+    struct Provider(#[import] TestModule1);
     let provider: Provider = init!();
     // When
     let dep = provider.provide::<Rc<i32>>();
@@ -162,8 +162,8 @@ fn provide_with_modules_sharing_the_same_name_should_export_their_members_correc
     #[injectable]
     #[provider]
     struct Provider(
-        #[import] crate::same_name_one::Module,
-        #[import] crate::same_name_two::Module,
+        #[import] same_name_one::Module,
+        #[import] same_name_two::Module,
     );
     let provider: Provider = init!();
     // When
@@ -194,7 +194,7 @@ fn provide_with_generic_module_with_public_exports_should_substitute_its_generic
     #[injectable]
     #[provider]
     #[provide(i32, 123)]
-    struct Provider<'a>(#[import] crate::sub::GenericPublicModule<'a, i32, 3>);
+    struct Provider<'a>(#[import] sub::GenericPublicModule<'a, i32, 3>);
     let value = String::from("borrowed");
     let provider = Provider(sub::GenericPublicModule::new(&value));
     // When
@@ -218,8 +218,8 @@ fn provide_with_same_generic_module_imported_twice_should_export_both_instantiat
     #[injectable]
     #[provider]
     struct Provider<'a>(
-        #[import] crate::sub::GenericModule<'a, i32>,
-        #[import] crate::sub::GenericModule<'a, u8>,
+        #[import] sub::GenericModule<'a, i32>,
+        #[import] sub::GenericModule<'a, u8>,
     );
     let provider = SeedProvider.provide::<Provider>();
     // When
@@ -236,7 +236,7 @@ fn provide_with_generic_module_with_internal_exports_not_using_its_generics_shou
     // Given
     #[injectable]
     #[provider]
-    struct Provider(#[import] crate::sub::GenericInternalModule<String, 2>);
+    struct Provider(#[import] sub::GenericInternalModule<String, 2>);
     let provider: Provider = init!();
     // When
     let facade = provider.provide::<sub::GenericInternalFacade>();
@@ -252,7 +252,7 @@ fn provide_with_generic_provider_importing_generic_module_with_internal_exports_
     // Given
     #[injectable]
     #[provider]
-    struct Provider<'a, T: 'a>(#[import] &'a crate::sub::GenericInternalModule<T, 2>);
+    struct Provider<'a, T: 'a>(#[import] &'a sub::GenericInternalModule<T, 2>);
     let module: sub::GenericInternalModule<Vec<u8>, 2> = init!();
     let provider = Provider(&module);
     // When
@@ -267,8 +267,8 @@ fn provide_with_scope_and_generic_module_with_internal_exports_should_export_its
     // Given
     #[injectable]
     #[provider]
-    #[scope(#[import] crate::same_name_one::Module)]
-    struct Provider(#[import] crate::sub::GenericInternalModule<String, 2>);
+    #[scope(#[import] same_name_one::Module)]
+    struct Provider(#[import] sub::GenericInternalModule<String, 2>);
     let provider: Provider = init!();
     let scope = provider.scope();
     // When
