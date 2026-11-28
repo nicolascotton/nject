@@ -294,7 +294,6 @@ use nject::{init, injectable, provider};
 
 mod sub {
     use nject::{injectable, module};
-    use std::boxed::Box;
     use std::rc::Rc;
 
     pub trait Greeter {
@@ -319,10 +318,10 @@ mod sub {
 
     #[injectable]
     #[module]
-    // Public type exports must be made on the struct (not the fields). 
-    // To prevent name collisions, use absolute paths in types.
-    #[export(std::boxed::Box<dyn crate::sub::Greeter>, |x: GreeterOne| Box::new(x))]
-    #[export(std::rc::Rc<dyn crate::sub::Greeter>, self.public.clone())]
+    // Public type exports must be made on the struct (not the fields).
+    // Types are resolved where the module is defined.
+    #[export(Box<dyn Greeter>, |x: GreeterOne| Box::new(x))]
+    #[export(Rc<dyn Greeter>, self.public.clone())]
     #[export(&'prov i32, &123)]
     pub struct Module {
         #[inject(|x: GreeterOne| Rc::new(x))]
@@ -343,6 +342,9 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
+#### Limitations
+1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
+
 ### Use generic modules
 ```rust
 use nject::{init, injectable, provider};
@@ -356,7 +358,7 @@ mod sub {
     #[injectable]
     #[module]
     // Generic parameters can be used in public exports.
-    #[export(std::vec::Vec<T>, |x: T| vec![x; self.repeat.0])]
+    #[export(Vec<T>, |x: T| vec![x; self.repeat.0])]
     pub struct Module<T: Clone> {
         // Internal exports don't need to use the generic parameters. When they don't,
         // the module can only be imported once per provider (scopes included).
@@ -383,12 +385,13 @@ fn main() {
 use nject::{init, injectable, provider};
 
 mod one {
+    use super::Greeter;
     use nject::{injectable, module};
 
     #[injectable]
     struct GreeterOne;
 
-    impl super::Greeter for GreeterOne {
+    impl Greeter for GreeterOne {
         fn greet(&self) -> &str {
             "One"
         }
@@ -396,21 +399,21 @@ mod one {
 
     #[injectable]
     #[module]
-    // Public type exports must be made on the struct (not the fields). 
-    // To prevent name collisions, use absolute paths in types.
-    #[export(&'prov dyn crate::Greeter, &self.greeter)]
-    pub struct OneModule {
+    // `Greeter` is private to the crate, so the module can't be `pub`.
+    #[export(&'prov dyn Greeter, &self.greeter)]
+    pub(crate) struct OneModule {
         greeter: GreeterOne,
     }
 }
 
 mod two {
+    use super::Greeter;
     use nject::{injectable, module};
 
     #[injectable]
     struct GreeterTwo;
 
-    impl super::Greeter for GreeterTwo {
+    impl Greeter for GreeterTwo {
         fn greet(&self) -> &str {
             "Two"
         }
@@ -418,10 +421,9 @@ mod two {
 
     #[injectable]
     #[module]
-    // Public type exports must be made on the struct (not the fields). 
-    // To prevent name collisions, use absolute paths in types.
-    #[export(&'prov dyn crate::Greeter, &self.greeter)]
-    pub struct TwoModule {
+    // Exports of the same type are merged: write the type the same way in every module.
+    #[export(&'prov dyn Greeter, &self.greeter)]
+    pub(crate) struct TwoModule {
         greeter: GreeterTwo,
     }
 }
@@ -450,6 +452,10 @@ fn main() {
     assert_eq!(greeter.greet(), "Two");
 }
 ```
+#### Limitations
+1. Exports are merged by their written type. Write the type the same way in every module (ex: `&'prov dyn Greeter` everywhere, not `&'prov dyn crate::Greeter` in one of them).
+1. A written type must resolve to the same type in every module. Otherwise, compilation fails with `modules export different types under the same written type`.
+
 ### Use scopes to scope dependencies
 ```rust
 use nject::{init, injectable, module, provider};

@@ -132,8 +132,8 @@ pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///     #[injectable]
 ///     #[module]
 ///     // Public type exports must be made on the struct (not the fields).
-///     // To prevent name collisions, use absolute paths in types.
-///     #[export(std::rc::Rc<i32>, self.public.clone())]
+///     // Types are resolved where the module is defined.
+///     #[export(Rc<i32>, self.public.clone())]
 ///     pub struct Module {
 ///         #[export] // Fields exports are for internal types.
 ///         hidden: InternalType,

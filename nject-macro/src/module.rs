@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -61,15 +61,32 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             }
         })
         .collect::<Vec<_>>();
-    let struct_exports_by_type = group_by(struct_exports.iter(), |k| match k {
-        ExportStructInput::TypeExpr(t, _) => quote! {#t}.to_string(),
-        ExportStructInput::TypeExprFact(t, _, _) => quote! {#t}.to_string(),
-    });
+    let export_type = |e: &ExportStructInput| match e {
+        ExportStructInput::TypeExpr(t, _) => t.to_owned(),
+        ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
+    };
+    // Exports of the same written type are grouped, in order of first appearance. The group
+    // position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl for that type.
+    let mut struct_export_groups: Vec<(String, Vec<&ExportStructInput>)> = Vec::new();
+    for export in &struct_exports {
+        let ty = export_type(export);
+        let key = quote! {#ty}.to_string();
+        match struct_export_groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, group)) => group.push(export),
+            None => struct_export_groups.push((key, vec![export])),
+        }
+    }
+    // (export index, written type) for each struct export, in declaration order.
     let struct_type_exports = struct_exports
         .iter()
-        .map(|e| match e {
-            ExportStructInput::TypeExpr(t, _) => t,
-            ExportStructInput::TypeExprFact(t, _, _) => t,
+        .map(|e| {
+            let ty = export_type(e);
+            let key = quote! {#ty}.to_string();
+            let index = struct_export_groups
+                .iter()
+                .position(|(k, _)| *k == key)
+                .unwrap();
+            (index, ty)
         })
         .collect::<Vec<_>>();
 
@@ -88,9 +105,10 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         None => quote! {},
     };
     let generic_params = input.generic_params();
-    let struct_export_outputs = struct_exports_by_type
-        .values()
-        .map(|exports| {
+    let struct_export_outputs = struct_export_groups
+        .iter()
+        .enumerate()
+        .map(|(export_index, (_, exports))| {
             let values = exports.iter().map(|e| {
                 let (mut ty, inputs, value) = match e.to_owned().to_owned() {
                     ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
@@ -125,9 +143,19 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 }
             };
 
+            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
+            let export_output = quote! {
+                impl<'prov, #(#generic_params,)*NjectProvider> nject::Export<'prov, #export_index, NjectProvider> for #ident<#(#generic_keys),*>
+                    where #where_predicates
+                {
+                    type Ty = #ty;
+                }
+            };
+
             let (ty, inputs, value) = values.last().unwrap();
             let prov_types = inputs.iter().map(|i| &i.ty);
             quote!{
+                #export_output
 
                 impl<'prov, #(#generic_params,)*NjectProvider> nject::RefInjectable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
@@ -304,9 +332,10 @@ fn mentions_ident(ts: &TokenStream2, name: &str) -> bool {
     })
 }
 
-/// Replace occurrences of the module generic params in an export type by the
-/// corresponding `macro_rules!` metavariables (`$__nject_gN`), so the provider
-/// side receives a concrete type built from the import's generic args.
+/// Build the key used by providers to merge exports of the same type: the written export type,
+/// where the module generic params are replaced by the corresponding `macro_rules!`
+/// metavariables (`$__nject_gN`) and `Self` by the imported module type. This way, a generic
+/// module imported with different args yields different keys.
 fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStream2 {
     use proc_macro2::{Group, TokenTree};
     let names: Vec<(String, bool)> = params
@@ -350,11 +379,9 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
                 }
                 out.extend([TokenTree::Punct(p)]);
             }
-            TokenTree::Ident(id) if id == "crate" => {
-                // `crate` in a macro_rules body resolves at the call site; `$crate` resolves
-                // to the crate that defines the module.
+            TokenTree::Ident(id) if id == "Self" && !is_after_path_sep => {
                 let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-                out.extend(quote! { #d #id });
+                out.extend(quote! { #d(#d __nject_module_ty)* });
             }
             TokenTree::Ident(id) => {
                 let name = id.to_string();
@@ -384,7 +411,7 @@ fn gen_module_macro(
     input: &DeriveInput,
     ident: &syn::Ident,
     generic_params: &[&GenericParam],
-    struct_type_exports: &[&Type],
+    struct_type_exports: &[(usize, Type)],
     needs_family: bool,
 ) -> TokenStream2 {
     let unique = {
@@ -408,9 +435,20 @@ fn gen_module_macro(
         });
         quote! { #(#patterns),* }
     };
-    let export_entries = struct_type_exports.iter().map(|ty| {
-        let ty = substitute_generics(quote!(#ty), generic_params);
-        quote! { { field = [#d(#d __nject_field)*], module = [#d(#d __nject_module_ty)*], ty = [#ty] } }
+    // Each export is named by the provider through `<Module as nject::Export<'prov, N, Provider>>::Ty`,
+    // so its type is resolved in the module's scope. The written type, with the import's
+    // generic args, is only used as a key to merge the exports of the same type.
+    let export_entries = struct_type_exports.iter().map(|(index, ty)| {
+        let index = proc_macro2::Literal::usize_unsuffixed(*index);
+        let key = substitute_generics(quote!(#ty), generic_params);
+        quote! {
+            {
+                field = [#d(#d __nject_field)*],
+                module = [#d(#d __nject_module_ty)*],
+                index = [#index],
+                key = [#key],
+            }
+        }
     });
     // Lets the module's field exports find this module in the importing provider,
     // even when they cannot name all of the module's generic params.
@@ -432,6 +470,8 @@ fn gen_module_macro(
         quote! {}
     };
     quote! {
+        // `crate` can appear in the merge keys: they are only compared as text.
+        #[allow(clippy::crate_in_macro_def)]
         #[allow(non_local_definitions)]
         #[doc(hidden)]
         #[macro_export]
