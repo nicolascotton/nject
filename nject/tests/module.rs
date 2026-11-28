@@ -303,6 +303,139 @@ fn provide_with_scope_and_generic_module_with_internal_exports_should_export_its
     assert_eq!(scope.provide::<u8>(), 1);
 }
 
+#[test]
+fn provide_with_module_with_relative_export_types_should_resolve_them_in_the_module_scope() {
+    // Given
+    let provider: elsewhere::RelativeProvider = init!();
+    // When
+    let greeter = provider.provide::<Rc<dyn Greeter>>();
+    let module = provider.provide::<&relative::RelativeModule>();
+    let other_module = provider.provide::<&relative::OtherSelfModule>();
+    // Then
+    assert_eq!(greeter.greet(), "One");
+    assert!(std::ptr::eq(module, &provider.0));
+    assert!(std::ptr::eq(other_module, &provider.1));
+}
+
+#[test]
+fn iter_with_modules_exporting_the_same_relative_type_should_merge_them() {
+    // Given
+    let provider: elsewhere::MergeProvider = init!();
+    // When
+    let greetings = provider
+        .iter::<&dyn Greeter>()
+        .map(|g| g.greet())
+        .collect::<Vec<_>>();
+    let last = provider.provide::<&dyn Greeter>();
+    // Then
+    assert_eq!(greetings, vec!["First", "Second"]);
+    assert_eq!(last.greet(), "Second");
+}
+
+#[test]
+fn provide_with_same_generic_module_with_public_exports_imported_twice_should_export_both_instantiations()
+ {
+    // Given
+    #[injectable]
+    #[provider]
+    #[provide(i32, 1)]
+    #[provide(u8, 2)]
+    struct Provider<'a>(
+        #[import] sub::GenericPublicModule<'a, i32, 3>,
+        #[import] sub::GenericPublicModule<'a, u8, 2>,
+    );
+    let (first, second) = (String::from("first"), String::from("second"));
+    let provider = Provider(
+        sub::GenericPublicModule::new(&first),
+        sub::GenericPublicModule::new(&second),
+    );
+    // When
+    let boxed_i32 = provider.provide::<Box<i32>>();
+    let boxed_u8 = provider.provide::<Box<u8>>();
+    let array_i32 = provider.provide::<[i32; 3]>();
+    let array_u8 = provider.provide::<[u8; 2]>();
+    let strs = provider.iter::<&str>().collect::<Vec<_>>();
+    // Then
+    assert_eq!((*boxed_i32, *boxed_u8), (1, 2));
+    assert_eq!((array_i32, array_u8), ([0; 3], [0; 2]));
+    assert_eq!(strs, vec!["first", "second"]);
+}
+
+/// Exports written with paths only valid in this module.
+mod relative {
+    use crate::sub::{Greeter, GreeterOne};
+    use nject::{injectable, module};
+    use std::rc::Rc;
+
+    #[injectable]
+    #[module]
+    #[export(Rc<dyn Greeter>, Rc::new(GreeterOne))]
+    #[export(&'prov Self, self)]
+    pub struct RelativeModule;
+
+    #[injectable]
+    #[module]
+    #[export(&'prov Self, self)]
+    pub struct OtherSelfModule;
+}
+
+mod merge_first {
+    use crate::sub::Greeter;
+    use nject::{injectable, module};
+
+    #[injectable]
+    struct First;
+
+    impl Greeter for First {
+        fn greet(&self) -> &str {
+            "First"
+        }
+    }
+
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn Greeter, &self.0)]
+    pub struct Module(First);
+}
+
+mod merge_second {
+    use crate::sub::Greeter;
+    use nject::{injectable, module};
+
+    #[injectable]
+    struct Second;
+
+    impl Greeter for Second {
+        fn greet(&self) -> &str {
+            "Second"
+        }
+    }
+
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn Greeter, &self.0)]
+    pub struct Module(Second);
+}
+
+/// Providers declared where neither `Rc` nor `Greeter` are in scope.
+mod elsewhere {
+    use nject::{injectable, provider};
+
+    #[injectable]
+    #[provider]
+    pub struct RelativeProvider(
+        #[import] pub super::relative::RelativeModule,
+        #[import] pub super::relative::OtherSelfModule,
+    );
+
+    #[injectable]
+    #[provider]
+    pub struct MergeProvider(
+        #[import] super::merge_first::Module,
+        #[import] super::merge_second::Module,
+    );
+}
+
 mod same_name_one {
     use nject::{injectable, module};
 
