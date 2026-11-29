@@ -1,0 +1,29 @@
+error[E0277]: `u16` cannot be provided by `ModulesListedBeforePoolModule`
+  --> tests/ui/init_modules_in_wrong_order.rs:26:31
+   |
+26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `u16` is not provided by `ModulesListedBeforePoolModule`
+   |
+   = help: the trait `Injectable<'_, ModulesListedBeforePoolModule>` is not implemented for `u16`
+   = note: `ModulesListedBeforePoolModule` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = help: the following other types implement trait `Injectable<'prov, Provider>`:
+             &'prov Pool
+             ConfigModule
+             ModulesListedBeforeConfigModule
+             ModulesListedInInit<'nject_init>
+             PoolModule
+             Provider
+note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, u16>`
+  --> tests/ui/init_modules_in_wrong_order.rs:26:31
+   |
+26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `PoolModule` to implement `Injectable<'_, ModulesListedBeforePoolModule>`
+  --> tests/ui/init_modules_in_wrong_order.rs:12:1
+   |
+12 | #[injectable]
+   | ^^^^^^^^^^^^^
+   = note: 3 redundant requirements hidden
+   = note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, ModulesListedBeforeConfigModule>`
+   = note: required for `ModulesListedBeforePoolModule` to implement `nject::InitProvider<'_, ModulesListedBeforeConfigModule>`
+   = note: this error originates in the macro `init` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

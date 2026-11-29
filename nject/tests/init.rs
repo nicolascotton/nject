@@ -642,3 +642,66 @@ fn init_block_paren_syntax_should_still_work() {
     let value: i32 = provider.provide();
     assert_eq!(value, 77);
 }
+
+#[test]
+fn init_block_redeclaring_a_variable_in_the_same_scope_should_shadow_it() {
+    #[injectable]
+    #[module]
+    #[export(i32, 1)]
+    struct FirstModule;
+
+    #[injectable]
+    #[module]
+    #[export(i32, 2)]
+    struct SecondModule;
+
+    #[injectable]
+    #[provider]
+    struct FirstProvider(#[import] FirstModule);
+
+    #[injectable]
+    #[provider]
+    struct SecondProvider(#[import] SecondModule);
+
+    init! {
+        let provider: FirstProvider = FirstModule;
+    }
+    let first: i32 = provider.provide();
+    init! {
+        let provider: SecondProvider = SecondModule;
+    }
+    let second: i32 = provider.provide();
+    assert_eq!((first, second), (1, 2));
+}
+
+#[test]
+fn init_block_with_borrowing_module_before_the_last_one_should_work() {
+    #[injectable]
+    struct MiddleConfig(#[inject(5432)] u16);
+
+    #[injectable]
+    #[module]
+    struct MiddleConfigModule {
+        #[export]
+        config: MiddleConfig,
+    }
+
+    #[injectable]
+    #[module]
+    #[export(u16, self.0.0)]
+    struct MiddlePortModule<'a>(&'a MiddleConfig);
+
+    #[injectable]
+    #[module]
+    #[export(String, |port: u16| format!("localhost:{port}"))]
+    struct MiddleUrlModule;
+
+    #[injectable]
+    #[provider]
+    struct AppProvider<'a>(#[import] MiddlePortModule<'a>, #[import] MiddleUrlModule);
+
+    init! {
+        let provider: AppProvider = MiddleConfigModule, MiddlePortModule<'a>, MiddleUrlModule;
+    }
+    assert_eq!(provider.provide::<String>(), "localhost:5432");
+}
