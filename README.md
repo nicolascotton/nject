@@ -458,7 +458,7 @@ fn main() {
 1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
 
 ### Initialize modules created from other modules
-`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive.
+`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
 ```rust
 use nject::{init, injectable, module, provider};
 
@@ -507,13 +507,13 @@ fn main() {
     assert_eq!(provider.provide::<&Pool>().port, 5432);
 
     init! {
-        let borrowing: BorrowingProvider = ConfigModule, PortModule;
+        let borrowing: BorrowingProvider = ConfigModule, PortModule<'a>;
     }
     assert_eq!(borrowing.provide::<u16>(), 5432);
 }
 ```
 #### Limitations
-1. The listed modules are only used to create the modules after them: the provider creates its own instance of each module it imports.
+1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
 
 ### Use scopes to scope dependencies
 ```rust

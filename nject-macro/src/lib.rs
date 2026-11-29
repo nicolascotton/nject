@@ -195,7 +195,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// When creating a module requires the exports of another module (ex: a field injected from
 /// them), list the modules, dependencies first. `init!` creates them in order, each from the
-/// exports of the modules listed before it.
+/// exports of the modules listed before it, then creates the value from the exports of all of them.
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
@@ -226,14 +226,14 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// assert_eq!(provider.provide::<&Pool>().port, 5432);
 /// ```
 ///
-/// The listed modules are only used to create the modules after them: the provider creates its
-/// own instance of each module it imports.
+/// The listed modules are only used to create the modules after them and the value: the provider
+/// creates its own instance of each module it imports.
 ///
 /// # Block form
 ///
 /// When a module keeps references to the exports of another module, the modules listed before it
 /// must outlive the provider. The block form declares them in the enclosing scope, with the
-/// provider.
+/// provider. List the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
@@ -262,7 +262,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// struct Provider<'a>(#[import] PortModule<'a>);
 ///
 /// init! {
-///     let provider: Provider = ConfigModule, PortModule;
+///     let provider: Provider = ConfigModule, PortModule<'a>;
 /// }
 /// assert_eq!(provider.provide::<u16>(), 5432);
 /// ```
