@@ -122,31 +122,48 @@ fn collect_lifetimes_from_type(ty: &Type, lifetimes: &mut Vec<Lifetime>) {
     }
 }
 
-/// Generate the intermediate struct definitions and let-bindings for a chain of N modules.
-/// `name_prefix` is used to create unique identifiers when multiple `init!` calls coexist.
+/// Name of the intermediate provider holding the modules listed before `modules[index]` (all of
+/// them if `index` is past the end). It appears in errors, ex: "`u16` cannot be provided by
+/// `ModulesListedBeforePoolModule`" when creating `PoolModule` requires an unlisted export.
+fn provider_name(modules: &[Type], index: usize) -> Ident {
+    let module_name = modules.get(index).map(|m| match m {
+        Type::Path(p) => p
+            .path
+            .segments
+            .last()
+            .map_or_else(|| format!("Module{index}"), |s| s.ident.to_string()),
+        _ => format!("Module{index}"),
+    });
+    match module_name {
+        Some(name) => format_ident!("ModulesListedBefore{}", name),
+        None => format_ident!("ModulesListedInInit"),
+    }
+}
+
+/// Generates the let-bindings of the intermediate providers, each creating the next module from
+/// the exports of the modules before it. Returns them with a reference to the last provider.
+///
+/// Each provider type is declared in the block initializing its variable, so that the names
+/// never collide (ex: two `init!` blocks declaring a variable of the same name in one scope).
 fn gen_chain(
     modules: &[Type],
     name_prefix: &str,
     include_final_module: bool,
-) -> (
-    Vec<proc_macro2::TokenStream>,
-    Vec<proc_macro2::TokenStream>,
-    Ident,
-) {
-    let init_ident = format_ident!("__NjectInit_{}", name_prefix);
+) -> (Vec<proc_macro2::TokenStream>, proc_macro2::TokenStream) {
+    let init_ident = provider_name(modules, 0);
     let init_var = format_ident!("__nject_init_{}", name_prefix);
 
-    let mut struct_defs = vec![quote! {
-        #[nject::provider]
-        #[allow(non_camel_case_types)]
-        struct #init_ident;
-    }];
-
+    // `&Unit` of a unit struct is promoted to `&'static`: values created from it can keep
+    // references to it (ex: a module borrowing an injectable from the provider).
     let mut let_bindings = vec![quote! {
-        let #init_var = #init_ident;
+        let #init_var = {
+            #[nject::provider]
+            struct #init_ident;
+            &#init_ident
+        };
     }];
 
-    let mut last_var = init_var.clone();
+    let mut last_ref = quote! { #init_var };
 
     let step_count = if include_final_module {
         modules.len()
@@ -155,7 +172,7 @@ fn gen_chain(
     };
 
     for i in 0..step_count {
-        let step_ident = format_ident!("__NjectInitStep_{}_{}", name_prefix, i);
+        let step_ident = provider_name(modules, i + 1);
         let step_modules = &modules[0..=i];
         let chain_lifetime = Lifetime::new("'nject_init", Span::call_site());
 
@@ -184,23 +201,22 @@ fn gen_chain(
             quote! { #[import] #[provide] #ty }
         });
 
-        struct_defs.push(quote! {
-            #[nject::injectable]
-            #[nject::provider]
-            #[allow(non_camel_case_types)]
-            struct #step_ident #generic_params (#(#import_fields),*);
-        });
-
         let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i);
 
         let_bindings.push(quote! {
-            let #var_ident = #last_var.provide::<#step_ident>();
+            let #var_ident = {
+                #[nject::injectable]
+                #[nject::provider]
+                struct #step_ident #generic_params (#(#import_fields),*);
+                let step: #step_ident = nject::InitProvider::init(#last_ref);
+                step
+            };
         });
 
-        last_var = var_ident;
+        last_ref = quote! { &#var_ident };
     }
 
-    (struct_defs, let_bindings, last_var)
+    (let_bindings, last_ref)
 }
 
 pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
@@ -222,24 +238,25 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
 
 /// Expression form: `init!(M1, M2)` or `init!()` -> block expression
 fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
-    if modules.is_empty() {
-        let output = quote! {
-            {
-                #[nject::provider]
-                struct __NjectInitProvider;
-                __NjectInitProvider.provide()
-            }
-        };
-        return Ok(output.into());
+    // The intermediate providers are dropped when the expression returns, so the provider
+    // can't keep references to them: only the block form keeps them alive.
+    for module in modules {
+        let mut lifetimes = Vec::new();
+        collect_lifetimes_from_type(module, &mut lifetimes);
+        if lifetimes.iter().any(|l| l.ident != "static") {
+            return Err(syn::Error::new_spanned(
+                module,
+                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
+            ));
+        }
     }
 
-    let (struct_defs, let_bindings, last_var) = gen_chain(modules, "expr", true);
+    let (let_bindings, last_ref) = gen_chain(modules, "expr", true);
 
     let output = quote! {
         {
-            #(#struct_defs)*
             #(#let_bindings)*
-            #last_var.provide()
+            nject::InitProvider::init(#last_ref)
         }
     };
 
@@ -263,25 +280,11 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let name_prefix = ident.to_string();
-
-        if decl.modules.is_empty() {
-            let init_ident = format_ident!("__NjectInit_{}", name_prefix);
-            all_tokens.push(quote! {
-                #[nject::provider]
-                #[allow(non_camel_case_types)]
-                struct #init_ident;
-                let #mutability #ident #ty_annotation = #init_ident.provide();
-            });
-        } else {
-            let (struct_defs, let_bindings, last_var) =
-                gen_chain(&decl.modules, &name_prefix, false);
-            all_tokens.push(quote! {
-                #(#struct_defs)*
-                #(#let_bindings)*
-                let #mutability #ident #ty_annotation = #last_var.provide();
-            });
-        }
+        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.to_string(), false);
+        all_tokens.push(quote! {
+            #(#let_bindings)*
+            let #mutability #ident #ty_annotation = nject::InitProvider::init(#last_ref);
+        });
     }
 
     let output = quote! { #(#all_tokens)* };

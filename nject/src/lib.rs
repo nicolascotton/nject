@@ -275,6 +275,31 @@ impl<T> SameExport<T> for T {
 }
 
 /// For internal purposes only. Should not be used.
+/// Creates the value of `init!` from its last intermediate provider. Its message explains
+/// how to list modules when one of them is created from the exports of another.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`init!` cannot create `{Value}`",
+    label = "cannot create `{Value}` from the modules listed here",
+    note = "`init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `{Value}`",
+    note = "if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`",
+    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule; }}`"
+)]
+pub trait InitProvider<'prov, Value> {
+    fn init(&'prov self) -> Value;
+}
+
+impl<'prov, Value, P> InitProvider<'prov, Value> for P
+where
+    P: Provider<'prov, Value>,
+{
+    #[inline(always)]
+    fn init(&'prov self) -> Value {
+        self.provide()
+    }
+}
+
+/// For internal purposes only. Should not be used.
 /// Associates a module type (whatever its generic args) to a unique marker type.
 #[doc(hidden)]
 pub trait ModuleFamily {
