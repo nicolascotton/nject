@@ -91,6 +91,8 @@ pub(crate) fn handle_provider(
         "provide",
     )?;
 
+    ensure_unique_imports(import_attr_indexes.iter().map(|i| &fields[*i].ty))?;
+
     let fields_path_prefix = quote! {};
     let import_outputs = gen_imports_for_import_attr(
         ident,
@@ -169,7 +171,7 @@ pub(crate) fn handle_provider(
         {
             /// Iterates over the values of type `Value` exported by the imported modules, in import order.
             #[inline]
-            pub fn iter<'prov, Value>(&'prov self) -> impl Iterator<Item = Value> + use<'prov #(,#generic_keys)*, Value>
+            pub fn iter<'prov, Value>(&'prov self) -> impl ::core::iter::Iterator<Item = Value> + use<'prov #(,#generic_keys)*, Value>
             where Self: nject::Iterable<'prov, Value>
             {
                 nject::Iterable::<'prov, Value>::iter(self)
@@ -248,6 +250,28 @@ fn gen_imports_for_import_attr(
         outputs.push(chain);
     }
     outputs
+}
+
+/// Fails if a module is imported twice (ex: `#[import] A` and `#[import] &'a A`), which would
+/// otherwise fail with conflicting implementations of `nject::Import<A>`. Different generic args
+/// are different modules (ex: `Module<u8>` and `Module<u16>`).
+fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::Result<()> {
+    let mut imported = Vec::new();
+    for ty in types {
+        let module = match ty {
+            Type::Reference(r) => &*r.elem,
+            _ => ty,
+        };
+        let key = quote!(#module).to_string();
+        if imported.contains(&key) {
+            return Err(syn::Error::new_spanned(
+                ty,
+                "this module is already imported: a provider imports each module once, including in its scopes",
+            ));
+        }
+        imported.push(key);
+    }
+    Ok(())
 }
 
 /// Generate the chain invocation that starts the module macro chain.
@@ -708,6 +732,14 @@ fn gen_scope_output(
     let grouped_fields = group_by(scope_fields.iter(), |k| {
         k.ident.as_ref().map(|i| i.to_string())
     });
+    for (_, scope_fields) in &grouped_fields {
+        let root_imports = import_attr_indexes.iter().map(|i| &fields[*i].ty);
+        let scope_imports = scope_fields
+            .iter()
+            .filter(|f| f.attrs.iter().any(|a| a.path().is_ident("import")))
+            .map(|f| &f.ty);
+        ensure_unique_imports(root_imports.chain(scope_imports))?;
+    }
     let scope_outputs = grouped_fields.iter().map(|(scope_name, scope_fields)| {
         let scope_ident = match scope_name {
             Some(n) => format_ident!("{}{}Scope", ident, snake_to_pascal(n)),
