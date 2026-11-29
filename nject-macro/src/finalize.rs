@@ -221,26 +221,26 @@ fn gen_iterable_impl(
             where #where_clause #(#module_bounds)*
         {
             #[inline]
-            fn iter(&'prov self) -> impl Iterator<Item = #ty> {
+            fn iter(&'prov self) -> impl ::core::iter::Iterator<Item = #ty> {
                 struct NjectIterator<'prov, #provider_generics> {
                     provider: &'prov #provider_type,
                     index: usize,
                 }
-                impl<'prov, #provider_generics> Iterator for NjectIterator<'prov, #provider_generics>
+                impl<'prov, #provider_generics> ::core::iter::Iterator for NjectIterator<'prov, #provider_generics>
                     where #where_clause #(#module_bounds)*
                 {
                     type Item = #ty;
 
                     #[inline]
-                    fn next(&mut self) -> Option<Self::Item> {
+                    fn next(&mut self) -> ::core::option::Option<Self::Item> {
                         let result = match self.index {
                             #(#iter_match_arms_with_subindex)*
                             _ => {
-                                return None;
+                                return ::core::option::Option::None;
                             }
                         };
                         self.index += 1;
-                        Some(result)
+                        ::core::option::Option::Some(result)
                     }
                 }
                 NjectIterator {

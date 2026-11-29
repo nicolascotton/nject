@@ -13,7 +13,8 @@ pub use nject_macro::{
     ScopeHelperAttr,
 };
 
-/// Provide a value for a specified type. Should be used with the `provide` macro for a better experience.
+/// Provide a value for a specified type. Implemented by `#[provider]`, for the types it can provide
+/// (ex: the values given by its `#[provide]` attributes).
 /// ```rust
 /// use nject::{injectable, provider};
 ///
@@ -99,7 +100,8 @@ pub trait Injectable<'prov, Provider> {
     fn inject(provider: &'prov Provider) -> Self;
 }
 
-/// Import exportations made from a module. Should be used with the `import` macro for a better experience.
+/// Import exportations made from a module. Implemented by `#[provider]` for its fields marked
+/// `#[import]`.
 /// ```rust
 /// use nject::{init, injectable, provider};
 ///

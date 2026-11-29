@@ -926,3 +926,41 @@ fn provide_with_generic_module_with_defaults_should_use_them_for_omitted_args() 
     assert_eq!(words, vec![0, 0]);
     assert_eq!(dwords, vec![0, 0, 0]);
 }
+
+#[test]
+fn provide_with_prelude_names_shadowed_should_export_module_members() {
+    // Given
+    #[allow(dead_code)]
+    struct Iterator;
+    #[allow(dead_code)]
+    struct Option;
+    #[allow(dead_code)]
+    struct Some;
+    #[allow(unused_macros)]
+    macro_rules! unreachable {
+        () => {};
+    }
+
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    #[export(u8, 2)]
+    struct ShadowModule;
+
+    #[injectable]
+    #[provider]
+    #[scope(#[import] ShadowScopeModule)]
+    struct Provider(#[import] ShadowModule);
+
+    #[injectable]
+    #[module]
+    #[export(u16, 3)]
+    struct ShadowScopeModule;
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<u8>().collect::<Vec<_>>();
+    let scoped = provider.scope().provide::<u16>();
+    // Then
+    assert_eq!(values, vec![1, 2]);
+    assert_eq!(scoped, 3);
+}

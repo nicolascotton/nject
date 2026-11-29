@@ -155,7 +155,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                     fn inject(&'prov self, provider: &'prov NjectProvider, index: usize) -> #ty {
                         match index {
                             #( #iter_match_outputs )*
-                            _ => unreachable!("Invalid index {index}"),
+                            _ => ::core::unreachable!("Invalid index {index}"),
                         }
                     }
                 }

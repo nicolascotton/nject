@@ -458,6 +458,7 @@ fn main() {
 1. Exports are merged by type name: paths are ignored (`&'prov dyn crate::Greeter` and `&'prov dyn Greeter` are merged), as well as the order of trait object bounds (`dyn Greeter + Send` and `dyn Send + Greeter`).
 1. Exports with the same name must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types exported with the same name". To export both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name.
 1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
+1. Exports of a type must use the same lifetimes in every module: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
