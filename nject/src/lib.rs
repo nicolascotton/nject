@@ -220,8 +220,8 @@ pub trait Export<'prov, const N: usize, Provider> {
 }
 
 /// For internal purposes only. Should not be used.
-/// Implemented only when `Self` and `Other` are the same type. Exports from different
-/// modules sharing the same written type are merged, so they must resolve to the same type.
+/// Implemented only when `Self` and `Other` are the same type. Exports are merged by type name
+/// (paths are ignored), so exports with the same name must be the same type.
 /// ```compile_fail,E0277
 /// use nject::{init, injectable, provider};
 ///
@@ -239,7 +239,7 @@ pub trait Export<'prov, const N: usize, Provider> {
 ///
 /// mod two {
 ///     use nject::{injectable, module};
-///     pub trait Greeter {} // A different trait, written the same way.
+///     pub trait Greeter {} // A different trait, with the same name.
 ///     #[injectable]
 ///     struct Two;
 ///     impl Greeter for Two {}
@@ -258,9 +258,10 @@ pub trait Export<'prov, const N: usize, Provider> {
 /// ```
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "modules export different types under the same written type",
-    label = "`{Self}` is not the same type as `{Other}`",
-    note = "exports with the same written type are merged for `provide` and `iter`, so they must resolve to the same type in every module"
+    message = "`{Self}` and `{Other}` are different types exported with the same name",
+    label = "exports `{Self}`, a different type than `{Other}` with the same name",
+    note = "exports are merged by type name, ignoring paths (`crate::model::User` and `User` are merged), so exports with the same name must be the same type",
+    note = "give one of the types a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name"
 )]
 pub trait SameExport<Other> {
     fn into_same(self) -> Other;

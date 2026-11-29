@@ -1,7 +1,7 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::type_key};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Expr, GenericParam, PatType, Token, Type,
     parse::{Parse, ParseStream},
@@ -73,12 +73,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         ExportStructInput::TypeExpr(t, _) => t.to_owned(),
         ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
     };
-    // Exports of the same written type are grouped, in order of first appearance. The group
-    // position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl for that type.
+    // Exports of the same type name (see `type_key`) are grouped, in order of first appearance.
+    // The group position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl
+    // for that type.
     let mut struct_export_groups: Vec<(String, Vec<&ExportStructInput>)> = Vec::new();
     for export in &struct_exports {
         let ty = export_type(export);
-        let key = quote! {#ty}.to_string();
+        let key = type_key(&ty);
         match struct_export_groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, group)) => group.push(export),
             None => struct_export_groups.push((key, vec![export])),
@@ -89,7 +90,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .iter()
         .map(|e| {
             let ty = export_type(e);
-            let key = quote! {#ty}.to_string();
+            let key = type_key(&ty);
             let index = struct_export_groups
                 .iter()
                 .position(|(k, _)| *k == key)
@@ -125,9 +126,14 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .enumerate()
         .map(|(export_index, (_, exports))| {
             // `Self` in export types is the module: they are only used in impls on the module.
-            let values = exports.iter().map(|e| match e.to_owned().to_owned() {
-                ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
-                ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
+            let group_ty = export_type(exports[0]);
+            let values = exports.iter().map(|e| {
+                let (ty, inputs, value) = match e.to_owned().to_owned() {
+                    ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
+                    ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
+                };
+                let value = same_export_value(&ty, &group_ty, value);
+                (ty, inputs, value)
             }).collect::<Vec<_>>();
             let iter_match_outputs = values.iter().enumerate().map(|(index,(_, inputs, value))| {
                 quote! {
@@ -138,7 +144,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 }
             });
             let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &i.ty));
-            let ty = &values.first().unwrap().0;
+            let ty = &group_ty;
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*NjectProvider> nject::RefIterable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
@@ -169,7 +175,8 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 }
             };
 
-            let (ty, inputs, value) = values.last().unwrap();
+            let (_, inputs, value) = values.last().unwrap();
+            let ty = &group_ty;
             let prov_types = inputs.iter().map(|i| &i.ty);
             quote!{
                 #export_output
@@ -339,6 +346,20 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         #module_macro_output
     };
     Ok(output.into())
+}
+
+/// The value of an export, as the type of its group. Exports spelled differently than their
+/// group's first export (ex: `crate::model::User` and `User`) are converted with
+/// `nject::SameExport`, which only compiles when both are the same type.
+fn same_export_value(ty: &Type, group_ty: &Type, value: Box<Expr>) -> TokenStream2 {
+    if quote!(#ty).to_string() == quote!(#group_ty).to_string() {
+        return quote! { #value };
+    }
+    let into_same = quote_spanned! {ty.span()=> <#ty as nject::SameExport<#group_ty>>::into_same };
+    quote! {{
+        let nject_value: #ty = #value;
+        #into_same(nject_value)
+    }}
 }
 
 /// Whether the token stream contains the given identifier (at any depth).
