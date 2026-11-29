@@ -182,6 +182,8 @@ fn main() {
     let _prod_facade: Facade = Provider(&ProdGreeter).provide();
 }
 ```
+#### Limitations
+1. A field whose type is a generic parameter can't be provided as is (`#[provide] T`): `&T` could be a `&dyn nject::Provider`, which every provider already provides, so compilation fails with conflicting implementations. Provide it as a trait object instead (ex: `#[provide(dyn Greeter)] &'a T` above).
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
