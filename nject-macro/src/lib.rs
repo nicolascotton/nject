@@ -163,93 +163,126 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
     handle_module(attr, item).unwrap_or_else(|e| e.to_compile_error().into())
 }
 
-/// Simplify provider initialisation by automatically creating the chain of intermediate providers.
-///
-/// Instead of manually defining intermediate providers and chaining `.provide()` calls,
-/// use `init!` with the list of module types in dependency order.
+/// Create a provider (or any injectable value), with the modules it imports.
 ///
 /// # Expression form
 ///
-/// Returns the provider as an owned value. Works with struct-level `#[export]` (owned values).
+/// `init!()` creates the provider from scratch: the modules it imports are created like any
+/// `#[injectable]` type. Module exports are only used once the provider exists, so an export can
+/// depend on the exports of other modules (ex: `|port: u16| ...` below).
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
 ///
 /// #[injectable]
 /// #[module]
-/// #[export(i32, 42)]
+/// #[export(u16, 5432)]
 /// struct ConfigModule;
 ///
 /// #[injectable]
 /// #[module]
-/// #[export(String, |x: i32| format!("value: {}", x))]
-/// struct FormatModule;
+/// #[export(String, |port: u16| format!("localhost:{port}"))]
+/// struct UrlModule;
 ///
 /// #[injectable]
 /// #[provider]
-/// struct AppProvider(#[import] ConfigModule, #[import] FormatModule);
+/// struct Provider(#[import] ConfigModule, #[import] UrlModule);
 ///
-/// let provider: AppProvider = init!(ConfigModule, FormatModule);
-/// let greeting: String = provider.provide();
-/// assert_eq!(greeting, "value: 42");
+/// let provider: Provider = init!();
+/// assert_eq!(provider.provide::<String>(), "localhost:5432");
 /// ```
 ///
-/// Providers that do not import modules can be initialized with an empty module list.
-///
-/// ```rust
-/// use nject::{init, injectable, provider};
-///
-/// #[injectable]
-/// #[provider]
-/// struct AppProvider;
-///
-/// let provider: AppProvider = init!();
-/// ```
-///
-/// # Block form
-///
-/// Expands `let` declarations into the enclosing scope, keeping intermediate providers alive.
-/// This supports field-level `#[export]` (references) and multiple declarations (like `lazy_static!`).
+/// When creating a module requires the exports of another module (ex: a field injected from
+/// them), list the modules, dependencies first. `init!` creates them in order, each from the
+/// exports of the modules listed before it.
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
 ///
-/// #[derive(Debug)]
 /// #[injectable]
-/// struct Secret(#[inject(42)] i32);
+/// #[module]
+/// #[export(u16, 5432)]
+/// struct ConfigModule;
+///
+/// struct Pool {
+///     port: u16,
+/// }
 ///
 /// #[injectable]
 /// #[module]
-/// struct SecretModule {
+/// struct PoolModule {
+///     // Created from the export of `ConfigModule`.
+///     #[inject(|port: u16| Pool { port })]
 ///     #[export]
-///     secret: Secret,
+///     pool: Pool,
 /// }
-///
-/// #[injectable]
-/// struct Consumer<'a>(&'a Secret);
 ///
 /// #[injectable]
 /// #[provider]
-/// struct AppProvider(#[import] SecretModule);
+/// struct Provider(#[import] PoolModule);
 ///
-/// init! {
-///     let provider: AppProvider = SecretModule;
-/// }
-/// let consumer: Consumer = provider.provide();
-/// assert_eq!(consumer.0.0, 42);
+/// let provider: Provider = init!(ConfigModule, PoolModule);
+/// assert_eq!(provider.provide::<&Pool>().port, 5432);
 /// ```
 ///
-/// In block form, omit `=` and the module list for moduleless providers.
+/// The listed modules are only used to create the modules after them: the provider creates its
+/// own instance of each module it imports.
+///
+/// # Block form
+///
+/// When a module keeps references to the exports of another module, the modules listed before it
+/// must outlive the provider. The block form declares them in the enclosing scope, with the
+/// provider.
+///
+/// ```rust
+/// use nject::{init, injectable, module, provider};
+///
+/// #[injectable]
+/// struct Config {
+///     #[inject(5432)]
+///     port: u16,
+/// }
+///
+/// #[injectable]
+/// #[module]
+/// struct ConfigModule {
+///     #[export]
+///     config: Config,
+/// }
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u16, self.0.port)]
+/// // Keeps a reference to the export of `ConfigModule`.
+/// struct PortModule<'a>(&'a Config);
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider<'a>(#[import] PortModule<'a>);
+///
+/// init! {
+///     let provider: Provider = ConfigModule, PortModule;
+/// }
+/// assert_eq!(provider.provide::<u16>(), 5432);
+/// ```
+///
+/// A block can declare several values. Omit `=` and the module list to create a value from
+/// scratch, like `init!()`.
 ///
 /// ```rust
 /// use nject::{init, injectable, provider};
 ///
 /// #[injectable]
 /// #[provider]
-/// struct AppProvider;
+/// struct Provider;
+///
+/// #[injectable]
+/// #[provider]
+/// struct OtherProvider;
 ///
 /// init! {
-///     let provider: AppProvider;
+///     let provider: Provider;
+///     let other: OtherProvider;
 /// }
 /// ```
 #[proc_macro]
