@@ -1,4 +1,4 @@
-use crate::core::collection::group_by;
+use crate::core::{collection::group_by, type_key::tokens_key};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
@@ -39,7 +39,8 @@ fn parse_named_bracketed_entries<T: Parse>(input: ParseStream, name: &str) -> sy
 /// A single export entry: `{ field = [...], module = [...], index = [...], key = [...] }`
 ///
 /// The exported type is `<module as nject::Export<'prov, index, Provider>>::Ty`, resolved in the module's
-/// scope. `key` is its written type, used to merge the exports of the same type.
+/// scope. `key` is its written type (with the import's generic args), whose type name is used to
+/// merge the exports of the same type (see `type_key`).
 struct ExportEntry {
     field: TokenStream2,
     module: TokenStream2,
@@ -166,19 +167,31 @@ fn gen_iter_match_arms(
         .map(|(iter_index, (_, entry))| {
             let entry_field = &entry.field;
             let entry_ty = entry.ty(provider_type);
-            let field_key = entry_field.to_string();
+            // Position among the exports of the same module group (`RefIterable` index).
+            let field_key = (entry_field.to_string(), entry.index.to_string());
             let sub_index = *field_counters.get(&field_key).unwrap_or(&0);
             field_counters.insert(field_key, sub_index + 1);
             let sub_index_lit =
                 syn::LitInt::new(&sub_index.to_string(), proc_macro2::Span::call_site());
 
             // Merged exports must resolve to the same type: `into_same` is the identity, but only
-            // compiles when the entry's type is the iterated type.
-            quote! {
-                #iter_index => nject::SameExport::<#ty>::into_same(
-                    nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
-                ),
-            }
+            // compiles when the entry's type is the iterated type. Errors are reported at the
+            // export's written type, where a type alias can fix a name collision.
+            let key_span = entry
+                .key
+                .clone()
+                .into_iter()
+                .next()
+                .map_or_else(proc_macro2::Span::call_site, |t| t.span());
+            let value = respan(
+                quote! {
+                    <#entry_ty as nject::SameExport<#ty>>::into_same(
+                        nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
+                    )
+                },
+                proc_macro2::Span::call_site().located_at(key_span),
+            );
+            quote! { #iter_index => #value, }
         })
         .collect()
 }
@@ -239,6 +252,22 @@ fn gen_iterable_impl(
     }
 }
 
+/// Sets the location of every token, keeping their name resolution (the span's hygiene).
+fn respan(tokens: TokenStream2, span: proc_macro2::Span) -> TokenStream2 {
+    use proc_macro2::{Group, TokenTree};
+    tokens
+        .into_iter()
+        .map(|mut tt| {
+            if let TokenTree::Group(g) = &tt {
+                tt = TokenTree::Group(Group::new(g.delimiter(), respan(g.stream(), span)));
+            }
+            let span = tt.span().located_at(span);
+            tt.set_span(span);
+            tt
+        })
+        .collect()
+}
+
 fn with_trailing_comma(tokens: &TokenStream2) -> TokenStream2 {
     match tokens.clone().into_iter().last() {
         None => quote! {},
@@ -259,10 +288,10 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
     let where_clause = &input.where_clause;
     let fields_prefix = &input.fields_prefix;
 
-    // Merge exports of the same written type (with the import's generic args).
+    // Merge exports of the same type name (with the import's generic args).
     let exports_with_index: Vec<(usize, &ExportEntry)> = input.exports.iter().enumerate().collect();
 
-    let grouped = group_by(exports_with_index.iter(), |(_, e)| e.key.to_string());
+    let grouped = group_by(exports_with_index.iter(), |(_, e)| tokens_key(&e.key));
 
     let mut outputs = Vec::new();
 
