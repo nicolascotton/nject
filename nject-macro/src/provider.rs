@@ -155,6 +155,7 @@ pub(crate) fn handle_provider(
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
+            /// Provides a value of type `Njecty`.
             #[inline]
             pub fn provide<'prov, Njecty>(&'prov self) -> Njecty
             where Self: nject::Provider<'prov, Njecty>
@@ -166,6 +167,7 @@ pub(crate) fn handle_provider(
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
+            /// Iterates over the values of type `Value` exported by the imported modules, in import order.
             #[inline]
             pub fn iter<'prov, Value>(&'prov self) -> impl Iterator<Item = Value> + use<'prov #(,#generic_keys)*, Value>
             where Self: nject::Iterable<'prov, Value>
@@ -771,11 +773,14 @@ fn gen_scope_output(
                 false => None
             });
 
+        let scope_fn_doc = format!("Creates a `{scope_ident}`, providing the scoped dependencies.");
+        let scope_struct_doc = format!("Scope of `{ident}`, created with `{ident}::{scope_fn_ident}`.");
         quote!{
 
             impl<#(#generic_params),*> #ident<#(#generic_keys),*>
                 where #where_predicates
             {
+                #[doc = #scope_fn_doc]
                 #[inline]
                 pub fn #scope_fn_ident<'scope>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
                 {
@@ -783,6 +788,7 @@ fn gen_scope_output(
                 }
             }
 
+            #[doc = #scope_struct_doc]
             #[provider]
             #[injectable]
             #[derive(nject::ScopeHelperAttr)]
