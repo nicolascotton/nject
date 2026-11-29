@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 nject.workspace = true
+
+[lints]
+workspace = true

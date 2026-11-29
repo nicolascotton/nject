@@ -188,7 +188,7 @@ fn gen_imports_for_import_attr(
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
     fields_path_prefix: &proc_macro2::TokenStream,
-    fields: &[&syn::Field],
+    fields: &[&Field],
     import_attr_indexes: &[usize],
 ) -> Vec<proc_macro2::TokenStream> {
     let imported_modules: Vec<_> = import_attr_indexes
@@ -256,7 +256,7 @@ fn gen_chain_invocation(
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
     fields_path_prefix: &proc_macro2::TokenStream,
-    fields: &[&syn::Field],
+    fields: &[&Field],
     import_attr_indexes: &[usize],
 ) -> Option<proc_macro2::TokenStream> {
     if import_attr_indexes.is_empty() {
@@ -357,9 +357,8 @@ fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInfo> {
         }
     };
 
-    let last_segment = match path.segments.last() {
-        Some(s) => s,
-        None => return Err(syn::Error::new_spanned(ty, "Empty path for import type")),
+    let Some(last_segment) = path.segments.last() else {
+        return Err(syn::Error::new_spanned(ty, "Empty path for import type"));
     };
     let module_args = match &last_segment.arguments {
         syn::PathArguments::AngleBracketed(args) => {
@@ -382,9 +381,9 @@ struct GenUnifiedScopeImportsInput<'a> {
     scope_generic_keys: &'a [proc_macro2::TokenStream],
     where_predicates: &'a proc_macro2::TokenStream,
     root_path: &'a syn::Index,
-    root_fields: &'a [&'a syn::Field],
+    root_fields: &'a [&'a Field],
     root_import_attr_indexes: &'a [usize],
-    scope_fields: &'a [&'a syn::Field],
+    scope_fields: &'a [&'a Field],
     scope_import_field_indexes: &'a [usize],
 }
 
@@ -547,7 +546,7 @@ fn gen_providers_for_provide_attr_on_fields(
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
     fields_path_prefix: &proc_macro2::TokenStream,
-    fields: &[&syn::Field],
+    fields: &[&Field],
     provide_attr_indexes: &[(usize, Vec<&syn::Attribute>)],
 ) -> Vec<proc_macro2::TokenStream> {
     let provide_outputs = provide_attr_indexes.iter().map(|(i, attrs)| {
@@ -661,7 +660,7 @@ struct GenScopeOuptutInput<'a> {
     generic_params: &'a [&'a GenericParam],
     generic_keys: &'a [proc_macro2::TokenStream],
     where_predicates: &'a proc_macro2::TokenStream,
-    fields: &'a [&'a syn::Field],
+    fields: &'a [&'a Field],
     import_attr_indexes: &'a [usize],
     provide_attr_indexes: &'a [(usize, Vec<&'a syn::Attribute>)],
     provide_input_attr: &'a [&'a syn::Attribute],

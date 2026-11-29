@@ -89,7 +89,7 @@ mod same_scope {
     // `self::…` path – resolved via the local-alias `pub(crate) use`.
     #[injectable]
     #[provider]
-    pub struct SelfProvider(#[import] pub self::LocalModule);
+    pub struct SelfProvider(#[import] pub LocalModule);
 }
 
 #[test]

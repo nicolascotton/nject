@@ -25,3 +25,6 @@ trybuild.workspace = true
 [features]
 default = ["macro"]
 macro = ["dep:nject-macro"]
+
+[lints]
+workspace = true

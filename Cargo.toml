@@ -12,6 +12,19 @@ rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nicolascotton/nject"
 
+# Lints shared by every crate (`[lints] workspace = true`), on top of rustc's and clippy's defaults.
+# Library-only lints (`missing_docs`) are set in `nject` and `nject-macro`'s `lib.rs`.
+[workspace.lints.rust]
+unused_extern_crates = "warn"
+explicit_outlives_requirements = "warn"
+unused_qualifications = "warn"
+
+# Leftovers that would print or panic in a release.
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [workspace.dependencies]
 nject = { path = "nject" }
 # Must match `nject`'s version exactly: both crates share internal macros.
