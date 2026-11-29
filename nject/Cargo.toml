@@ -7,14 +7,20 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# Needs `nject-test-external`, a workspace-only crate that can't be published.
-exclude = ["tests/module_external.rs"]
+exclude = [
+    # Needs `nject-test-external`, a workspace-only crate that can't be published.
+    "tests/module_external.rs",
+    # Compares compiler output, which depends on the exact Rust version.
+    "tests/ui.rs",
+    "tests/ui/",
+]
 
 [dependencies]
 nject-macro = { workspace = true, optional = true }
 
 [dev-dependencies]
 nject-test-external.workspace = true
+trybuild.workspace = true
 
 [features]
 default = ["macro"]

@@ -33,6 +33,11 @@ pub use nject_macro::{
 /// let provider = Provider { shared: SharedDependencyToProvide { value: 123 } };
 /// let facade: Facade = provider.provide();
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide `{Value}`",
+    label = "`{Value}` is not provided by `{Self}`",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
+)]
 pub trait Provider<'prov, Value> {
     fn provide(&'prov self) -> Value;
 }
@@ -78,6 +83,11 @@ pub trait Provider<'prov, Value> {
 /// let greeting: Greeting = Prov.provide();
 /// assert_eq!(greeting.0, "Hello world");
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be provided by `{Provider}`",
+    label = "`{Self}` is not provided by `{Provider}`",
+    note = "`{Provider}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
+)]
 pub trait Injectable<'prov, Provider> {
     fn inject(provider: &'prov Provider) -> Self;
 }
@@ -156,6 +166,11 @@ where
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot iterate over `{T}`",
+    label = "no module imported by `{Self}` exports `{T}`",
+    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
+)]
 pub trait Iterable<'prov, T> {
     fn iter(&'prov self) -> impl Iterator<Item = T>;
 }
