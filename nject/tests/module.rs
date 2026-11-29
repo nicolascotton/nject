@@ -803,3 +803,126 @@ mod sub {
         GenericFacade(&module.hidden)
     }
 }
+
+#[test]
+fn provide_with_generic_module_imported_with_a_trailing_comma_should_export_its_members() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(Option<T>, None)]
+    struct OptionModule<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] OptionModule<u8>);
+    let provider: Provider = init!();
+    // When
+    let value = provider.provide::<Option<u8>>();
+    // Then
+    assert_eq!(value, None);
+}
+
+#[test]
+fn provide_with_same_generic_module_exporting_an_associated_type_imported_twice_should_export_both()
+{
+    // Given
+    trait Source {
+        type Out;
+        fn out() -> Self::Out;
+    }
+    struct Byte;
+    impl Source for Byte {
+        type Out = u8;
+        fn out() -> u8 {
+            1
+        }
+    }
+    struct Word;
+    impl Source for Word {
+        type Out = u16;
+        fn out() -> u16 {
+            2
+        }
+    }
+
+    #[injectable]
+    #[module]
+    #[export(T::Out, T::out())]
+    struct SourceModule<T: Source>(
+        #[inject(core::marker::PhantomData)] core::marker::PhantomData<T>,
+    );
+
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] SourceModule<Byte>, #[import] SourceModule<Word>);
+    let provider: Provider = init!();
+    // When
+    let byte = provider.provide::<u8>();
+    let word = provider.provide::<u16>();
+    // Then
+    assert_eq!(byte, 1);
+    assert_eq!(word, 2);
+}
+
+#[test]
+fn iter_with_identical_modules_generated_in_a_macro_repetition_should_export_both() {
+    // Given
+    macro_rules! define_modules {
+        ($($name:ident),*) => {
+            $(
+                mod $name {
+                    use nject::{injectable, module};
+
+                    #[injectable]
+                    #[module]
+                    #[export(u8, 1)]
+                    pub struct Module;
+                }
+            )*
+        };
+    }
+    define_modules!(first, second);
+
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] first::Module, #[import] second::Module);
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1, 1]);
+}
+
+#[test]
+fn provide_with_generic_module_with_defaults_should_use_them_for_omitted_args() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(Vec<T>, vec![T::default(); N])]
+    struct DefaultModule<T: Default + Clone = u8, const N: usize = 2>(
+        #[inject(core::marker::PhantomData)] core::marker::PhantomData<T>,
+    );
+
+    #[injectable]
+    #[module]
+    #[export(Vec<u8>, vec![7])]
+    struct BytesModule;
+
+    #[injectable]
+    #[provider]
+    struct Provider(
+        #[import] DefaultModule,
+        #[import] DefaultModule<u16>,
+        #[import] DefaultModule<u32, 3>,
+        #[import] BytesModule,
+    );
+    let provider: Provider = init!();
+    // When
+    let bytes = provider.iter::<Vec<u8>>().collect::<Vec<_>>();
+    let words = provider.provide::<Vec<u16>>();
+    let dwords = provider.provide::<Vec<u32>>();
+    // Then
+    assert_eq!(bytes, vec![vec![0, 0], vec![7]]);
+    assert_eq!(words, vec![0, 0]);
+    assert_eq!(dwords, vec![0, 0, 0]);
+}
