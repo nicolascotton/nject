@@ -421,7 +421,7 @@ mod two {
 
     #[injectable]
     #[module]
-    // Exports of the same type are merged: write the type the same way in every module.
+    // Exports of the same type name are merged, whatever their path (ex: `crate::Greeter`).
     #[export(&'prov dyn Greeter, &self.greeter)]
     pub(crate) struct TwoModule {
         greeter: GreeterTwo,
@@ -453,8 +453,9 @@ fn main() {
 }
 ```
 #### Limitations
-1. Exports are merged by their written type. Write the type the same way in every module (ex: `&'prov dyn Greeter` everywhere, not `&'prov dyn crate::Greeter` in one of them).
-1. A written type must resolve to the same type in every module. Otherwise, compilation fails with `modules export different types under the same written type`.
+1. Exports are merged by type name: paths are ignored (`&'prov dyn crate::Greeter` and `&'prov dyn Greeter` are merged), as well as the order of trait object bounds (`dyn Greeter + Send` and `dyn Send + Greeter`).
+1. Exports with the same name must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types exported with the same name". To export both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name.
+1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
 
 ### Use scopes to scope dependencies
 ```rust

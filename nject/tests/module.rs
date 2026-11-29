@@ -413,6 +413,129 @@ fn iter_with_identical_modules_generated_by_a_declarative_macro_should_export_bo
     assert_eq!(values, vec![7, 7]);
 }
 
+#[test]
+fn iter_with_modules_spelling_the_same_type_differently_should_merge_them() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(
+        #[import] merge_first::Module,
+        #[import] spelled::FullPathModule,
+    );
+    let provider: Provider = init!();
+    // When
+    let greetings = provider
+        .iter::<&dyn Greeter>()
+        .map(|g| g.greet())
+        .collect::<Vec<_>>();
+    let last = provider.provide::<&dyn Greeter>();
+    // Then
+    assert_eq!(greetings, vec!["First", "Full path"]);
+    assert_eq!(last.greet(), "Full path");
+}
+
+#[test]
+fn iter_with_module_spelling_the_same_type_differently_should_merge_them() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] spelled::BoundsModule);
+    let provider: Provider = init!();
+    // When
+    let greetings = provider
+        .iter::<Box<dyn Greeter + Send>>()
+        .map(|g| g.greet().to_owned())
+        .collect::<Vec<_>>();
+    let last = provider.provide::<Box<dyn Send + Greeter>>();
+    // Then
+    assert_eq!(greetings, vec!["One", "Full path"]);
+    assert_eq!(last.greet(), "Full path");
+}
+
+#[test]
+fn iter_with_generic_module_imported_with_differently_spelled_args_should_merge_its_exports() {
+    // Given
+    #[injectable]
+    #[provider]
+    #[provide(i32, 5)]
+    struct Provider<'a>(
+        #[import] sub::GenericPublicModule<'a, core::primitive::i32, 3>,
+        #[import] spelled::BoxedI32Module,
+    );
+    let provider = Provider(
+        sub::GenericPublicModule::new("value"),
+        spelled::BoxedI32Module,
+    );
+    // When
+    let values = provider.iter::<Box<i32>>().map(|b| *b).collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![5, 9]);
+}
+
+#[test]
+fn provide_with_different_types_of_the_same_name_renamed_with_an_alias_should_export_both() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] db::Module, #[import] http::Module);
+    let provider: Provider = init!();
+    // When
+    let db_config = provider.provide::<db::Config>();
+    let http_config = provider.provide::<http::Config>();
+    // Then
+    assert_eq!((db_config.0, http_config.0), ("db", "http"));
+}
+
+/// Exports of types spelled differently than in `merge_first`, `merge_second` and `sub`.
+mod spelled {
+    use nject::{injectable, module};
+
+    #[injectable]
+    struct FullPath;
+
+    impl crate::sub::Greeter for FullPath {
+        fn greet(&self) -> &str {
+            "Full path"
+        }
+    }
+
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn crate::sub::Greeter, &self.0)]
+    pub struct FullPathModule(FullPath);
+
+    #[injectable]
+    #[module]
+    #[export(Box<dyn super::sub::Greeter + Send>, Box::new(crate::sub::GreeterOne))]
+    #[export(std::boxed::Box<dyn Send + crate::sub::Greeter>, Box::new(FullPath))]
+    pub struct BoundsModule;
+
+    #[injectable]
+    #[module]
+    #[export(::std::boxed::Box<i32>, Box::new(9))]
+    pub struct BoxedI32Module;
+}
+
+/// Different types named `Config`: `http` renames its own with a type alias.
+mod db {
+    pub struct Config(pub &'static str);
+
+    #[nject::injectable]
+    #[nject::module]
+    #[export(Config, Config("db"))]
+    pub struct Module;
+}
+
+mod http {
+    pub struct Config(pub &'static str);
+    pub type HttpConfig = Config;
+
+    #[nject::injectable]
+    #[nject::module]
+    #[export(HttpConfig, Config("http"))]
+    pub struct Module;
+}
+
 /// Expands to the same tokens, with the same source locations, at each use. The module macro
 /// names must still be unique (they are derived from the span, including its expansion).
 macro_rules! define_identical_module {

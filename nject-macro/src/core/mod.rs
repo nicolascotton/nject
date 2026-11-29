@@ -1,5 +1,6 @@
 pub mod collection;
 pub mod error;
+pub mod type_key;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use std::ops::Deref;
