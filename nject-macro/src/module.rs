@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::type_key};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::tokens_key};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote, quote_spanned};
@@ -76,10 +76,11 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     // Exports of the same type name (see `type_key`) are grouped, in order of first appearance.
     // The group position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl
     // for that type.
+    let generic_params = input.generic_params();
     let mut struct_export_groups: Vec<(String, Vec<&ExportStructInput>)> = Vec::new();
     for export in &struct_exports {
         let ty = export_type(export);
-        let key = type_key(&ty);
+        let key = module_type_key(&ty, &generic_params);
         match struct_export_groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, group)) => group.push(export),
             None => struct_export_groups.push((key, vec![export])),
@@ -90,7 +91,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .iter()
         .map(|e| {
             let ty = export_type(e);
-            let key = type_key(&ty);
+            let key = module_type_key(&ty, &generic_params);
             let index = struct_export_groups
                 .iter()
                 .position(|(k, _)| *k == key)
@@ -113,7 +114,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         }
         None => quote! {},
     };
-    let generic_params = input.generic_params();
     let export_type_params = generic_params
         .iter()
         .filter_map(|p| match p {
@@ -328,13 +328,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     };
 
     // Generate the macro_rules! for this module
-    let module_macro_output = gen_module_macro(
-        &input,
-        ident,
-        &generic_params,
-        &struct_type_exports,
-        needs_family,
-    );
+    let module_macro_output = gen_module_macro(&input, ident, &struct_type_exports, needs_family);
 
     let output = quote! {
         #[derive(nject::ModuleHelperAttr)]
@@ -371,25 +365,79 @@ fn mentions_ident(ts: &TokenStream2, name: &str) -> bool {
     })
 }
 
-/// Build the key used by providers to merge exports of the same type: the written export type,
-/// where the module generic params are replaced by the corresponding `macro_rules!`
-/// metavariables (`$__nject_gN`) and `Self` by the imported module type. This way, a generic
-/// module imported with different args yields different keys.
-fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStream2 {
-    use proc_macro2::{Group, TokenTree};
-    let names: Vec<(String, bool)> = params
-        .iter()
-        .map(|p| match p {
-            GenericParam::Lifetime(l) => (l.lifetime.ident.to_string(), true),
-            GenericParam::Type(t) => (t.ident.to_string(), false),
-            GenericParam::Const(c) => (c.ident.to_string(), false),
-        })
-        .collect();
-    let var = |i: usize| {
+/// Replacements of a module's generic params (in declaration order) and of `Self` in its export
+/// types, to build their merge keys.
+struct Substitution {
+    /// (name, is a lifetime, replacement) for each generic param.
+    params: Vec<(String, bool, TokenStream2)>,
+    self_ty: TokenStream2,
+}
+
+impl Substitution {
+    /// Keeps the params and `Self`: the keys used to merge the exports of a module.
+    fn identity(params: &[&GenericParam]) -> Self {
+        let params = params
+            .iter()
+            .map(|p| match p {
+                GenericParam::Lifetime(l) => {
+                    let lifetime = &l.lifetime;
+                    (l.lifetime.ident.to_string(), true, quote! { #lifetime })
+                }
+                GenericParam::Type(t) => {
+                    let ident = &t.ident;
+                    (ident.to_string(), false, quote! { #ident })
+                }
+                GenericParam::Const(c) => {
+                    let ident = &c.ident;
+                    (ident.to_string(), false, quote! { #ident })
+                }
+            })
+            .collect();
+        Self {
+            params,
+            self_ty: quote! { Self },
+        }
+    }
+
+    /// Replaces the params by the import's generic args: the `macro_rules!` metavariables
+    /// `$__nject_gN` for the `arg_count` written args, then the defaults of the omitted ones.
+    /// `Self` is replaced by the imported module type. This way, a generic module imported with
+    /// different args yields different keys.
+    fn import_args(params: &[&GenericParam], arg_count: usize) -> Self {
         let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-        let v = format_ident!("__nject_g{}", i);
-        quote! { #d #v }
-    };
+        let mut substitution = Self::identity(params);
+        for (i, ((_, _, value), param)) in substitution.params.iter_mut().zip(params).enumerate() {
+            *value = if i < arg_count {
+                let var = format_ident!("__nject_g{}", i);
+                quote! { #d #var }
+            } else {
+                match param {
+                    GenericParam::Type(t) => t.default.as_ref().map(|(_, ty)| quote! { #ty }),
+                    GenericParam::Const(c) => c.default.as_ref().map(|(_, expr)| quote! { #expr }),
+                    GenericParam::Lifetime(_) => None,
+                }
+                .expect("omitted generic args have a default")
+            };
+        }
+        substitution.self_ty = quote! { #d(#d __nject_module_ty)* };
+        substitution
+    }
+}
+
+/// The merge key of an export type of the module (see `type_key`).
+fn module_type_key(ty: &Type, params: &[&GenericParam]) -> String {
+    tokens_key(&substitute_generics(
+        quote!(#ty),
+        &Substitution::identity(params),
+    ))
+}
+
+/// Replaces the module generic params and `Self` in an export type, to build its merge key.
+/// A param or `Self` starting a path is qualified (`T::Output` → `<u8>::Output`), so that the
+/// key keeps it: paths are otherwise reduced to their last segment (`Output`).
+fn substitute_generics(ts: TokenStream2, substitution: &Substitution) -> TokenStream2 {
+    use proc_macro2::{Group, TokenTree};
+    let names = &substitution.params;
     let is_punct = |tt: Option<&TokenTree>, c: char, spacing: proc_macro2::Spacing| matches!(tt, Some(TokenTree::Punct(p)) if p.as_char() == c && p.spacing() == spacing);
     let mut out = TokenStream2::new();
     let mut iter = ts.into_iter().peekable();
@@ -401,26 +449,31 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
         after_path_sep =
             prev_is_joint_colon && is_punct(Some(&tt), ':', proc_macro2::Spacing::Alone);
         prev_is_joint_colon = is_punct(Some(&tt), ':', proc_macro2::Spacing::Joint);
+        let starts_path = is_punct(iter.peek(), ':', proc_macro2::Spacing::Joint);
+        let qualified = |value: &TokenStream2| match starts_path {
+            true => quote! { < #value > },
+            false => value.clone(),
+        };
         match tt {
             TokenTree::Group(g) => {
-                let mut ng = Group::new(g.delimiter(), substitute_generics(g.stream(), params));
+                let mut ng =
+                    Group::new(g.delimiter(), substitute_generics(g.stream(), substitution));
                 ng.set_span(g.span());
                 out.extend([TokenTree::Group(ng)]);
             }
             TokenTree::Punct(p) if p.as_char() == '\'' => {
                 if let Some(TokenTree::Ident(id)) = iter.peek() {
                     let name = id.to_string();
-                    if let Some(i) = names.iter().position(|(n, lt)| *lt && *n == name) {
+                    if let Some((_, _, value)) = names.iter().find(|(n, lt, _)| *lt && *n == name) {
                         iter.next();
-                        out.extend(var(i));
+                        out.extend(value.clone());
                         continue;
                     }
                 }
                 out.extend([TokenTree::Punct(p)]);
             }
             TokenTree::Ident(id) if id == "Self" && !is_after_path_sep => {
-                let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-                out.extend(quote! { #d(#d __nject_module_ty)* });
+                out.extend(qualified(&substitution.self_ty));
             }
             TokenTree::Ident(id) => {
                 let name = id.to_string();
@@ -429,8 +482,8 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
                 let is_not_param = is_after_path_sep
                     || is_punct(iter.peek(), '=', proc_macro2::Spacing::Alone)
                     || is_punct(iter.peek(), ':', proc_macro2::Spacing::Alone);
-                match names.iter().position(|(n, lt)| !*lt && *n == name) {
-                    Some(i) if !is_not_param => out.extend(var(i)),
+                match names.iter().find(|(n, lt, _)| !*lt && *n == name) {
+                    Some((_, _, value)) if !is_not_param => out.extend(qualified(value)),
                     _ => out.extend([TokenTree::Ident(id)]),
                 }
             }
@@ -449,49 +502,22 @@ fn substitute_generics(ts: TokenStream2, params: &[&GenericParam]) -> TokenStrea
 fn gen_module_macro(
     input: &DeriveInput,
     ident: &syn::Ident,
-    generic_params: &[&GenericParam],
     struct_type_exports: &[(usize, Type)],
     needs_family: bool,
 ) -> TokenStream2 {
-    // Unique per definition. The span's debug output includes the macro expansion it comes from,
-    // unlike `Span::file/line/column`: identical modules generated by the same declarative macro
-    // share their source location (see the `define_identical_module` test).
-    let unique = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        quote!(#input).to_string().hash(&mut h);
-        format!("{:?}", ident.span().unwrap()).hash(&mut h);
-        h.finish()
-    };
-    let macro_name = format_ident!("__nject_module_{}_{:016x}", ident, unique);
+    let macro_name = unique_macro_name(input, ident);
     let vis = &input.vis;
     let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-    let module_args_pattern = {
-        let patterns = generic_params.iter().enumerate().map(|(i, p)| {
-            let var_name = format_ident!("__nject_g{}", i);
-            match p {
-                GenericParam::Lifetime(_) => quote! { #d #var_name:lifetime },
-                GenericParam::Type(_) => quote! { #d #var_name:ty },
-                GenericParam::Const(_) => quote! { #d #var_name:expr },
-            }
-        });
-        quote! { #(#patterns),* }
-    };
-    // Each export is named by the provider through `<Module as nject::Export<'prov, N, Provider>>::Ty`,
-    // so its type is resolved in the module's scope. The written type, with the import's
-    // generic args, is only used as a key to merge the exports of the same type.
-    let export_entries = struct_type_exports.iter().map(|(index, ty)| {
-        let index = proc_macro2::Literal::usize_unsuffixed(*index);
-        let key = substitute_generics(quote!(#ty), generic_params);
-        quote! {
-            {
-                field = [#d(#d __nject_field)*],
-                module = [#d(#d __nject_module_ty)*],
-                index = [#index],
-                key = [#key],
-            }
-        }
-    });
+    // With their defaults: an import can omit the args of the trailing params that have one.
+    let params = input.generics.params.iter().collect::<Vec<_>>();
+    let required_count = params
+        .iter()
+        .position(|p| match p {
+            GenericParam::Type(t) => t.default.is_some(),
+            GenericParam::Const(c) => c.default.is_some(),
+            GenericParam::Lifetime(_) => false,
+        })
+        .unwrap_or(params.len());
     // Lets the module's field exports find this module in the importing provider,
     // even when they cannot name all of the module's generic params.
     let family_impl = if needs_family {
@@ -511,42 +537,45 @@ fn gen_module_macro(
     } else {
         quote! {}
     };
-    // Without this arm, a generic module imported without its generic args (ex: `Module`
-    // instead of `Module<'a>`) fails with "no rules expected `]`".
-    let missing_args_arm = if generic_params.is_empty() {
-        quote! {}
-    } else {
-        let params = generic_params
-            .iter()
-            .map(|p| match p {
-                GenericParam::Lifetime(l) => l.lifetime.to_string(),
-                GenericParam::Type(t) => t.ident.to_string(),
-                GenericParam::Const(c) => c.ident.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let message = format!(
-            "`{ident}` is generic: write its generic arguments where it is imported, ex: `{ident}<{params}>`"
-        );
+    // One arm per number of generic args the import can write, from all of them to the required
+    // ones.
+    let arms = (required_count..=params.len()).rev().map(|arg_count| {
+        let patterns = params[..arg_count].iter().enumerate().map(|(i, p)| {
+            let var_name = format_ident!("__nject_g{}", i);
+            match p {
+                GenericParam::Lifetime(_) => quote! { #d #var_name:lifetime },
+                GenericParam::Type(_) => quote! { #d #var_name:ty },
+                GenericParam::Const(_) => quote! { #d #var_name:expr },
+            }
+        });
+        let trailing_comma = match arg_count {
+            0 => quote! {},
+            _ => quote! { #d(,)? },
+        };
+        // Each export is named by the provider through
+        // `<Module as nject::Export<'prov, N, Provider>>::Ty`, so its type is resolved in the
+        // module's scope. The written type, with the import's generic args, is only used as a key
+        // to merge the exports of the same type.
+        let substitution = Substitution::import_args(&params, arg_count);
+        let export_entries = struct_type_exports.iter().map(|(index, ty)| {
+            let index = proc_macro2::Literal::usize_unsuffixed(*index);
+            let key = substitute_generics(quote!(#ty), &substitution);
+            quote! {
+                {
+                    field = [#d(#d __nject_field)*],
+                    module = [#d(#d __nject_module_ty)*],
+                    index = [#index],
+                    key = [#key],
+                }
+            }
+        });
         quote! {
-            (@nject_collect #d(#d __nject_rest:tt)*) => {
-                ::core::compile_error!(#message);
-            };
-        }
-    };
-    quote! {
-        // `crate` can appear in the merge keys: they are only compared as text.
-        #[allow(clippy::crate_in_macro_def)]
-        #[allow(non_local_definitions)]
-        #[doc(hidden)]
-        #[macro_export]
-        macro_rules! #macro_name {
             (
                 @nject_collect
                 next = [#d(#d __nject_next:tt)*],
                 field = [#d(#d __nject_field:tt)*],
                 module_ty = [#d(#d __nject_module_ty:tt)*],
-                module_args = [#module_args_pattern],
+                module_args = [#(#patterns),* #trailing_comma],
                 exports = [#d(#d __nject_exports:tt)*],
                 provider_generics = [#d(#d __nject_pg:tt)*],
                 provider_type = [#d(#d __nject_pt:tt)*],
@@ -563,11 +592,75 @@ fn gen_module_macro(
                     fields_prefix = [#d(#d __nject_fp)*],
                 }
             };
+        }
+    });
+    // Without this arm, a generic module imported without its generic args (ex: `Module`
+    // instead of `Module<'a>`) fails with "no rules expected `]`".
+    let missing_args_arm = if params.is_empty() {
+        quote! {}
+    } else {
+        let example_count = match required_count {
+            0 => params.len(),
+            n => n,
+        };
+        let example = params[..example_count]
+            .iter()
+            .map(|p| match p {
+                GenericParam::Lifetime(l) => l.lifetime.to_string(),
+                GenericParam::Type(t) => t.ident.to_string(),
+                GenericParam::Const(c) => c.ident.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = format!(
+            "`{ident}` is generic: write its generic arguments where it is imported, ex: `{ident}<{example}>`"
+        );
+        quote! {
+            (@nject_collect #d(#d __nject_rest:tt)*) => {
+                ::core::compile_error!(#message);
+            };
+        }
+    };
+    quote! {
+        // `crate` can appear in the merge keys: they are only compared as text.
+        #[allow(clippy::crate_in_macro_def)]
+        #[allow(non_local_definitions)]
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! #macro_name {
+            #(#arms)*
             #missing_args_arm
         }
         #[allow(non_local_definitions)]
         #[allow(unused_imports)]
         #[doc(hidden)]
         #vis use #macro_name as #ident;
+    }
+}
+
+/// The name of the module's `#[macro_export]` macro, unique in the crate.
+///
+/// It hashes the struct tokens and the span's debug output, which includes the macro expansion it
+/// comes from, unlike `Span::file/line/column`: identical modules generated by a declarative macro
+/// share their source location (see the `define_identical_module` test).
+///
+/// Identical modules generated in the same expansion (ex: in a `$(...)*` repetition) share their
+/// span too. They are told apart by their order: a crate's macros are expanded in order, by a
+/// single process.
+fn unique_macro_name(input: &DeriveInput, ident: &syn::Ident) -> syn::Ident {
+    use std::hash::{Hash, Hasher};
+    static GENERATED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    let hash = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        quote!(#input).to_string().hash(&mut h);
+        format!("{:?}", ident.span().unwrap()).hash(&mut h);
+        h.finish()
+    };
+    let mut generated = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = generated.iter().filter(|h| **h == hash).count();
+    generated.push(hash);
+    match previous {
+        0 => format_ident!("__nject_module_{}_{:016x}", ident, hash),
+        n => format_ident!("__nject_module_{}_{:016x}_{}", ident, hash, n),
     }
 }

@@ -156,3 +156,20 @@ impl Greeter for GreeterTwo {
         "Greeting Two".into()
     }
 }
+
+#[test]
+fn provide_with_generic_defaults_should_give_corresponding_values() {
+    // Given
+    #[injectable]
+    struct DefaultFacade<T = i32>(T);
+
+    #[provider]
+    #[provide(i32, 123)]
+    struct DefaultProvider<T = u8>(T);
+    let provider: DefaultProvider = DefaultProvider(1);
+    // When
+    let facade = provider.provide::<DefaultFacade>();
+    // Then
+    assert_eq!(facade.0, 123);
+    assert_eq!(provider.0, 1u8);
+}
