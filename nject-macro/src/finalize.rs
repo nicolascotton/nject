@@ -138,10 +138,11 @@ fn gen_provider_impl(
     let where_clause = with_trailing_comma(where_clause);
 
     // Bounding on the module impl defers its requirements (e.g. `'prov: 'module_lifetime`)
-    // to the call site instead of requiring them for every `'prov`.
+    // to the call site instead of requiring them for every `'prov`. `Module: 'prov` lets
+    // export types borrow the module or its generic params (e.g. `&'prov T`).
     quote! {
         impl<'prov, #provider_generics> nject::Provider<'prov, #ty> for #provider_type
-            where #where_clause #module: nject::RefInjectable<'prov, #ty, #provider_type>
+            where #where_clause #module: 'prov + nject::RefInjectable<'prov, #ty, #provider_type>
         {
             #[inline]
             fn provide(&'prov self) -> #ty {
@@ -198,7 +199,7 @@ fn gen_iterable_impl(
         .map(|(_, entry)| {
             let module = &entry.module;
             let entry_ty = entry.ty(provider_type);
-            quote! { #module: nject::RefIterable<'prov, #entry_ty, #provider_type>, }
+            quote! { #module: 'prov + nject::RefIterable<'prov, #entry_ty, #provider_type>, }
         })
         .collect::<Vec<_>>();
 

@@ -113,6 +113,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         None => quote! {},
     };
     let generic_params = input.generic_params();
+    let export_type_params = generic_params
+        .iter()
+        .filter_map(|p| match p {
+            GenericParam::Type(t) => Some(&t.ident),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let struct_export_outputs = struct_export_groups
         .iter()
         .enumerate()
@@ -149,9 +156,14 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             };
 
             let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
+            // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`).
+            // This holds wherever a `&'prov` reference to the module exists.
             let export_output = quote! {
                 impl<'prov, #(#generic_params,)*NjectProvider> nject::Export<'prov, #export_index, NjectProvider> for #ident<#(#generic_keys),*>
-                    where #where_predicates
+                    where
+                        #(#lifetime_keys: 'prov,)*
+                        #(#export_type_params: 'prov,)*
+                        #where_predicates
                 {
                     type Ty = #ty;
                 }
