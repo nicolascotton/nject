@@ -457,6 +457,64 @@ fn main() {
 1. Exports with the same name must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types exported with the same name". To export both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name.
 1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
 
+### Initialize modules created from other modules
+`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive.
+```rust
+use nject::{init, injectable, module, provider};
+
+#[injectable]
+struct Config {
+    #[inject(5432)]
+    port: u16,
+}
+
+#[injectable]
+#[module]
+struct ConfigModule {
+    #[export]
+    config: Config,
+}
+
+struct Pool {
+    port: u16,
+}
+
+#[injectable]
+#[module]
+struct PoolModule {
+    // Created from the export of `ConfigModule`.
+    #[inject(|config: &'prov Config| Pool { port: config.port })]
+    #[export]
+    pool: Pool,
+}
+
+#[injectable]
+#[module]
+#[export(u16, self.0.port)]
+// Keeps a reference to the export of `ConfigModule`.
+struct PortModule<'a>(&'a Config);
+
+#[injectable]
+#[provider]
+struct Provider(#[import] PoolModule);
+
+#[injectable]
+#[provider]
+struct BorrowingProvider<'a>(#[import] PortModule<'a>);
+
+fn main() {
+    let provider: Provider = init!(ConfigModule, PoolModule);
+    assert_eq!(provider.provide::<&Pool>().port, 5432);
+
+    init! {
+        let borrowing: BorrowingProvider = ConfigModule, PortModule;
+    }
+    assert_eq!(borrowing.provide::<u16>(), 5432);
+}
+```
+#### Limitations
+1. The listed modules are only used to create the modules after them: the provider creates its own instance of each module it imports.
+
 ### Use scopes to scope dependencies
 ```rust
 use nject::{init, injectable, module, provider};
