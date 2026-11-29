@@ -1,0 +1,5 @@
+error: `#[injectable]` only supports structs; to inject an enum, use `#[inject(...)]` with the value to inject
+ --> tests/ui/injectable_on_enum.rs:4:1
+  |
+4 | enum Mode {
+  | ^^^^

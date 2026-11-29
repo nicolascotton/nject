@@ -1,0 +1,5 @@
+error: `#[module]` only supports structs
+ --> tests/ui/module_on_union.rs:4:1
+  |
+4 | union Module {
+  | ^^^^^
