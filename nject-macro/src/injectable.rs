@@ -114,7 +114,7 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
         #[derive(nject::InjectableHelperAttr)]
         #input
 
-        impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, #ident<#(#generic_keys),*>, NjectProvider> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
                 NjectProvider: #(nject::Provider<'prov, #prov_types>)+*, #where_predicates
