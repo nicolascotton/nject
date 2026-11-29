@@ -416,7 +416,7 @@ fn init_block_with_cross_module_borrowing_should_work() {
     );
 
     init! {
-        let provider: AppProvider<'_> = CrossConfigModule, CrossServiceModule;
+        let provider: AppProvider<'_> = CrossConfigModule, CrossServiceModule<'a>;
     }
 
     let svc: CrossService = provider.provide();
@@ -613,7 +613,7 @@ fn init_block_with_field_exports_and_three_modules_should_work() {
     );
 
     init! {
-        let provider: AppProvider<'_> = FieldThreeConfigModule, FieldThreeCacheModule;
+        let provider: AppProvider<'_> = FieldThreeConfigModule, FieldThreeCacheModule<'a>;
     }
 
     let cfg: &FieldThreeConfig = provider.provide();
@@ -704,4 +704,38 @@ fn init_block_with_borrowing_module_before_the_last_one_should_work() {
         let provider: AppProvider = MiddleConfigModule, MiddlePortModule<'a>, MiddleUrlModule;
     }
     assert_eq!(provider.provide::<String>(), "localhost:5432");
+}
+
+#[test]
+fn init_block_should_create_the_target_from_the_exports_of_the_last_module() {
+    #[injectable]
+    #[module]
+    #[export(u16, 5432)]
+    struct LastPortModule;
+
+    #[injectable]
+    struct LastService(u16);
+
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] LastPortModule, LastService);
+
+    let expr: Provider = init!(LastPortModule);
+    init! {
+        let block: Provider = LastPortModule;
+    }
+    assert_eq!(expr.1.0, 5432);
+    assert_eq!(block.1.0, 5432);
+}
+
+#[test]
+fn init_block_with_raw_identifier_should_declare_it() {
+    #[injectable]
+    #[provider]
+    struct Provider(#[inject(1)] i32);
+
+    init! {
+        let r#type: Provider;
+    }
+    assert_eq!(r#type.0, 1);
 }
