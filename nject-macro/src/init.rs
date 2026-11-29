@@ -37,8 +37,11 @@ impl Parse for InitInput {
             let mut declarations = Vec::new();
             while !input.is_empty() {
                 declarations.push(input.parse::<LetDecl>()?);
-                // Consume optional semicolon between/after declarations
-                while !input.is_empty() && input.peek(Token![;]) {
+                // Declarations are separated by `;`, optional after the last one.
+                if !input.is_empty() {
+                    if !input.peek(Token![;]) {
+                        return Err(input.error("expected `;` after the declaration"));
+                    }
                     input.parse::<Token![;]>()?;
                 }
             }
