@@ -16,24 +16,28 @@ use proc_macro::TokenStream;
 use provider::handle_provider;
 
 /// For internal purposes only. Should not be used.
+#[doc(hidden)]
 #[proc_macro_derive(InjectableHelperAttr, attributes(inject))]
 pub fn injectable_helper_attr(_item: TokenStream) -> TokenStream {
     TokenStream::new()
 }
 
 /// For internal purposes only. Should not be used.
+#[doc(hidden)]
 #[proc_macro_derive(ModuleHelperAttr, attributes(export))]
 pub fn module_helper_attr(_item: TokenStream) -> TokenStream {
     TokenStream::new()
 }
 
 /// For internal purposes only. Should not be used.
+#[doc(hidden)]
 #[proc_macro_derive(ProviderHelperAttr, attributes(import, provide, scope))]
 pub fn provider_helper_attr(_item: TokenStream) -> TokenStream {
     TokenStream::new()
 }
 
 /// For internal purposes only. Should not be used.
+#[doc(hidden)]
 #[proc_macro_derive(ScopeHelperAttr, attributes(arg))]
 pub fn scope_helper_attr(_item: TokenStream) -> TokenStream {
     TokenStream::new()

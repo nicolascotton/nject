@@ -3,9 +3,13 @@
 #![doc = include_str!("../README.md")]
 
 #[cfg(feature = "macro")]
+pub use nject_macro::{init, inject, injectable, module, provider};
+
+#[cfg(feature = "macro")]
+#[doc(hidden)]
 pub use nject_macro::{
     __nject_finalize_imports, InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr,
-    ScopeHelperAttr, init, inject, injectable, module, provider,
+    ScopeHelperAttr,
 };
 
 /// Provide a value for a specified type. Should be used with the `provide` macro for a better experience.
@@ -164,14 +168,41 @@ where
     }
 }
 
-/// For internal purposes only. Should not be used.
-#[doc(hidden)]
+/// Iterate over all the values of a type exported by the modules imported by a provider
+/// (`#[export(...)]` on the module struct), in import order.
+/// Providers expose it through their `iter` method; use the trait to write code generic over providers.
+/// ```rust
+/// use nject::{Iterable, init, injectable, module, provider};
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u8, 1)]
+/// struct One;
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u8, 2)]
+/// struct Two;
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider(#[import] One, #[import] Two);
+///
+/// fn sum<'prov>(provider: &'prov impl Iterable<'prov, u8>) -> u8 {
+///     provider.iter().sum()
+/// }
+///
+/// let provider: Provider = init!();
+/// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2]);
+/// assert_eq!(sum(&provider), 3);
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
     label = "no module imported by `{Self}` exports `{T}`",
     note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
 )]
 pub trait Iterable<'prov, T> {
+    /// Iterates over the exported values of type `T`, in import order.
     fn iter(&'prov self) -> impl Iterator<Item = T>;
 }
 

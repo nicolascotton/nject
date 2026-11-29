@@ -4,7 +4,7 @@ error[E0277]: `Provider` cannot iterate over `u8`
 7 |     let _ = Provider.iter::<u8>().count();
   |                             ^^ no module imported by `Provider` exports `u8`
   |
-help: the trait `nject::Iterable<'_, u8>` is not implemented for `Provider`
+help: the trait `Iterable<'_, u8>` is not implemented for `Provider`
  --> tests/ui/missing_iterable_export.rs:4:1
   |
 4 | struct Provider;
@@ -23,7 +23,7 @@ error[E0277]: `Provider` cannot iterate over `u8`
 7 |     let _ = Provider.iter::<u8>().count();
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no module imported by `Provider` exports `u8`
   |
-help: the trait `nject::Iterable<'_, u8>` is not implemented for `Provider`
+help: the trait `Iterable<'_, u8>` is not implemented for `Provider`
  --> tests/ui/missing_iterable_export.rs:4:1
   |
 4 | struct Provider;
