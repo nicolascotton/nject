@@ -5,8 +5,7 @@ use quote::{ToTokens, quote};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    AngleBracketedGenericArguments, Expr, ExprClosure, Fields, GenericArgument, GenericParam,
-    Ident, Pat, PatType, Path, PathSegment, Type,
+    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Pat, PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
 };
@@ -35,10 +34,24 @@ impl ToTokens for DeriveInput {
 }
 
 impl DeriveInput {
+    /// Fails unless the input is a struct, which `fields` requires.
+    pub fn ensure_struct(&self, macro_name: &str, hint: Option<&str>) -> syn::Result<()> {
+        let span = match &self.data {
+            syn::Data::Struct(_) => return Ok(()),
+            syn::Data::Enum(e) => e.enum_token.span,
+            syn::Data::Union(u) => u.union_token.span,
+        };
+        let message = match hint {
+            Some(hint) => format!("`#[{macro_name}]` only supports structs; {hint}"),
+            None => format!("`#[{macro_name}]` only supports structs"),
+        };
+        Err(syn::Error::new(span, message))
+    }
+    /// The struct fields. `ensure_struct` must have been called first.
     pub fn fields(&self) -> &Fields {
         match &self.data {
             syn::Data::Struct(d) => &d.fields,
-            _ => panic!("Unsupported type. Macro should be used on a struct"),
+            _ => unreachable!("`ensure_struct` must be called first"),
         }
     }
     pub fn field_types(&self) -> Vec<&Type> {
@@ -146,97 +159,22 @@ impl Parse for FieldFactoryExpr {
     }
 }
 
-/// Substitute an identity in path recursively.
-pub fn substitute_in_path(path: &mut Path, from: &str, to: &str) {
-    for segment in path.segments.iter_mut() {
-        substitute_in_path_segment(segment, from, to)
+/// Parses the arguments of each attribute as `T`, so that invalid attributes are reported as
+/// compile errors before the macro generates any code.
+pub fn validate_attrs<'a, T: Parse>(
+    attrs: impl IntoIterator<Item = &'a Attribute>,
+    attr_name: &str,
+) -> syn::Result<()> {
+    for attr in attrs {
+        attr.parse_args::<T>().map_err(|e| {
+            error::combine(
+                syn::Error::new(
+                    attr.span(),
+                    format!("Unable to parse {attr_name} attribute."),
+                ),
+                e,
+            )
+        })?;
     }
-}
-
-/// Substitute an identity in generic arg recursively.
-pub fn substitute_in_type(ty: &mut Type, from: &str, to: &str) {
-    match ty {
-        Type::Path(p) => substitute_in_path(&mut p.path, from, to),
-        Type::Reference(r) => substitute_in_type(&mut r.elem, from, to),
-        Type::Array(a) => substitute_in_type(&mut a.elem, from, to),
-        Type::Slice(s) => substitute_in_type(&mut s.elem, from, to),
-        Type::Paren(p) => substitute_in_type(&mut p.elem, from, to),
-        Type::Tuple(t) => {
-            for elem in &mut t.elems {
-                substitute_in_type(elem, from, to)
-            }
-        }
-        Type::TraitObject(t) => {
-            for bound in &mut t.bounds {
-                if let syn::TypeParamBound::Trait(t) = bound {
-                    substitute_in_path(&mut t.path, from, to)
-                }
-            }
-        }
-        _ => panic!(
-            "Unsupported type. Must be a Path, Reference or Trait: {}",
-            ty.to_token_stream()
-        ),
-    };
-}
-
-/// Substitute an identity in path segment recursively.
-fn substitute_in_path_segment(segment: &mut PathSegment, from: &str, to: &str) {
-    if segment.ident.to_string().eq(from) {
-        segment.ident = syn::Ident::new(to, segment.ident.span());
-    }
-    let arguments = &mut segment.arguments;
-    match arguments {
-        syn::PathArguments::None => (),
-        syn::PathArguments::AngleBracketed(b) => {
-            for arg in &mut b.args {
-                substitute_in_generic_argument(arg, from, to)
-            }
-        }
-        syn::PathArguments::Parenthesized(p) => {
-            for arg in &mut p.inputs {
-                substitute_in_type(&mut arg.ty, from, to)
-            }
-        }
-    };
-}
-
-/// Substitute an identity in generic args recursively.
-fn substitute_in_angle_bracketed_generic_arguments(
-    args: &mut AngleBracketedGenericArguments,
-    from: &str,
-    to: &str,
-) {
-    for arg in &mut args.args {
-        substitute_in_generic_argument(arg, from, to)
-    }
-}
-
-/// Substitute an identity in generic arg recursively.
-fn substitute_in_generic_argument(arg: &mut GenericArgument, from: &str, to: &str) {
-    match arg {
-        syn::GenericArgument::Type(ty) => substitute_in_type(ty, from, to),
-        syn::GenericArgument::Const(_) => (),
-        syn::GenericArgument::AssocType(a) => {
-            if let Some(args) = &mut a.generics {
-                substitute_in_angle_bracketed_generic_arguments(args, from, to)
-            }
-            substitute_in_type(&mut a.ty, from, to)
-        }
-        syn::GenericArgument::AssocConst(_) => (),
-        syn::GenericArgument::Constraint(c) => {
-            if let Some(args) = &mut c.generics {
-                substitute_in_angle_bracketed_generic_arguments(args, from, to)
-            }
-            for bound in &mut c.bounds {
-                match bound {
-                    syn::TypeParamBound::Trait(t) => substitute_in_path(&mut t.path, from, to),
-                    syn::TypeParamBound::Lifetime(_) => (),
-                    syn::TypeParamBound::Verbatim(_) => (),
-                    _ => (),
-                };
-            }
-        }
-        _ => (),
-    }
+    Ok(())
 }

@@ -207,3 +207,21 @@ struct StructWithPartiallyInjectableDepAndInjectAttr(
     #[inject(|injectable_dep: StructWithoutDeps| PartiallyInjectableStruct { value: 111, injectable_dep })]
      PartiallyInjectableStruct,
 );
+
+#[test]
+fn provide_enum_with_inject_attr_should_provide_the_injected_value() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    #[nject::inject(Mode::Safe)]
+    enum Mode {
+        #[allow(dead_code)]
+        Fast,
+        Safe,
+    }
+    #[provider]
+    struct Provider;
+    // When
+    let mode = Provider.provide::<Mode>();
+    // Then
+    assert_eq!(mode, Mode::Safe);
+}

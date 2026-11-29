@@ -31,6 +31,7 @@ pub(crate) fn handle_provider(
     item: proc_macro::TokenStream,
 ) -> syn::Result<proc_macro::TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
+    input.ensure_struct("provider", None)?;
     let ident = &input.ident;
     let fields = input.fields().iter().collect::<Vec<_>>();
     let generic_keys = input.generic_keys();
@@ -78,6 +79,17 @@ pub(crate) fn handle_provider(
         .iter()
         .filter(|a| a.path().is_ident("scope"))
         .collect::<Vec<_>>();
+    crate::core::validate_attrs::<ProvideFieldInput>(
+        provide_attr_indexes
+            .iter()
+            .flat_map(|(_, attrs)| attrs.iter().copied())
+            .filter(|a| !matches!(a.meta, syn::Meta::Path(_))),
+        "provide",
+    )?;
+    crate::core::validate_attrs::<ProvideStructInput>(
+        provide_input_attr.iter().copied(),
+        "provide",
+    )?;
 
     let fields_path_prefix = quote! {};
     let import_outputs = gen_imports_for_import_attr(
@@ -548,6 +560,7 @@ fn gen_providers_for_provide_attr_on_fields(
         };
         let inputs = attrs.iter().map(|a| match a.meta {
             syn::Meta::Path(_) => ProvideFieldInput::Type(field.ty.to_owned()),
+            // Validated in `handle_provider`.
             _ => a.parse_args::<ProvideFieldInput>().unwrap()
         });
         let index = syn::Index::from(*i);
@@ -619,6 +632,7 @@ pub(crate) fn gen_providers_for_provide_attr_on_struct(
 ) -> Vec<proc_macro2::TokenStream> {
     let input_provide_outputs = provide_input_attr
         .iter()
+        // Validated in `handle_provider`.
         .map(|a| a.parse_args::<ProvideStructInput>().unwrap())
         .map(|t| {
             let (ty, inputs, value) = match t {
