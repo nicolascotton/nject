@@ -4,5 +4,5 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-leptos.workspace = true
+leptos = { workspace = true, features = ["csr"] }
 nject.workspace = true
