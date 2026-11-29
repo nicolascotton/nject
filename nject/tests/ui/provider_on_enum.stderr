@@ -1,0 +1,5 @@
+error: `#[provider]` only supports structs
+ --> tests/ui/provider_on_enum.rs:4:1
+  |
+4 | enum Provider {
+  | ^^^^

@@ -30,6 +30,7 @@ type ExportFieldInput = FieldFactoryExpr;
 
 pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
+    input.ensure_struct("module", None)?;
     let ident = &input.ident;
     let fields = input.fields().iter().collect::<Vec<_>>();
     let struct_exports = input
@@ -61,6 +62,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             }
         })
         .collect::<Vec<_>>();
+    crate::core::validate_attrs::<ExportFieldInput>(
+        export_attr_indexes
+            .iter()
+            .flat_map(|(_, attrs)| attrs.iter().copied())
+            .filter(|a| !matches!(a.meta, syn::Meta::Path(_))),
+        "export",
+    )?;
     let export_type = |e: &ExportStructInput| match e {
         ExportStructInput::TypeExpr(t, _) => t.to_owned(),
         ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
@@ -109,13 +117,10 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .iter()
         .enumerate()
         .map(|(export_index, (_, exports))| {
-            let values = exports.iter().map(|e| {
-                let (mut ty, inputs, value) = match e.to_owned().to_owned() {
-                    ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
-                    ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
-                };
-                super::core::substitute_in_type(&mut ty, "Self", ident.to_string().as_str());
-                (ty, inputs, value)
+            // `Self` in export types is the module: they are only used in impls on the module.
+            let values = exports.iter().map(|e| match e.to_owned().to_owned() {
+                ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
+                ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
             }).collect::<Vec<_>>();
             let iter_match_outputs = values.iter().enumerate().map(|(index,(_, inputs, value))| {
                 quote! {
@@ -204,6 +209,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         };
         let inputs = attrs.iter().map(|a| match a.meta {
             syn::Meta::Path(_) => ExportFieldInput::Type(field.ty.to_owned()),
+            // Validated in `handle_module`.
             _ => a.parse_args::<ExportFieldInput>().unwrap()
         });
         let index = syn::Index::from(*i);

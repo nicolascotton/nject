@@ -21,6 +21,10 @@ impl Parse for InjectExpr {
 
 pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
+    input.ensure_struct(
+        "injectable",
+        Some("to inject an enum, use `#[inject(...)]` with the value to inject"),
+    )?;
     let ident = &input.ident;
     let fields = input.fields();
     let types = input.field_types();
