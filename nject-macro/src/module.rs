@@ -594,28 +594,62 @@ fn gen_module_macro(
             };
         }
     });
-    // Without this arm, a generic module imported without its generic args (ex: `Module`
-    // instead of `Module<'a>`) fails with "no rules expected `]`".
-    let missing_args_arm = if params.is_empty() {
+    // Without these arms, a generic module imported without its generic args (ex: `Module`
+    // instead of `Module<'a>`), or with args that don't match its params, fails with
+    // "no rules expected ...".
+    let wrong_args_arms = if params.is_empty() {
         quote! {}
     } else {
-        let example_count = match required_count {
-            0 => params.len(),
-            n => n,
+        let name = |p: &GenericParam| match p {
+            GenericParam::Lifetime(l) => l.lifetime.to_string(),
+            GenericParam::Type(t) => t.ident.to_string(),
+            GenericParam::Const(c) => c.ident.to_string(),
         };
-        let example = params[..example_count]
+        let required = params[..required_count]
+            .iter()
+            .map(|p| name(p))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let declared = params
             .iter()
             .map(|p| match p {
-                GenericParam::Lifetime(l) => l.lifetime.to_string(),
-                GenericParam::Type(t) => t.ident.to_string(),
-                GenericParam::Const(c) => c.ident.to_string(),
+                GenericParam::Type(t) => match &t.default {
+                    Some((_, ty)) => format!("{} = {}", t.ident, quote!(#ty)),
+                    None => name(p),
+                },
+                GenericParam::Const(c) => match &c.default {
+                    Some((_, expr)) => format!("{} = {}", c.ident, quote!(#expr)),
+                    None => name(p),
+                },
+                GenericParam::Lifetime(_) => name(p),
             })
             .collect::<Vec<_>>()
             .join(", ");
+        // Only when args are required: otherwise, the arm without args matches.
+        let missing_args_arm = if required_count == 0 {
+            quote! {}
+        } else {
+            let message = format!(
+                "`{ident}` is generic: write its generic arguments where it is imported, ex: `{ident}<{required}>`"
+            );
+            quote! {
+                (
+                    @nject_collect
+                    next = [#d(#d __nject_next:tt)*],
+                    field = [#d(#d __nject_field:tt)*],
+                    module_ty = [#d(#d __nject_module_ty:tt)*],
+                    module_args = [],
+                    #d(#d __nject_rest:tt)*
+                ) => {
+                    ::core::compile_error!(#message);
+                };
+            }
+        };
         let message = format!(
-            "`{ident}` is generic: write its generic arguments where it is imported, ex: `{ident}<{example}>`"
+            "the generic arguments of `{ident}` don't match its generic parameters: `{ident}<{declared}>`"
         );
         quote! {
+            #missing_args_arm
             (@nject_collect #d(#d __nject_rest:tt)*) => {
                 ::core::compile_error!(#message);
             };
@@ -629,7 +663,7 @@ fn gen_module_macro(
         #[macro_export]
         macro_rules! #macro_name {
             #(#arms)*
-            #missing_args_arm
+            #wrong_args_arms
         }
         #[allow(non_local_definitions)]
         #[allow(unused_imports)]
