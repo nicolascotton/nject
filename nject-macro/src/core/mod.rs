@@ -11,26 +11,48 @@ use syn::{
     spanned::Spanned,
 };
 
-pub struct DeriveInput(syn::DeriveInput);
+pub struct DeriveInput {
+    input: syn::DeriveInput,
+    /// The generic params without their defaults (`T = u8` → `T`), which `impl` blocks don't allow.
+    impl_params: Vec<GenericParam>,
+}
 
 impl Deref for DeriveInput {
     type Target = syn::DeriveInput;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.input
     }
 }
 
 impl Parse for DeriveInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let input = input.parse()?;
-        Ok(Self(input))
+        let input: syn::DeriveInput = input.parse()?;
+        let impl_params = input
+            .generics
+            .params
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                match &mut p {
+                    GenericParam::Type(t) => {
+                        t.default = None;
+                    }
+                    GenericParam::Const(c) => {
+                        c.default = None;
+                    }
+                    GenericParam::Lifetime(_) => {}
+                }
+                p
+            })
+            .collect();
+        Ok(Self { input, impl_params })
     }
 }
 
 impl ToTokens for DeriveInput {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        self.0.to_tokens(tokens);
+        self.input.to_tokens(tokens);
     }
 }
 
@@ -64,8 +86,9 @@ impl DeriveInput {
             .filter_map(|f| f.ident.as_ref())
             .collect::<Vec<_>>()
     }
+    /// The generic params, without their defaults: for `impl` blocks and generated structs.
     pub fn generic_params(&self) -> Vec<&GenericParam> {
-        self.generics.params.iter().collect::<Vec<_>>()
+        self.impl_params.iter().collect::<Vec<_>>()
     }
     pub fn generic_keys(&self) -> Vec<TokenStream> {
         self.generics

@@ -287,6 +287,7 @@ fn main() {
 ```
 #### Limitations
 1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
+1. Modules are imported through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which the provider calls. Importing a type alias, or a struct without `#[module]`, fails with "cannot find macro `Name`".
 
 ### Use modules to export public dependencies
 ```rust
@@ -344,6 +345,7 @@ fn main() {
 ```
 #### Limitations
 1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
+1. A provider gets each type in a single way: a type exported on the struct can't also be `#[injectable]` or given by the provider's `#[provide]` attributes. Otherwise, compilation fails with conflicting implementations of `Provider`.
 
 ### Use generic modules
 ```rust

@@ -295,7 +295,7 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
 
     let mut outputs = Vec::new();
 
-    for entries in grouped.values() {
+    for (_, entries) in &grouped {
         let (_, first_entry) = entries.first().unwrap();
         let (_, last_entry) = entries.last().unwrap();
         let ty = first_entry.ty(provider_type);
