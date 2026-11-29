@@ -18,6 +18,9 @@ nject = { path = "nject" }
 nject-macro = { path = "nject-macro", version = "=0.6.0" }
 nject-test-external = { path = "nject-test-external" }
 
+# Tests
+trybuild = "1"
+
 # nject-macro
 proc-macro2 = "1"
 quote = "1"
