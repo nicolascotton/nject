@@ -6,3 +6,6 @@ publish = false
 [dependencies]
 leptos = { workspace = true, features = ["csr"] }
 nject.workspace = true
+
+[lints]
+workspace = true

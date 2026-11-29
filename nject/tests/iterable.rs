@@ -23,7 +23,7 @@ fn iter_with_multiple_exports_for_a_type_from_different_modules_should_return_it
     // When
     let values = provider.iter::<&str>().collect::<Vec<_>>();
     // Then
-    assert_eq!(values, vec!["First", "Last"])
+    assert_eq!(values, vec!["First", "Last"]);
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn provide_with_multiple_exports_for_a_type_from_different_modules_should_return
     // When
     let value = provider.provide::<&str>();
     // Then
-    assert_eq!(value, "Last")
+    assert_eq!(value, "Last");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn iter_with_multiple_exports_for_a_type_from_same_modules_should_return_iterabl
     // When
     let values = provider.iter::<&str>().collect::<Vec<_>>();
     // Then
-    assert_eq!(values, vec!["First", "Last"])
+    assert_eq!(values, vec!["First", "Last"]);
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn provide_with_multiple_exports_for_a_type_from_same_modules_should_return_last
     // When
     let value = provider.provide::<&str>();
     // Then
-    assert_eq!(value, "Last")
+    assert_eq!(value, "Last");
 }
 
 #[test]
@@ -149,5 +149,5 @@ fn iter_with_single_export_for_a_type_should_return_iterable_of_one() {
     // When
     let values = provider.iter::<&str>().collect::<Vec<_>>();
     // Then
-    assert_eq!(values, vec!["Only"])
+    assert_eq!(values, vec!["Only"]);
 }

@@ -15,9 +15,18 @@ jobs:
 
     steps:
       - uses: actions/checkout@v3
+      - name: Install rustfmt and clippy
+        run: rustup component add --toolchain stable rustfmt clippy
+      - name: Check formatting
+        run: cargo +stable fmt --all --check
       - name: Build
         run: cargo +stable build --verbose
       - name: Run tests
         run: cargo +stable test --verbose
       - name: Build examples
         run: cargo +stable build --workspace --bins --verbose
+      # The benchmark's tests need nightly (`#[bench]`): only its library is linted on stable.
+      - name: Clippy
+        run: |
+          cargo +stable clippy --workspace --exclude perf --all-targets -- -D warnings
+          cargo +stable clippy -p perf -- -D warnings

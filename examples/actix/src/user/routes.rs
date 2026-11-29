@@ -5,7 +5,7 @@ use super::{
 };
 use actix_web::{
     Either, HttpResponse, Responder, Result, Scope, delete, get, post, put,
-    web::{self, Json, Path, scope},
+    web::{Json, Path, scope},
 };
 
 pub fn create_scope() -> Scope {
@@ -21,9 +21,9 @@ async fn get_user(provider: Prov, user_id: Path<i64>) -> Result<impl Responder> 
     let service = provider.provide::<UserService>();
     let result = service.get(*user_id).await;
     match result {
-        Ok(user) => Ok(Either::Left(web::Json(user))),
+        Ok(user) => Ok(Either::Left(Json(user))),
         Err(error) => Ok(Either::Right((
-            web::Json(error),
+            Json(error),
             actix_web::http::StatusCode::BAD_REQUEST,
         ))),
     }
@@ -34,9 +34,9 @@ async fn create_user(provider: Prov, user: Json<CreateUser>) -> Result<impl Resp
     let service = provider.provide::<UserService>();
     let result = service.create(&user).await;
     match result {
-        Ok(user) => Ok(Either::Left(web::Json(user))),
+        Ok(user) => Ok(Either::Left(Json(user))),
         Err(error) => Ok(Either::Right((
-            web::Json(error),
+            Json(error),
             actix_web::http::StatusCode::BAD_REQUEST,
         ))),
     }
@@ -49,7 +49,7 @@ async fn update_user(provider: Prov, user: Json<User>) -> Result<impl Responder>
     match result {
         Ok(_) => Ok(Either::Left(HttpResponse::Ok())),
         Err(error) => Ok(Either::Right((
-            web::Json(error),
+            Json(error),
             actix_web::http::StatusCode::BAD_REQUEST,
         ))),
     }
@@ -62,7 +62,7 @@ async fn delete_user(provider: Prov, user_id: Path<i64>) -> Result<impl Responde
     match result {
         Ok(_) => Ok(Either::Left(HttpResponse::Ok())),
         Err(error) => Ok(Either::Right((
-            web::Json(error),
+            Json(error),
             actix_web::http::StatusCode::BAD_REQUEST,
         ))),
     }
