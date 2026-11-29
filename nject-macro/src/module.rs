@@ -265,7 +265,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             };
             let output = quote! {
                 #[allow(non_local_definitions)]
-                impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, #ty, NjectProvider> for #ty
+                impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, NjectProvider> for #ty
                     where
                         #prov_lifetimes
                         #provider_bound #where_predicates
