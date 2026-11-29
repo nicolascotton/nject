@@ -511,6 +511,29 @@ fn gen_module_macro(
     } else {
         quote! {}
     };
+    // Without this arm, a generic module imported without its generic args (ex: `Module`
+    // instead of `Module<'a>`) fails with "no rules expected `]`".
+    let missing_args_arm = if generic_params.is_empty() {
+        quote! {}
+    } else {
+        let params = generic_params
+            .iter()
+            .map(|p| match p {
+                GenericParam::Lifetime(l) => l.lifetime.to_string(),
+                GenericParam::Type(t) => t.ident.to_string(),
+                GenericParam::Const(c) => c.ident.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let message = format!(
+            "`{ident}` is generic: write its generic arguments where it is imported, ex: `{ident}<{params}>`"
+        );
+        quote! {
+            (@nject_collect #d(#d __nject_rest:tt)*) => {
+                ::core::compile_error!(#message);
+            };
+        }
+    };
     quote! {
         // `crate` can appear in the merge keys: they are only compared as text.
         #[allow(clippy::crate_in_macro_def)]
@@ -540,6 +563,7 @@ fn gen_module_macro(
                     fields_prefix = [#d(#d __nject_fp)*],
                 }
             };
+            #missing_args_arm
         }
         #[allow(non_local_definitions)]
         #[allow(unused_imports)]

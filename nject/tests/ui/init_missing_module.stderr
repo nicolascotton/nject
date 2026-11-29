@@ -1,0 +1,35 @@
+error[E0277]: `u16` cannot be provided by `ModulesListedInInit`
+  --> tests/ui/init_missing_module.rs:26:31
+   |
+26 |     let _provider: Provider = init!();
+   |                               ^^^^^^^ `u16` is not provided by `ModulesListedInInit`
+   |
+   = help: the trait `Injectable<'_, ModulesListedInInit>` is not implemented for `u16`
+   = note: `ModulesListedInInit` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/init_missing_module.rs:3:1
+   |
+ 3 | #[injectable]
+   | ^^^^^^^^^^^^^ `ConfigModule`
+...
+12 | #[injectable]
+   | ^^^^^^^^^^^^^ `PoolModule`
+13 | #[module]
+   | ^^^^^^^^^ `&'prov Pool`
+...
+20 | #[injectable]
+   | ^^^^^^^^^^^^^ `Provider`
+note: required for `ModulesListedInInit` to implement `nject::Provider<'_, u16>`
+  --> tests/ui/init_missing_module.rs:26:31
+   |
+26 |     let _provider: Provider = init!();
+   |                               ^^^^^^^
+note: required for `PoolModule` to implement `Injectable<'_, ModulesListedInInit>`
+  --> tests/ui/init_missing_module.rs:12:1
+   |
+12 | #[injectable]
+   | ^^^^^^^^^^^^^
+   = note: 3 redundant requirements hidden
+   = note: required for `ModulesListedInInit` to implement `nject::Provider<'_, Provider>`
+   = note: required for `ModulesListedInInit` to implement `nject::InitProvider<'_, Provider>`
+   = note: this error originates in the macro `init` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

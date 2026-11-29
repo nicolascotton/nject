@@ -1,0 +1,5 @@
+error: a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`
+  --> tests/ui/init_expr_with_borrowing_module.rs:23:51
+   |
+23 |     let _provider: Provider = init!(ConfigModule, PortModule<'a>);
+   |                                                   ^^^^^^^^^^^^^^
