@@ -8,3 +8,6 @@ actix-web.workspace = true
 nject.workspace = true
 serde.workspace = true
 sqlx.workspace = true
+
+[lints]
+workspace = true

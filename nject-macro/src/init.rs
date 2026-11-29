@@ -227,7 +227,7 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
         InitInput::Block { declarations } => {
             if declarations.is_empty() {
                 return Err(syn::Error::new(
-                    proc_macro2::Span::call_site(),
+                    Span::call_site(),
                     "init! block requires at least one let declaration",
                 ));
             }

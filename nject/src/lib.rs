@@ -1,4 +1,5 @@
 #![no_std]
+#![warn(missing_docs)]
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
 
@@ -43,6 +44,7 @@ pub use nject_macro::{
     note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
 )]
 pub trait Provider<'prov, Value> {
+    /// Provides a value of type `Value`.
     fn provide(&'prov self) -> Value;
 }
 
@@ -93,6 +95,7 @@ pub trait Provider<'prov, Value> {
     note = "`{Provider}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
 )]
 pub trait Injectable<'prov, Provider> {
+    /// Creates the value, injecting its dependencies from `provider`.
     fn inject(provider: &'prov Provider) -> Self;
 }
 
@@ -129,6 +132,7 @@ pub trait Injectable<'prov, Provider> {
 /// }
 /// ```
 pub trait Import<Module> {
+    /// The imported module.
     fn reference(&self) -> &Module;
 }
 

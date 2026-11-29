@@ -12,7 +12,7 @@ fn provide_with_simple_module_should_export_its_members_correctly() {
     // When
     let facade = provider.provide::<sub::SimpleFacade>();
     // Then
-    assert_eq!(facade, sub::expected_simple_facade(&provider.0))
+    assert_eq!(facade, sub::expected_simple_facade(&provider.0));
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn provide_with_ref_to_module_should_export_its_members_correctly() {
     // When
     let facade = provider.provide::<sub::SimpleFacade>();
     // Then
-    assert_eq!(facade, sub::expected_simple_facade(provider.0))
+    assert_eq!(facade, sub::expected_simple_facade(provider.0));
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn provide_with_generic_module_should_export_its_members_correctly() {
     // When
     let facade = provider.provide::<sub::GenericFacade<_>>();
     // Then
-    assert_eq!(facade, sub::expected_generic_facade(&provider.0))
+    assert_eq!(facade, sub::expected_generic_facade(&provider.0));
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn provide_with_module_with_ref_dep_should_export_its_members_correctly() {
     // When
     let facade = provider.provide::<sub::SimpleRefFacade>();
     // Then
-    assert_eq!(facade, sub::expected_simple_ref_facade(&provider.0))
+    assert_eq!(facade, sub::expected_simple_ref_facade(&provider.0));
 }
 
 #[test]
@@ -68,14 +68,14 @@ fn provide_with_module_with_dyn_dep_should_export_its_members_correctly() {
     struct Provider(#[import] sub::DynDepModule);
     let provider: Provider = init!();
     // When
-    let dep = provider.provide::<&dyn sub::Greeter>();
+    let dep = provider.provide::<&dyn Greeter>();
     // Then
-    assert_eq!(dep.greet(), sub::GreeterOne.greet())
+    assert_eq!(dep.greet(), sub::GreeterOne.greet());
 }
 
 #[injectable]
 #[module]
-#[export(std::rc::Rc<i32>, self.0.clone())]
+#[export(Rc<i32>, self.0.clone())]
 struct TestModule1(#[inject(Rc::new(123))] Rc<i32>);
 
 #[test]
@@ -89,7 +89,7 @@ fn provide_with_module_with_external_type_export_with_simple_factory_should_prov
     // When
     let dep = provider.provide::<Rc<i32>>();
     // Then
-    assert_eq!(*dep, 123)
+    assert_eq!(*dep, 123);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn provide_with_module_with_external_type_export_with_complex_factory_should_pro
     // When
     let dep = provider.provide::<Box<i32>>();
     // Then
-    assert_eq!(*dep, 123)
+    assert_eq!(*dep, 123);
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn provide_with_module_with_ref_external_type_export_should_provide_its_members_
     // When
     let dep = provider.provide::<&i32>();
     // Then
-    assert_eq!(dep, &123)
+    assert_eq!(dep, &123);
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn provide_with_generic_provider_importing_generic_module_with_internal_exports_
     // Given
     #[injectable]
     #[provider]
-    struct Provider<'a, T: 'a>(#[import] &'a sub::GenericInternalModule<T, 2>);
+    struct Provider<'a, T>(#[import] &'a sub::GenericInternalModule<T, 2>);
     let module: sub::GenericInternalModule<Vec<u8>, 2> = init!();
     let provider = Provider(&module);
     // When
@@ -459,7 +459,7 @@ fn iter_with_generic_module_imported_with_differently_spelled_args_should_merge_
     #[provider]
     #[provide(i32, 5)]
     struct Provider<'a>(
-        #[import] sub::GenericPublicModule<'a, core::primitive::i32, 3>,
+        #[import] sub::GenericPublicModule<'a, i32, 3>,
         #[import] spelled::BoxedI32Module,
     );
     let provider = Provider(
@@ -507,7 +507,7 @@ mod spelled {
     #[injectable]
     #[module]
     #[export(Box<dyn super::sub::Greeter + Send>, Box::new(crate::sub::GreeterOne))]
-    #[export(std::boxed::Box<dyn Send + crate::sub::Greeter>, Box::new(FullPath))]
+    #[export(Box<dyn Send + crate::sub::Greeter>, Box::new(FullPath))]
     pub struct BoundsModule;
 
     #[injectable]
@@ -721,7 +721,7 @@ mod sub {
 
     #[injectable]
     #[module]
-    #[export(std::boxed::Box<T>, |x: T| std::boxed::Box::new(x))]
+    #[export(Box<T>, |x: T| Box::new(x))]
     #[export([T; N], [T::default(); N])]
     #[export(&'a str, self.0)]
     #[export(&'prov Self, self)]
@@ -737,10 +737,10 @@ mod sub {
     #[injectable]
     #[module]
     #[export(
-        std::boxed::Box<dyn core::iter::Iterator<Item = Item>>,
-        |x: Item| std::boxed::Box::new(core::iter::once(x))
+        Box<dyn Iterator<Item = Item>>,
+        |x: Item| Box::new(core::iter::once(x))
     )]
-    #[export(core::option::Option<Option>, core::option::Option::Some(Option::default()))]
+    #[export(core::option::Option<Option>, Some(Option::default()))]
     pub struct ShadowingModule<Item: 'static, Option: Default> {
         #[inject(core::marker::PhantomData)]
         marker: core::marker::PhantomData<(Item, Option)>,
