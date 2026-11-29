@@ -56,8 +56,30 @@ pub trait Provider<'prov, Value> {
 ///
 /// let _facade: Facade = Provider.provide();
 /// ```
-pub trait Injectable<'prov, Injecty, Provider> {
-    fn inject(provider: &'prov Provider) -> Injecty;
+/// It can also be implemented manually:
+/// ```rust
+/// use nject::{Injectable, Provider, provider};
+///
+/// struct Greeting(String);
+///
+/// impl<'prov, P> Injectable<'prov, P> for Greeting
+/// where
+///     P: Provider<'prov, &'prov str>,
+/// {
+///     fn inject(provider: &'prov P) -> Self {
+///         Greeting(format!("Hello {}", provider.provide()))
+///     }
+/// }
+///
+/// #[provider]
+/// #[provide(&'prov str, "world")]
+/// struct Prov;
+///
+/// let greeting: Greeting = Prov.provide();
+/// assert_eq!(greeting.0, "Hello world");
+/// ```
+pub trait Injectable<'prov, Provider> {
+    fn inject(provider: &'prov Provider) -> Self;
 }
 
 /// Import exportations made from a module. Should be used with the `import` macro for a better experience.
