@@ -355,10 +355,46 @@ fn provide_with_same_generic_module_with_public_exports_imported_twice_should_ex
     let array_i32 = provider.provide::<[i32; 3]>();
     let array_u8 = provider.provide::<[u8; 2]>();
     let strs = provider.iter::<&str>().collect::<Vec<_>>();
+    let module_i32 = provider.provide::<&sub::GenericPublicModule<i32, 3>>();
+    let module_u8 = provider.provide::<&sub::GenericPublicModule<u8, 2>>();
     // Then
+    assert!(std::ptr::eq(module_i32, &provider.0));
+    assert!(std::ptr::eq(module_u8, &provider.1));
     assert_eq!((*boxed_i32, *boxed_u8), (1, 2));
     assert_eq!((array_i32, array_u8), ([0; 3], [0; 2]));
     assert_eq!(strs, vec!["first", "second"]);
+}
+
+#[test]
+fn provide_with_generic_module_exporting_references_to_its_params_should_export_them() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] sub::RefModule<i32>);
+    let provider = Provider(sub::RefModule(7));
+    // When
+    let value = provider.provide::<&i32>();
+    let module = provider.provide::<&sub::RefModule<i32>>();
+    // Then
+    assert!(std::ptr::eq(value, &provider.0.0));
+    assert!(std::ptr::eq(module, &provider.0));
+}
+
+#[test]
+fn provide_with_generic_provider_importing_generic_module_exporting_references_should_export_them()
+{
+    // Given
+    #[provider]
+    struct Provider<T>(#[import] sub::SliceModule<T>);
+    let provider = Provider(sub::SliceModule(vec![String::from("value")]));
+    // When
+    let values = provider.provide::<&[String]>();
+    let module = provider.provide::<&sub::SliceModule<String>>();
+    let all_values = provider.iter::<&[String]>().collect::<Vec<_>>();
+    // Then
+    assert!(std::ptr::eq(values, provider.0.0.as_slice()));
+    assert!(std::ptr::eq(module, &provider.0));
+    assert_eq!(all_values, vec![["value"]]);
 }
 
 /// Exports written with paths only valid in this module.
@@ -530,6 +566,7 @@ mod sub {
     #[export(std::boxed::Box<T>, |x: T| std::boxed::Box::new(x))]
     #[export([T; N], [T::default(); N])]
     #[export(&'a str, self.0)]
+    #[export(&'prov Self, self)]
     pub struct GenericPublicModule<'a, T: Default + Copy, const N: usize>(&'a str, [T; N]);
 
     impl<'a, T: Default + Copy, const N: usize> GenericPublicModule<'a, T, N> {
@@ -564,6 +601,17 @@ mod sub {
     #[derive(PartialEq, Debug)]
     #[injectable]
     pub struct GenericInternalFacade<'a>(&'a GenericInternalDep, Token);
+
+    /// Exports borrowing a generic param and the module itself.
+    #[module]
+    #[export(&'prov T, &self.0)]
+    #[export(&'prov Self, self)]
+    pub struct RefModule<T>(pub T);
+
+    #[module]
+    #[export(&'prov [T], &self.0)]
+    #[export(&'prov Self, self)]
+    pub struct SliceModule<T>(pub Vec<T>);
 
     /// Field exports that do not mention `T` nor `N`.
     #[injectable]
