@@ -397,6 +397,41 @@ fn provide_with_generic_provider_importing_generic_module_exporting_references_s
     assert_eq!(all_values, vec![["value"]]);
 }
 
+#[test]
+fn iter_with_identical_modules_generated_by_a_declarative_macro_should_export_both() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(
+        #[import] macro_generated_one::Module,
+        #[import] macro_generated_two::Module,
+    );
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<u32>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![7, 7]);
+}
+
+/// Expands to the same tokens, with the same source locations, at each use. The module macro
+/// names must still be unique (they are derived from the span, including its expansion).
+macro_rules! define_identical_module {
+    () => {
+        #[nject::injectable]
+        #[nject::module]
+        #[export(u32, 7)]
+        pub struct Module;
+    };
+}
+
+mod macro_generated_one {
+    define_identical_module!();
+}
+
+mod macro_generated_two {
+    define_identical_module!();
+}
+
 /// Exports written with paths only valid in this module.
 mod relative {
     use crate::sub::{Greeter, GreeterOne};
