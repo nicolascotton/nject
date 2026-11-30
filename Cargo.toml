@@ -25,6 +25,7 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 
+# Versions only: each crate enables the features it needs.
 [workspace.dependencies]
 nject = { path = "nject" }
 # Must match `nject`'s version exactly: both crates share internal macros.
@@ -37,13 +38,13 @@ trybuild = "1"
 # nject-macro
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "3", features = ["full"] }
+syn = "3"
 
 # Examples
 actix-web = "4"
 axum = "0.8"
 leptos = "0.8"
-serde = { version = "1", features = ["derive"] }
+serde = "1"
 serde_json = "1"
-sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
-tokio = { version = "1", features = ["full"] }
+sqlx = "0.9"
+tokio = "1"
