@@ -52,10 +52,10 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
     let output = quote! {
         #input
 
-        impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                NjectProvider: #(nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
         {
             #[inline]
             fn inject(provider: &'prov NjectProvider) -> #ident<#(#generic_keys),*> {

@@ -180,7 +180,7 @@ fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenSt
     // references to it (ex: a module borrowing an injectable from the provider).
     let mut let_bindings = vec![quote! {
         let #init_var = {
-            #[nject::provider]
+            #[::nject::provider]
             struct #init_ident;
             &#init_ident
         };
@@ -222,10 +222,10 @@ fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenSt
 
         let_bindings.push(quote! {
             let #var_ident = {
-                #[nject::injectable]
-                #[nject::provider]
+                #[::nject::injectable]
+                #[::nject::provider]
                 struct #step_ident #generic_params (#(#import_fields),*);
-                let step: #step_ident = nject::InitProvider::init(#last_ref);
+                let step: #step_ident = ::nject::InitProvider::init(#last_ref);
                 step
             };
         });
@@ -293,7 +293,7 @@ fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
     let output = quote! {
         {
             #(#let_bindings)*
-            nject::InitProvider::init(#last_ref)
+            ::nject::InitProvider::init(#last_ref)
         }
     };
 
@@ -323,7 +323,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string());
         all_tokens.push(quote! {
             #(#let_bindings)*
-            let #mutability #ident #ty_annotation = nject::InitProvider::init(#last_ref);
+            let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);
         });
     }
 
