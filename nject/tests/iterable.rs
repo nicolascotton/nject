@@ -1,4 +1,4 @@
-use nject::{init, injectable, module, provider};
+use nject::{Iterable, init, injectable, module, provider};
 use std::vec;
 
 #[test]
@@ -150,4 +150,81 @@ fn iter_with_single_export_for_a_type_should_return_iterable_of_one() {
     let values = provider.iter::<&str>().collect::<Vec<_>>();
     // Then
     assert_eq!(values, vec!["Only"]);
+}
+
+#[test]
+fn iter_should_know_its_length_iterate_from_both_ends_and_only_create_returned_values() {
+    // Given
+    use std::cell::Cell;
+    #[injectable]
+    #[module]
+    #[export(usize, { self.0.set(self.0.get() + 1); 1 })]
+    #[export(usize, { self.0.set(self.0.get() + 1); 2 })]
+    #[export(usize, { self.0.set(self.0.get() + 1); 3 })]
+    struct CountingModule(#[inject(Cell::new(0))] Cell<usize>);
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] CountingModule);
+    let provider: Provider = init!();
+    let created = || provider.0.0.get();
+    // When
+    let len = provider.iter::<usize>().len();
+    let reversed = provider.iter::<usize>().rev().collect::<Vec<_>>();
+    let created_by_rev = created();
+    let second = provider.iter::<usize>().nth(1);
+    let last = provider.iter::<usize>().last();
+    let skipped_to_end = provider.iter::<usize>().nth(3);
+    // Then
+    assert_eq!(len, 3);
+    assert_eq!(reversed, vec![3, 2, 1]);
+    assert_eq!(created_by_rev, 3);
+    assert_eq!(second, Some(2));
+    assert_eq!(last, Some(3));
+    assert_eq!(skipped_to_end, None);
+    // `nth` and `last` only created the value they returned.
+    assert_eq!(created(), 5);
+}
+
+#[test]
+fn iter_should_be_sendable_from_generic_code_bounding_it() {
+    // Given
+    fn sum_in_thread<'prov, P>(provider: &'prov P) -> u8
+    where
+        P: Iterable<'prov, u8, Iter: Send>,
+    {
+        let values = provider.iter();
+        std::thread::scope(|s| s.spawn(move || values.sum()).join().unwrap())
+    }
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    #[export(u8, 2)]
+    struct SendModule;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] SendModule);
+    let provider: Provider = init!();
+    // When
+    let sum = sum_in_thread(&provider);
+    // Then
+    assert_eq!(sum, 3);
+}
+
+#[test]
+fn iterable_implemented_by_hand_should_work_with_generic_code() {
+    // Given
+    struct Fake(Vec<u8>);
+    impl<'prov> Iterable<'prov, u8> for Fake {
+        type Iter = core::iter::Copied<core::slice::Iter<'prov, u8>>;
+        fn iter(&'prov self) -> Self::Iter {
+            self.0.iter().copied()
+        }
+    }
+    fn sum<'prov>(provider: &'prov impl Iterable<'prov, u8>) -> u8 {
+        provider.iter().sum()
+    }
+    // When
+    let sum = sum(&Fake(vec![1, 2]));
+    // Then
+    assert_eq!(sum, 3);
 }

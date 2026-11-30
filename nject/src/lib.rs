@@ -3,6 +3,8 @@
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
 
+use core::{fmt, iter::FusedIterator, marker::PhantomData};
+
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 
@@ -204,9 +206,19 @@ where
 ///     provider.iter().sum()
 /// }
 ///
+/// // Generic code can bound the iterator, ex: to send it to another thread.
+/// fn sum_in_thread<'prov>(provider: &'prov impl Iterable<'prov, u8, Iter: Send>) -> u8 {
+///     let values = provider.iter();
+///     std::thread::scope(|s| s.spawn(move || values.sum()).join().unwrap())
+/// }
+///
 /// let provider: Provider = init!();
 /// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2]);
+/// // Providers iterate with an [`Iter`]: it knows its length, and iterates from both ends.
+/// assert_eq!(provider.iter::<u8>().len(), 2);
+/// assert_eq!(provider.iter::<u8>().rev().collect::<Vec<_>>(), vec![2, 1]);
 /// assert_eq!(sum(&provider), 3);
+/// assert_eq!(sum_in_thread(&provider), 3);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
@@ -214,8 +226,144 @@ where
     note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
 )]
 pub trait Iterable<'prov, T> {
+    /// The iterator over the exported values. It is an [`Iter`] for providers.
+    type Iter: Iterator<Item = T>;
+
     /// Iterates over the exported values of type `T`, in import order.
-    fn iter(&'prov self) -> impl Iterator<Item = T>;
+    fn iter(&'prov self) -> Self::Iter;
+
+    /// For internal purposes only. Should not be used.
+    /// The number of exported values of type `T`, for [`Iter`].
+    ///
+    /// Only evaluated when used: a hand-written implementation iterated by the `iter` method of
+    /// a provider fails to compile, rather than iterating over nothing.
+    #[doc(hidden)]
+    const LEN: usize = panic!(
+        "a hand-written `Iterable` can't be iterated by the `iter` method of a provider: call `Iterable::iter`"
+    );
+
+    /// For internal purposes only. Should not be used.
+    /// Creates the exported value at `index`, or `None` from `LEN`, for [`Iter`].
+    ///
+    /// Part of `Iterable` rather than of a separate trait so that errors about a missing export
+    /// only mention `Iterable`. Never panics: iterating over unused values can be optimized out.
+    #[doc(hidden)]
+    fn nth_export(&'prov self, index: usize) -> Option<T> {
+        let _ = index;
+        None
+    }
+}
+
+/// The iterator over the values of type `T` exported to a provider `P`, in import order.
+/// Created by [`Iterable::iter`] (or a provider's `iter` method).
+///
+/// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
+/// created.
+pub struct Iter<'prov, P, T> {
+    provider: &'prov P,
+    front: usize,
+    back: usize,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<'prov, P, T> Iter<'prov, P, T>
+where
+    P: Iterable<'prov, T>,
+{
+    /// For internal purposes only. Should not be used.
+    #[doc(hidden)]
+    #[inline]
+    pub fn new(provider: &'prov P) -> Self {
+        Self {
+            provider,
+            front: 0,
+            back: P::LEN,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<'prov, P, T> Iterator for Iter<'prov, P, T>
+where
+    P: Iterable<'prov, T>,
+{
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        if self.front == self.back {
+            return None;
+        }
+        self.front += 1;
+        self.provider.nth_export(self.front - 1)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.back - self.front;
+        (len, Some(len))
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<T> {
+        self.front += n.min(self.back - self.front);
+        self.next()
+    }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.len()
+    }
+
+    #[inline]
+    fn last(mut self) -> Option<T> {
+        self.next_back()
+    }
+}
+
+impl<'prov, P, T> DoubleEndedIterator for Iter<'prov, P, T>
+where
+    P: Iterable<'prov, T>,
+{
+    #[inline]
+    fn next_back(&mut self) -> Option<T> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        self.provider.nth_export(self.back)
+    }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<T> {
+        self.back -= n.min(self.back - self.front);
+        self.next_back()
+    }
+}
+
+impl<'prov, P, T> ExactSizeIterator for Iter<'prov, P, T> where P: Iterable<'prov, T> {}
+
+impl<'prov, P, T> FusedIterator for Iter<'prov, P, T> where P: Iterable<'prov, T> {}
+
+// Not derived: the provider and the values don't need to implement these traits.
+impl<P, T> Clone for Iter<'_, P, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            provider: self.provider,
+            front: self.front,
+            back: self.back,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<P, T> fmt::Debug for Iter<'_, P, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Iter")
+            .field("remaining", &(self.back - self.front))
+            .finish_non_exhaustive()
+    }
 }
 
 /// For internal purposes only. Should not be used.
