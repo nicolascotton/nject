@@ -6,8 +6,8 @@ publish = false
 [dependencies]
 actix-web.workspace = true
 nject.workspace = true
-serde.workspace = true
-sqlx.workspace = true
+serde = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
 
 [lints]
 workspace = true
