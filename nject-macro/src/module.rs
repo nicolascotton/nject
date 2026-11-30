@@ -746,6 +746,53 @@ fn gen_module_macro(
     }
 }
 
+/// The macro of a module whose attributes are invalid: it exports nothing, and passes the import
+/// chain on to the next module. Without it, the providers importing the module would add
+/// misleading errors ("cannot find macro").
+pub(crate) fn gen_fallback_macro(input: &DeriveInput) -> TokenStream2 {
+    let ident = &input.ident;
+    let macro_name = unique_macro_name(input, ident);
+    let vis = &input.vis;
+    let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
+    quote! {
+        #[allow(non_local_definitions)]
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! #macro_name {
+            (@nject_implicit_ref #d(#d item:tt)*) => { #d(#d item)* };
+            (
+                @nject_collect
+                next = [
+                    (
+                        #d __nject_next_macro:path,
+                        [#d(#d __nject_next_field:tt)*],
+                        [#d(#d __nject_next_ty:tt)*],
+                        [#d(#d __nject_next_args:tt)*]
+                    )
+                    #d(, (#d(#d __nject_remaining:tt)*))*
+                ],
+                field = [#d(#d __nject_field:tt)*],
+                module_ty = [#d(#d __nject_module_ty:tt)*],
+                module_args = [#d(#d __nject_module_args:tt)*],
+                #d(#d __nject_rest:tt)*
+            ) => {
+                #d __nject_next_macro! {
+                    @nject_collect
+                    next = [#d((#d(#d __nject_remaining)*)),*],
+                    field = [#d(#d __nject_next_field)*],
+                    module_ty = [#d(#d __nject_next_ty)*],
+                    module_args = [#d(#d __nject_next_args)*],
+                    #d(#d __nject_rest)*
+                }
+            };
+        }
+        #[allow(non_local_definitions)]
+        #[allow(unused_imports)]
+        #[doc(hidden)]
+        #vis use #macro_name as #ident;
+    }
+}
+
 /// The name of the module's `#[macro_export]` macro, unique in the crate.
 ///
 /// It hashes the struct tokens and the span's debug output, which includes the macro expansion it

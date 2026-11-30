@@ -183,6 +183,34 @@ impl Parse for FieldFactoryExpr {
     }
 }
 
+/// The output of an attribute macro that failed with `error`: the error, with the item unchanged
+/// and what `extra` generates for it (ex: the `provide` method of a provider). Without them, each
+/// use of the item would add a misleading error (ex: "cannot find type").
+///
+/// `helper` is the derive registering the item's helper attributes (ex: `#[export]` on fields).
+pub fn item_with_error(
+    item: proc_macro::TokenStream,
+    error: syn::Error,
+    helper: TokenStream,
+    extra: impl FnOnce(&DeriveInput) -> TokenStream,
+) -> proc_macro::TokenStream {
+    let error = error.to_compile_error();
+    match syn::parse::<DeriveInput>(item) {
+        Ok(input) => {
+            let extra = extra(&input);
+            let derive = (!helper.is_empty()).then(|| quote! { #[derive(#helper)] });
+            quote! {
+                #derive
+                #input
+                #extra
+                #error
+            }
+            .into()
+        }
+        Err(_) => error.into(),
+    }
+}
+
 /// Parses the arguments of each attribute as `T`, so that invalid attributes are reported as
 /// compile errors before the macro generates any code.
 pub fn validate_attrs<'a, T: Parse>(
