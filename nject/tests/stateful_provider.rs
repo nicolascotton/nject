@@ -184,3 +184,20 @@ mod qualified_scope {
         assert_eq!(*P.scope(42).provide::<&u8>(), 42);
     }
 }
+
+#[test]
+fn generic_provider_with_type_param_named_value_should_provide_and_iterate() {
+    use core::marker::PhantomData;
+    use nject::module;
+
+    #[module]
+    #[export(u8, 42)]
+    struct M;
+
+    #[provider]
+    struct Provider<Value>(#[import] M, PhantomData<Value>);
+
+    let provider = Provider::<()>(M, PhantomData);
+    assert_eq!(provider.provide::<u8>(), 42);
+    assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![42]);
+}

@@ -775,3 +775,26 @@ fn init_can_list_a_module_with_the_helper_name_and_a_static_function_argument() 
     init! { let block: u8 = ModulesListedInInit<fn(&'static str)>; }
     assert_eq!(block, 42);
 }
+
+#[test]
+fn init_block_with_higher_ranked_lifetime_before_free_lifetime_should_work() {
+    use core::marker::PhantomData;
+
+    #[injectable]
+    #[module]
+    struct BaseModule;
+
+    #[injectable]
+    #[module]
+    #[export(u8, 42)]
+    struct HigherRankedModule<F, T>(#[inject(PhantomData)] PhantomData<F>, #[allow(dead_code)] T);
+
+    #[injectable]
+    #[provider]
+    struct Provider<'b>(#[import] HigherRankedModule<for<'a> fn(&'a str), &'b BaseModule>);
+
+    init! {
+        let provider: Provider = BaseModule, HigherRankedModule<for<'a> fn(&'a str), &'b BaseModule>;
+    }
+    assert_eq!(provider.provide::<u8>(), 42);
+}

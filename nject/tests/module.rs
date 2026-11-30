@@ -814,7 +814,8 @@ fn provide_with_generic_module_imported_with_a_trailing_comma_should_export_its_
 
     #[injectable]
     #[provider]
-    struct Provider(#[import] OptionModule<u8>);
+    #[rustfmt::skip]
+    struct Provider(#[import] OptionModule<u8,>);
     let provider: Provider = init!();
     // When
     let value = provider.provide::<Option<u8>>();
@@ -1072,4 +1073,45 @@ fn a_field_export_with_an_associated_type_uses_the_imported_module() {
 
     let p = P(M(Wrapper(42)));
     assert!(core::ptr::eq(p.provide::<&Wrapper<i32>>(), &p.0.0));
+}
+
+#[test]
+fn module_exporting_self_and_its_own_name_should_merge_them() {
+    mod inner {
+        use nject::{injectable, module};
+
+        static OTHER: SelfAndNameModule = SelfAndNameModule(2);
+
+        #[injectable]
+        #[module]
+        #[export(&'prov Self, self)]
+        #[export(&'prov SelfAndNameModule, &OTHER)]
+        pub struct SelfAndNameModule(#[inject(1)] pub u8);
+    }
+
+    use inner::SelfAndNameModule as RenamedModule;
+
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] inner::SelfAndNameModule);
+
+    #[injectable]
+    #[provider]
+    struct RenamedProvider(#[import] RenamedModule);
+
+    let provider: Provider = init!();
+    let values = provider
+        .iter::<&inner::SelfAndNameModule>()
+        .map(|m| m.0)
+        .collect::<Vec<_>>();
+    assert_eq!(values, vec![1, 2]);
+    assert_eq!(provider.provide::<&inner::SelfAndNameModule>().0, 2);
+
+    let renamed: RenamedProvider = init!();
+    let renamed_values = renamed
+        .iter::<&RenamedModule>()
+        .map(|m| m.0)
+        .collect::<Vec<_>>();
+    assert_eq!(renamed_values, vec![1, 2]);
+    assert_eq!(renamed.provide::<&RenamedModule>().0, 2);
 }

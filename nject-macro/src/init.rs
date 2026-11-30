@@ -6,6 +6,7 @@ use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
+    visit::Visit,
 };
 
 /// Two forms:
@@ -96,9 +97,12 @@ impl Parse for LetDecl {
 /// The lifetimes written in a type (ex: `'a` in `Module<'a>` or `Module<(&'a T, u8)>`), once each
 /// and in order, except those declared by `for<...>`.
 fn lifetimes_in_type(ty: &Type) -> Vec<Lifetime> {
-    let mut lifetimes = Vec::new();
-    collect_lifetimes(ty.to_token_stream(), &mut Vec::new(), &mut lifetimes);
-    lifetimes
+    let mut collector = LifetimeCollector {
+        bound: Vec::new(),
+        lifetimes: Vec::new(),
+    };
+    collector.visit_type(ty);
+    collector.lifetimes
 }
 
 /// Adds the lifetimes of a type that the intermediate providers declare as params: `'static` and
@@ -114,36 +118,65 @@ fn collect_lifetimes_from_type(ty: &Type, lifetimes: &mut Vec<Lifetime>) {
     }
 }
 
-fn collect_lifetimes(tokens: TokenStream2, bound: &mut Vec<String>, lifetimes: &mut Vec<Lifetime>) {
-    let mut iter = tokens.into_iter().peekable();
-    while let Some(tt) = iter.next() {
-        match tt {
-            TokenTree::Group(g) => collect_lifetimes(g.stream(), bound, lifetimes),
-            // `for<'b, 'c>`: lifetimes declared by a higher-ranked bound.
-            TokenTree::Ident(id) if id == "for" => {
-                if matches!(iter.peek(), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
-                    iter.next();
-                    for tt in iter.by_ref() {
-                        match tt {
-                            TokenTree::Punct(p) if p.as_char() == '>' => break,
-                            TokenTree::Ident(id) => bound.push(id.to_string()),
-                            _ => {}
-                        }
-                    }
+struct LifetimeCollector {
+    bound: Vec<String>,
+    lifetimes: Vec<Lifetime>,
+}
+
+impl LifetimeCollector {
+    fn with_bound(&mut self, bound: Option<&syn::BoundLifetimes>, visit: impl FnOnce(&mut Self)) {
+        let prev_len = self.bound.len();
+        if let Some(bound) = bound {
+            for param in &bound.lifetimes {
+                if let syn::GenericParam::Lifetime(lt) = param {
+                    self.bound.push(lt.lifetime.ident.to_string());
                 }
             }
-            TokenTree::Punct(p) if p.as_char() == '\'' => {
-                if let Some(TokenTree::Ident(id)) = iter.next() {
-                    let name = id.to_string();
-                    if !bound.contains(&name) && !lifetimes.iter().any(|l| l.ident == name) {
-                        lifetimes.push(Lifetime {
-                            apostrophe: p.span(),
-                            ident: id,
-                        });
-                    }
-                }
-            }
-            _ => {}
+        }
+        visit(self);
+        self.bound.truncate(prev_len);
+    }
+}
+
+impl<'ast> Visit<'ast> for LifetimeCollector {
+    fn visit_type_fn_ptr(&mut self, i: &'ast syn::TypeFnPtr) {
+        self.with_bound(i.lifetimes.as_ref(), |v| {
+            syn::visit::visit_type_fn_ptr(v, i);
+        });
+    }
+
+    fn visit_trait_bound(&mut self, i: &'ast syn::TraitBound) {
+        self.with_bound(i.lifetimes.as_ref(), |v| {
+            syn::visit::visit_trait_bound(v, i);
+        });
+    }
+
+    fn visit_predicate_type(&mut self, i: &'ast syn::PredicateType) {
+        self.with_bound(i.lifetimes.as_ref(), |v| {
+            syn::visit::visit_predicate_type(v, i);
+        });
+    }
+
+    fn visit_expr_closure(&mut self, i: &'ast syn::ExprClosure) {
+        self.with_bound(i.lifetimes.as_ref(), |v| {
+            syn::visit::visit_expr_closure(v, i);
+        });
+    }
+
+    fn visit_label(&mut self, _: &'ast syn::Label) {}
+
+    fn visit_expr_break(&mut self, i: &'ast syn::ExprBreak) {
+        if let Some(expr) = &i.expr {
+            self.visit_expr(expr);
+        }
+    }
+
+    fn visit_expr_continue(&mut self, _: &'ast syn::ExprContinue) {}
+
+    fn visit_lifetime(&mut self, lt: &'ast Lifetime) {
+        let name = lt.ident.to_string();
+        if !self.bound.contains(&name) && !self.lifetimes.iter().any(|l| l.ident == name) {
+            self.lifetimes.push(lt.clone());
         }
     }
 }
@@ -409,6 +442,12 @@ mod tests {
     #[test]
     fn higher_ranked_lifetimes_are_skipped() {
         let ty = syn::parse_str("M<'a, Box<dyn for<'b, 'c> Fn(&'b u8, &'c u8)>>").unwrap();
+        assert_eq!(names(&lifetimes_in_type(&ty)), ["a"]);
+    }
+
+    #[test]
+    fn higher_ranked_lifetimes_do_not_hide_later_free_lifetimes() {
+        let ty = syn::parse_str("M<for<'a> fn(&'a str), &'a u8>").unwrap();
         assert_eq!(names(&lifetimes_in_type(&ty)), ["a"]);
     }
 
