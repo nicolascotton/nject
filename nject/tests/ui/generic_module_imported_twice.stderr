@@ -1,0 +1,5 @@
+error: this module is already imported: a provider imports each module once, including in its scopes
+  --> tests/ui/generic_module_imported_twice.rs:11:55
+   |
+11 | struct Provider(#[import] OptionModule<u8>, #[import] OptionModule::<u8,>);
+   |                                                       ^^^^^^^^^^^^^^^^^^^
