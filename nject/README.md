@@ -183,7 +183,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. A field whose type is a generic parameter can't be provided as is (`#[provide] T`): `&T` could be a `&dyn nject::Provider`, which every provider already provides, so compilation fails with conflicting implementations. Provide it as a trait object instead (ex: `#[provide(dyn Greeter)] &'a T` above).
+1. A field whose type is a generic parameter can't be provided as is (`#[provide] T`): the generated implementation for `&T` overlaps with the one for injectable types, because a downstream crate could implement `Injectable` for a reference to its own type. Provide it as a trait object instead (ex: `#[provide(dyn Greeter)] &'a T` above).
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};

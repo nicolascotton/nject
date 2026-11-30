@@ -739,3 +739,39 @@ fn init_block_with_raw_identifier_should_declare_it() {
     }
     assert_eq!(r#type.0, 1);
 }
+#[test]
+fn init_chain_can_borrow_modules_with_implicit_and_explicit_self_exports() {
+    #[injectable]
+    #[module]
+    #[export(&'prov Self, &OTHER)]
+    #[export(u16, u16::from(self.0))]
+    struct Explicit(#[inject(21)] u8);
+    static OTHER: Explicit = Explicit(5);
+    #[injectable]
+    #[module]
+    struct Implicit(#[inject(2)] u8);
+    #[injectable]
+    #[module]
+    #[export(u8, self.0)]
+    struct Product(#[inject(|a: &'prov Explicit, b: &'prov Implicit| a.0 * b.0)] u8);
+
+    #[injectable]
+    struct Values(u8, u16);
+    init! { let values: Values = Explicit, Implicit, Product; }
+    assert_eq!(values.0, 10); // The explicit `&Self` export is honored.
+    assert_eq!(values.1, 21); // The chain still imports the original module.
+}
+
+#[test]
+fn init_can_list_a_module_with_the_helper_name_and_a_static_function_argument() {
+    use core::marker::PhantomData;
+    #[injectable]
+    #[module]
+    #[export(u8, 42)]
+    struct ModulesListedInInit<T>(#[inject(PhantomData)] PhantomData<T>);
+
+    let value: u8 = init!(ModulesListedInInit<fn(&'static str)>);
+    assert_eq!(value, 42);
+    init! { let block: u8 = ModulesListedInInit<fn(&'static str)>; }
+    assert_eq!(block, 42);
+}

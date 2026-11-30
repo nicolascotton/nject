@@ -138,9 +138,8 @@ fn gen_provider_impl(
     let module = &entry.module;
     let where_clause = with_trailing_comma(where_clause);
 
-    // Bounding on the module impl defers its requirements (e.g. `'prov: 'module_lifetime`)
-    // to the call site instead of requiring them for every `'prov`. `Module: 'prov` lets
-    // export types borrow the module or its generic params (e.g. `&'prov T`).
+    // Defer the module's factory requirements to the call site. `Module: 'prov`
+    // lets export types borrow the module or its generic params (e.g. `&'prov T`).
     quote! {
         impl<'prov, #provider_generics> ::nject::Provider<'prov, #ty> for #provider_type
             where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #ty, #provider_type>
@@ -186,7 +185,7 @@ fn gen_iter_match_arms(
             let value = respan(
                 quote! {
                     <#entry_ty as ::nject::SameExport<#ty>>::into_same(
-                        ::nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
+                        ::nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.#fields_prefix #entry_field, self, #sub_index_lit)
                     )
                 },
                 proc_macro2::Span::call_site().located_at(key_span),
@@ -222,31 +221,15 @@ fn gen_iterable_impl(
         {
             #[inline]
             fn iter(&'prov self) -> impl ::core::iter::Iterator<Item = #ty> {
-                struct NjectIterator<'prov, #provider_generics> {
-                    provider: &'prov #provider_type,
-                    index: usize,
-                }
-                impl<'prov, #provider_generics> ::core::iter::Iterator for NjectIterator<'prov, #provider_generics>
-                    where #where_clause #(#module_bounds)*
-                {
-                    type Item = #ty;
-
-                    #[inline]
-                    fn next(&mut self) -> ::core::option::Option<Self::Item> {
-                        let result = match self.index {
-                            #(#iter_match_arms_with_subindex)*
-                            _ => {
-                                return ::core::option::Option::None;
-                            }
-                        };
-                        self.index += 1;
-                        ::core::option::Option::Some(result)
-                    }
-                }
-                NjectIterator {
-                    provider: self,
-                    index: 0,
-                }
+                let mut index = 0usize;
+                ::core::iter::from_fn(move || {
+                    let result = match index {
+                        #(#iter_match_arms_with_subindex)*
+                        _ => return ::core::option::Option::None,
+                    };
+                    index += 1;
+                    ::core::option::Option::Some(result)
+                })
             }
         }
     }

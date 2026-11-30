@@ -363,7 +363,7 @@ type ModuleMacroInfo = (
 /// `crate::sub::Module<T>` → `crate::sub::Module!`. This follows `use` re-exports and
 /// renames, in this crate or in external ones. References are stripped: `&'a Module`
 /// yields the module type `Module`.
-fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInfo> {
+pub(crate) fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInfo> {
     let path = match ty {
         Type::Path(p) => &p.path,
         Type::Reference(r) => match &*r.elem {
@@ -821,8 +821,8 @@ fn gen_scope_output(
             }
 
             #[doc = #scope_struct_doc]
-            #[provider]
-            #[injectable]
+            #[::nject::provider]
+            #[::nject::injectable]
             #[derive(::nject::ScopeHelperAttr)]
             #visibility struct #scope_ident<'scope, #(#generic_params),*>(#(#scope_field_outputs,)* &'scope #ident<#(#generic_keys),*>)
                 where #where_predicates;

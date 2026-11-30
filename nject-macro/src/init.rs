@@ -160,10 +160,23 @@ fn provider_name(modules: &[Type], index: usize) -> Ident {
             .map_or_else(|| format!("Module{index}"), |s| s.ident.unraw().to_string()),
         _ => format!("Module{index}"),
     });
-    match module_name {
+    let mut name = match module_name {
         Some(name) => format_ident!("ModulesListedBefore{}", name),
         None => format_ident!("ModulesListedInInit"),
+    };
+    // A module path (including any generic arguments) in the generated
+    // struct must still resolve to the user's type, not to the struct itself.
+    fn contains(tokens: TokenStream2, name: &Ident) -> bool {
+        tokens.into_iter().any(|t| match t {
+            TokenTree::Ident(i) => i.unraw() == *name,
+            TokenTree::Group(g) => contains(g.stream(), name),
+            _ => false,
+        })
     }
+    while modules.iter().any(|m| contains(m.to_token_stream(), &name)) {
+        name = format_ident!("{name}_");
+    }
+    name
 }
 
 /// Generates the let-bindings of the intermediate providers, each creating the next module from
@@ -172,7 +185,10 @@ fn provider_name(modules: &[Type], index: usize) -> Ident {
 ///
 /// Each provider type is declared in the block initializing its variable, so that the names
 /// never collide (ex: two `init!` blocks declaring a variable of the same name in one scope).
-fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenStream2) {
+fn gen_chain(
+    modules: &[Type],
+    name_prefix: &str,
+) -> syn::Result<(Vec<TokenStream2>, TokenStream2)> {
     let init_ident = provider_name(modules, 0);
     let init_var = format_ident!("__nject_init_{}", name_prefix);
 
@@ -187,6 +203,7 @@ fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenSt
     }];
 
     let mut last_ref = quote! { #init_var };
+    let mut previous_fields = Vec::new();
 
     for i in 0..modules.len() {
         let step_ident = provider_name(modules, i + 1);
@@ -215,25 +232,51 @@ fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenSt
                 quote! { #m }
             };
 
-            quote! { #[import] #[provide] #ty }
+            quote! { #[import] #ty }
         });
+
+        let mut implicit_refs = Vec::new();
+        for (j, m) in step_modules.iter().enumerate() {
+            let (module_macro, _, _) = crate::provider::extract_module_macro_path(m)?;
+            let field = syn::Index::from(j);
+            let (lt, value) = if j < i {
+                (chain_lifetime.clone(), quote!(self.#field))
+            } else {
+                (
+                    Lifetime::new("'prov", Span::call_site()),
+                    quote!(&self.#field),
+                )
+            };
+            implicit_refs.push(quote! {
+                #module_macro! {
+                    @nject_implicit_ref
+                    impl<'prov, #(#lifetimes),*> ::nject::Provider<'prov, &#lt #m> for #step_ident #generic_params {
+                        #[inline]
+                        fn provide(&'prov self) -> &#lt #m { #value }
+                    }
+                }
+            });
+        }
 
         let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i);
 
         let_bindings.push(quote! {
             let #var_ident = {
-                #[::nject::injectable]
                 #[::nject::provider]
                 struct #step_ident #generic_params (#(#import_fields),*);
-                let step: #step_ident = ::nject::InitProvider::init(#last_ref);
-                step
+                #(#implicit_refs)*
+                #step_ident(#(#previous_fields,)* ::nject::InitProvider::init(#last_ref))
             };
         });
 
+        // Carry the actual instance, even if its `&Self` export returns a
+        // different one. Only the new module needs dependency injection.
+        let field = syn::Index::from(i);
+        previous_fields.push(quote!(&#var_ident.#field));
         last_ref = quote! { &#var_ident };
     }
 
-    (let_bindings, last_ref)
+    Ok((let_bindings, last_ref))
 }
 
 pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
@@ -258,7 +301,7 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
 /// intermediate providers in local variables.
 fn validate_module_lifetimes(module: &Type, allow_elided: bool) -> syn::Result<()> {
     for lifetime in lifetimes_in_type(module) {
-        if lifetime.ident == "static" {
+        if lifetime.ident == "static" && has_static_module_arg(module) {
             return Err(syn::Error::new_spanned(
                 module,
                 "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'a>; }`",
@@ -274,13 +317,29 @@ fn validate_module_lifetimes(module: &Type, allow_elided: bool) -> syn::Result<(
     Ok(())
 }
 
+// A direct `Module<'static>` asks the injectable module to borrow its
+// provider for `'static`. A type argument such as `fn(&'static str)` doesn't.
+fn has_static_module_arg(module: &Type) -> bool {
+    let Type::Path(path) = module else {
+        return false;
+    };
+    path.path.segments.last().is_some_and(|s| {
+        matches!(&s.arguments, syn::PathArguments::AngleBracketed(args) if args.args.iter().any(|a| {
+            matches!(a, syn::GenericArgument::Lifetime(l) if l.ident == "static")
+        }))
+    })
+}
+
 /// Expression form: `init!(M1, M2)` or `init!()` -> block expression
 fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
     // The intermediate providers are dropped when the expression returns, so the provider
     // can't keep references to them: only the block form keeps them alive.
     for module in modules {
         validate_module_lifetimes(module, true)?;
-        if !lifetimes_in_type(module).is_empty() {
+        if lifetimes_in_type(module)
+            .iter()
+            .any(|l| l.ident != "static")
+        {
             return Err(syn::Error::new_spanned(
                 module,
                 "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
@@ -288,7 +347,7 @@ fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
         }
     }
 
-    let (let_bindings, last_ref) = gen_chain(modules, "expr");
+    let (let_bindings, last_ref) = gen_chain(modules, "expr")?;
 
     let output = quote! {
         {
@@ -320,7 +379,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string());
+        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string())?;
         all_tokens.push(quote! {
             #(#let_bindings)*
             let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);

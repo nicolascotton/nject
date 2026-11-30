@@ -1003,3 +1003,73 @@ fn provide_with_a_local_item_named_nject_should_export_module_members() {
     assert_eq!(scoped, 2);
     assert_eq!(provided, 3);
 }
+#[test]
+fn a_stack_provider_can_borrow_a_static_data_module_briefly() {
+    struct Local(usize);
+    #[module]
+    #[export(usize, self.0.len())]
+    struct M<'a>(&'a str, #[export] Local);
+    #[provider]
+    struct P(#[import] M<'static>);
+
+    let p = P(M("abc", Local(4)));
+    assert_eq!(p.provide::<usize>(), 3);
+    assert_eq!(p.iter::<usize>().collect::<Vec<_>>(), [3]);
+    assert_eq!(p.provide::<&Local>().0, 4);
+}
+
+#[test]
+fn omitted_defaults_resolve_through_previous_parameters() {
+    use core::marker::PhantomData;
+    #[module]
+    #[export(Option<V>, None)]
+    struct M<T, U = T, V = Vec<U>>(PhantomData<(T, U, V)>);
+    #[module]
+    #[export(Option<Vec<u8>>, Some(vec![1]))]
+    struct Bytes;
+    #[provider]
+    struct P(#[import] M<u8>, #[import] M<u16>, #[import] Bytes);
+
+    let p = P(M(PhantomData), M(PhantomData), Bytes);
+    assert_eq!(
+        p.iter::<Option<Vec<u8>>>().collect::<Vec<_>>(),
+        [None, Some(vec![1])]
+    );
+    assert_eq!(p.provide::<Option<Vec<u16>>>(), None);
+}
+
+#[test]
+fn bounded_and_const_generic_providers_can_iterate_over_exports() {
+    #[module]
+    #[export([T; N], self.0.clone())]
+    struct M<T: Clone, const N: usize>([T; N]);
+    #[provider]
+    struct P<T: Clone, const N: usize>(#[import] M<T, N>)
+    where
+        T: Eq;
+
+    let p = P(M([String::from("a"), String::from("b")]));
+    assert_eq!(
+        p.iter::<[String; 2]>().next().unwrap(),
+        p.provide::<[String; 2]>()
+    );
+}
+
+#[test]
+fn a_field_export_with_an_associated_type_uses_the_imported_module() {
+    trait Source {
+        type Item;
+    }
+    struct Tag;
+    impl Source for Tag {
+        type Item = i32;
+    }
+    struct Wrapper<T>(T);
+    #[module]
+    struct M<T: Source>(#[export] Wrapper<T::Item>);
+    #[provider]
+    struct P(#[import] M<Tag>);
+
+    let p = P(M(Wrapper(42)));
+    assert!(core::ptr::eq(p.provide::<&Wrapper<i32>>(), &p.0.0));
+}

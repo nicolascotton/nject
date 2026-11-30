@@ -88,6 +88,7 @@ fn normalize_path_arguments(arguments: &mut PathArguments) {
         PathArguments::AngleBracketed(a) => {
             // `Vec::<T>` and `Vec<T>` are the same type.
             a.colon2_token = None;
+            a.args.pop_punct();
             for arg in a.args.iter_mut() {
                 match arg {
                     GenericArgument::Type(t) => normalize_type(t),
@@ -157,6 +158,7 @@ mod tests {
             key("Arc<dyn Handler>")
         );
         assert_eq!(key("Vec::<a::B>"), key("Vec<B>"));
+        assert_eq!(key("Vec<B,>"), key("Vec<B>"));
         assert_eq!(
             key("Box<dyn Iterator<Item = a::B>>"),
             key("Box<dyn Iterator<Item = B>>")
