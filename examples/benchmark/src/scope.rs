@@ -128,8 +128,8 @@ fn iter_by_value_from_scope(b: &mut Bencher) {
     let scope = MultiProvider.scope();
     b.iter(move || {
         for _ in 0..ITERATION_COUNT {
-            for x in test::black_box(scope.iter::<MultiDep>()) {
-                let _ = x;
+            for x in test::black_box(&scope).iter::<MultiDep>() {
+                test::black_box(x);
             }
         }
     });
@@ -144,8 +144,8 @@ fn iter_by_dyn_ref_from_scope(b: &mut Bencher) {
     let scope = MultiProvider.scope();
     b.iter(move || {
         for _ in 0..ITERATION_COUNT {
-            for x in test::black_box(scope.iter::<&dyn MultiTrait>()) {
-                let _ = x;
+            for x in test::black_box(&scope).iter::<&dyn MultiTrait>() {
+                test::black_box(x);
             }
         }
     });
