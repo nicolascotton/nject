@@ -56,10 +56,40 @@ impl ExportEntry {
     }
 }
 
-impl Parse for ExportEntry {
+/// A module whose field exports need `nject::ImportFamily`:
+/// `{ family = ["..."], field = [...], module = [...] }`
+///
+/// `family` identifies the module definition, whatever its generic args.
+struct FamilyEntry {
+    family: TokenStream2,
+    field: TokenStream2,
+    module: TokenStream2,
+}
+
+/// An entry of the `exports` list.
+enum Entry {
+    Export(ExportEntry),
+    Family(FamilyEntry),
+}
+
+impl Parse for Entry {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let content;
         braced!(content in input);
+
+        if content.fork().parse::<Ident>().is_ok_and(|i| i == "family") {
+            let family = parse_named_bracketed_tokens(&content, "family")?;
+            content.parse::<Token![,]>()?;
+            let field = parse_named_bracketed_tokens(&content, "field")?;
+            content.parse::<Token![,]>()?;
+            let module = parse_named_bracketed_tokens(&content, "module")?;
+            let _ = content.parse::<Token![,]>();
+            return Ok(Entry::Family(FamilyEntry {
+                family,
+                field,
+                module,
+            }));
+        }
 
         let field = parse_named_bracketed_tokens(&content, "field")?;
         content.parse::<Token![,]>()?;
@@ -70,20 +100,28 @@ impl Parse for ExportEntry {
         let key = parse_named_bracketed_tokens(&content, "key")?;
         let _ = content.parse::<Token![,]>();
 
-        Ok(ExportEntry {
+        Ok(Entry::Export(ExportEntry {
             field,
             module,
             index,
             key,
-        })
+        }))
     }
 }
 
-/// The full input to `__nject_finalize_imports!`.
+/// The full input to `__nject_finalize_imports!`. It is called by the macro of the last imported
+/// module like the macro of a module, so it starts with an empty module entry (see
+/// `provider::gen_chain_start`).
 ///
 /// ```text
+/// @nject_collect
+/// next = [],
+/// field = [],
+/// module_ty = [],
+/// module_args = [],
 /// exports = [
 ///     { field = [...], module = [...], index = [...], key = [...] }
+///     { family = [...], field = [...], module = [...] }
 ///     ...
 /// ],
 /// provider_generics = [...],
@@ -93,6 +131,7 @@ impl Parse for ExportEntry {
 /// ```
 struct FinalizeInput {
     exports: Vec<ExportEntry>,
+    families: Vec<FamilyEntry>,
     provider_generics: TokenStream2,
     provider_type: TokenStream2,
     where_clause: TokenStream2,
@@ -101,7 +140,24 @@ struct FinalizeInput {
 
 impl Parse for FinalizeInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let exports = parse_named_bracketed_entries(input, "exports")?;
+        input.parse::<Token![@]>()?;
+        let marker: Ident = input.parse()?;
+        if marker != "nject_collect" {
+            return Err(syn::Error::new(marker.span(), "expected `nject_collect`"));
+        }
+        for name in ["next", "field", "module_ty", "module_args"] {
+            parse_named_bracketed_tokens(input, name)?;
+            input.parse::<Token![,]>()?;
+        }
+
+        let mut exports = Vec::new();
+        let mut families = Vec::new();
+        for entry in parse_named_bracketed_entries(input, "exports")? {
+            match entry {
+                Entry::Export(e) => exports.push(e),
+                Entry::Family(f) => families.push(f),
+            }
+        }
         input.parse::<Token![,]>()?;
 
         let provider_generics = parse_named_bracketed_tokens(input, "provider_generics")?;
@@ -118,6 +174,7 @@ impl Parse for FinalizeInput {
 
         Ok(FinalizeInput {
             exports,
+            families,
             provider_generics,
             provider_type,
             where_clause,
@@ -136,17 +193,18 @@ fn gen_provider_impl(
     let ty = entry.ty(provider_type);
     let field = &entry.field;
     let module = &entry.module;
+    let index = &entry.index;
     let where_clause = with_trailing_comma(where_clause);
 
     // Defer the module's factory requirements to the call site. `Module: 'prov`
     // lets export types borrow the module or its generic params (e.g. `&'prov T`).
     quote! {
         impl<'prov, #provider_generics> ::nject::Provider<'prov, #ty> for #provider_type
-            where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #ty, #provider_type>
+            where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #index, #ty, #provider_type>
         {
             #[inline]
             fn provide(&'prov self) -> #ty {
-                ::nject::RefInjectable::<#ty, Self>::inject(&self.#fields_prefix #field, self)
+                ::nject::RefInjectable::<#index, #ty, Self>::inject(&self.#fields_prefix #field, self)
             }
         }
     }
@@ -165,6 +223,7 @@ fn gen_iter_match_arms(
         .enumerate()
         .map(|(iter_index, (_, entry))| {
             let entry_field = &entry.field;
+            let entry_index = &entry.index;
             let entry_ty = entry.ty(provider_type);
             // Position among the exports of the same module group (`RefIterable` index).
             let field_key = (entry_field.to_string(), entry.index.to_string());
@@ -185,7 +244,7 @@ fn gen_iter_match_arms(
             let value = respan(
                 quote! {
                     <#entry_ty as ::nject::SameExport<#ty>>::into_same(
-                        ::nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.#fields_prefix #entry_field, self, #sub_index_lit)
+                        ::nject::RefIterable::<#entry_index, #entry_ty, #provider_type>::inject(&self.#fields_prefix #entry_field, self, #sub_index_lit)
                     )
                 },
                 proc_macro2::Span::call_site().located_at(key_span),
@@ -210,8 +269,9 @@ fn gen_iterable_impl(
         .iter()
         .map(|(_, entry)| {
             let module = &entry.module;
+            let entry_index = &entry.index;
             let entry_ty = entry.ty(provider_type);
-            quote! { #module: 'prov + ::nject::RefIterable<'prov, #entry_ty, #provider_type>, }
+            quote! { #module: 'prov + ::nject::RefIterable<'prov, #entry_index, #entry_ty, #provider_type>, }
         })
         .collect::<Vec<_>>();
 
@@ -251,6 +311,50 @@ fn respan(tokens: TokenStream2, span: proc_macro2::Span) -> TokenStream2 {
         .collect()
 }
 
+/// Lets the field exports of each module find it in the provider (see `nject::ImportFamily`).
+/// A provider can only implement it once per module: importing the module again (with other
+/// generic args) is reported at the second import.
+fn gen_family_impls(
+    families: &[FamilyEntry],
+    provider_generics: &TokenStream2,
+    provider_type: &TokenStream2,
+    where_clause: &TokenStream2,
+    fields_prefix: &TokenStream2,
+) -> TokenStream2 {
+    let mut outputs = Vec::new();
+    let mut implemented = Vec::new();
+    for entry in families {
+        let family = entry.family.to_string();
+        let module = &entry.module;
+        if implemented.contains(&family) {
+            outputs.push(
+                syn::Error::new_spanned(
+                    module,
+                    "this module is already imported with other generic arguments: a provider imports it once, including in its scopes, because its field exports (`#[export]` on a field) don't use all of its generic parameters",
+                )
+                .to_compile_error(),
+            );
+            continue;
+        }
+        implemented.push(family);
+        let field = &entry.field;
+        outputs.push(quote! {
+            impl<#provider_generics> ::nject::ImportFamily<
+                <#module as ::nject::ModuleFamily>::Family
+            > for #provider_type
+                where #where_clause
+            {
+                type Module = #module;
+                #[inline]
+                fn reference(&self) -> &Self::Module {
+                    &self.#fields_prefix #field
+                }
+            }
+        });
+    }
+    quote! { #(#outputs)* }
+}
+
 fn with_trailing_comma(tokens: &TokenStream2) -> TokenStream2 {
     match tokens.clone().into_iter().last() {
         None => quote! {},
@@ -262,10 +366,6 @@ fn with_trailing_comma(tokens: &TokenStream2) -> TokenStream2 {
 pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<FinalizeInput>(item)?;
 
-    if input.exports.is_empty() {
-        return Ok(TokenStream::new());
-    }
-
     let provider_generics = &input.provider_generics;
     let provider_type = &input.provider_type;
     let where_clause = &input.where_clause;
@@ -276,7 +376,13 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
 
     let grouped = group_by(exports_with_index.iter(), |(_, e)| tokens_key(&e.key));
 
-    let mut outputs = Vec::new();
+    let mut outputs = vec![gen_family_impls(
+        &input.families,
+        provider_generics,
+        provider_type,
+        where_clause,
+        fields_prefix,
+    )];
 
     for (_, entries) in &grouped {
         let (_, first_entry) = entries.first().unwrap();

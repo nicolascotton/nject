@@ -139,16 +139,20 @@ pub trait Import<Module> {
 }
 
 /// For internal purposes only. Should not be used.
+/// Creates the value of the `N`-th type exported on a module struct (see [`Export`]).
+///
+/// `N` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
+/// `u8` exported by a `Module<T>`).
 #[doc(hidden)]
-pub trait RefInjectable<'prov, Value, Provider> {
+pub trait RefInjectable<'prov, const N: usize, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider) -> Value;
 }
 
-impl<'prov, 'module, Value, Provider, Module> RefInjectable<'prov, Value, Provider>
-    for &'module Module
+impl<'prov, 'module, const N: usize, Value, Provider, Module>
+    RefInjectable<'prov, N, Value, Provider> for &'module Module
 where
     'module: 'prov,
-    Module: RefInjectable<'prov, Value, Provider>,
+    Module: RefInjectable<'prov, N, Value, Provider>,
 {
     #[inline]
     fn inject(&'prov self, provider: &'prov Provider) -> Value {
@@ -157,16 +161,18 @@ where
 }
 
 /// For internal purposes only. Should not be used.
+/// Creates the `index`-th value exported for the `N`-th type exported on a module struct
+/// (see [`RefInjectable`]).
 #[doc(hidden)]
-pub trait RefIterable<'prov, Value, Provider> {
+pub trait RefIterable<'prov, const N: usize, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value;
 }
 
-impl<'prov, 'module, Value, Provider, Module> RefIterable<'prov, Value, Provider>
+impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
     for &'module Module
 where
     'module: 'prov,
-    Module: RefIterable<'prov, Value, Provider>,
+    Module: RefIterable<'prov, N, Value, Provider>,
 {
     #[inline]
     fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value {
@@ -320,38 +326,4 @@ pub trait ModuleFamily {
 pub trait ImportFamily<Family> {
     type Module;
     fn reference(&self) -> &Self::Module;
-}
-
-/// For internal purposes only. Should not be used.
-/// Orchestrates chaining through module macros, accumulating exports.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __nject_next {
-    // Recursive case: more modules to process
-    (
-        next = [($next_macro:path, [$($next_field:tt)*], [$($next_ty:tt)*], [$($next_args:tt)*]) $(, ($($remaining:tt)*))*],
-        exports = [$($exports:tt)*],
-        $($provider_info:tt)*
-    ) => {
-        $next_macro! {
-            @nject_collect
-            next = [$(($($remaining)*)),*],
-            field = [$($next_field)*],
-            module_ty = [$($next_ty)*],
-            module_args = [$($next_args)*],
-            exports = [$($exports)*],
-            $($provider_info)*
-        }
-    };
-    // Base case: no more modules → call finalizer
-    (
-        next = [],
-        exports = [$($exports:tt)*],
-        $($provider_info:tt)*
-    ) => {
-        ::nject::__nject_finalize_imports! {
-            exports = [$($exports)*],
-            $($provider_info)*
-        }
-    };
 }
