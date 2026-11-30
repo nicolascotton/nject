@@ -103,7 +103,7 @@ impl DeriveInput {
                     let identity = &c.ident;
                     quote! { #identity }
                 }
-                GenericParam::Lifetime(l) => quote! { #l },
+                GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
             })
             .collect::<Vec<_>>()
     }
@@ -112,7 +112,7 @@ impl DeriveInput {
             .params
             .iter()
             .filter_map(|p| match p {
-                GenericParam::Lifetime(l) => Some(quote! { #l }),
+                GenericParam::Lifetime(l) => Some(l.lifetime.to_token_stream()),
                 _ => None,
             })
             .collect::<Vec<_>>()

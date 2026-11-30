@@ -173,3 +173,14 @@ fn provide_with_generic_defaults_should_give_corresponding_values() {
     assert_eq!(facade.0, 123);
     assert_eq!(provider.0, 1u8);
 }
+// Qualified attributes must also work in a scope with no nject imports.
+mod qualified_scope {
+    #[test]
+    fn scope_accepts_a_qualified_provider_attribute() {
+        #[nject::provider]
+        #[scope(#[arg] u8)]
+        struct P;
+
+        assert_eq!(*P.scope(42).provide::<&u8>(), 42);
+    }
+}
