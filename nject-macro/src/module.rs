@@ -151,8 +151,11 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             });
             let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &i.ty));
             let ty = &group_ty;
+            // The impls are keyed by the export index: their types alone could overlap for some
+            // generic args (ex: `T` and `u8` exported by a `Module<T>`).
+            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
             let iter_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
                         NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
@@ -166,7 +169,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 }
             };
 
-            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
             // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`).
             // This holds wherever a `&'prov` reference to the module exists.
             let export_output = quote! {
@@ -186,7 +188,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             quote!{
                 #export_output
 
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
                         NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
@@ -579,20 +581,16 @@ fn gen_module_macro(
         .iter()
         .rposition(|p| !has_default(p))
         .map_or(0, |i| i + 1);
-    // Lets the module's field exports find this module in the importing provider,
-    // even when they cannot name all of the module's generic params.
-    let family_impl = if needs_family {
+    // Lets the module's field exports find this module in the importing provider, even when they
+    // cannot name all of the module's generic params: the provider implements
+    // `nject::ImportFamily` for it, which it can only do once per module (`family` identifies it).
+    let family_entry = if needs_family {
+        let family = macro_name.to_string();
         quote! {
-            impl<#d(#d __nject_pg)*> ::nject::ImportFamily<
-                <#d(#d __nject_module_ty)* as ::nject::ModuleFamily>::Family
-            > for #d(#d __nject_pt)*
-                where #d(#d __nject_wc)*
             {
-                type Module = #d(#d __nject_module_ty)*;
-                #[inline]
-                fn reference(&self) -> &Self::Module {
-                    &self.#d(#d __nject_fp)* #d(#d __nject_field)*
-                }
+                family = [#family],
+                field = [#d(#d __nject_field)*],
+                module = [#d(#d __nject_module_ty)*],
             }
         }
     } else {
@@ -630,10 +628,21 @@ fn gen_module_macro(
                 }
             }
         });
+        // Calls the next macro of the import chain, with this module's exports: the next imported
+        // module, or `nject::__nject_finalize_imports` (always last). Calling it directly, rather
+        // than through a dispatching macro, keeps the macro nesting to one level per import.
         quote! {
             (
                 @nject_collect
-                next = [#d(#d __nject_next:tt)*],
+                next = [
+                    (
+                        #d __nject_next_macro:path,
+                        [#d(#d __nject_next_field:tt)*],
+                        [#d(#d __nject_next_ty:tt)*],
+                        [#d(#d __nject_next_args:tt)*]
+                    )
+                    #d(, (#d(#d __nject_remaining:tt)*))*
+                ],
                 field = [#d(#d __nject_field:tt)*],
                 module_ty = [#d(#d __nject_module_ty:tt)*],
                 module_args = [#(#patterns),* #trailing_comma],
@@ -643,10 +652,13 @@ fn gen_module_macro(
                 where_clause = [#d(#d __nject_wc:tt)*],
                 fields_prefix = [#d(#d __nject_fp:tt)*] #d(,)?
             ) => {
-                #family_impl
-                ::nject::__nject_next! {
-                    next = [#d(#d __nject_next)*],
-                    exports = [ #d(#d __nject_exports)* #(#export_entries)* ],
+                #d __nject_next_macro! {
+                    @nject_collect
+                    next = [#d((#d(#d __nject_remaining)*)),*],
+                    field = [#d(#d __nject_next_field)*],
+                    module_ty = [#d(#d __nject_next_ty)*],
+                    module_args = [#d(#d __nject_next_args)*],
+                    exports = [ #d(#d __nject_exports)* #(#export_entries)* #family_entry ],
                     provider_generics = [#d(#d __nject_pg)*],
                     provider_type = [#d(#d __nject_pt)*],
                     where_clause = [#d(#d __nject_wc)*],
@@ -742,19 +754,26 @@ fn gen_module_macro(
 ///
 /// Identical modules generated in the same expansion (ex: in a `$(...)*` repetition) share their
 /// span too. They are told apart by their order: a crate's macros are expanded in order, by a
-/// single process.
+/// single process. The count of each name is kept for the life of the process: one entry per
+/// distinct module, even in a long-lived process expanding the same module again (ex:
+/// rust-analyzer), where the suffix only grows.
 fn unique_macro_name(input: &DeriveInput, ident: &syn::Ident) -> syn::Ident {
+    use std::collections::HashMap;
     use std::hash::{Hash, Hasher};
-    static GENERATED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    use std::sync::{LazyLock, Mutex};
+    static GENERATED: LazyLock<Mutex<HashMap<u64, usize>>> = LazyLock::new(Default::default);
     let hash = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         quote!(#input).to_string().hash(&mut h);
         format!("{:?}", ident.span().unwrap()).hash(&mut h);
         h.finish()
     };
-    let mut generated = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
-    let previous = generated.iter().filter(|h| **h == hash).count();
-    generated.push(hash);
+    let previous = {
+        let mut generated = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
+        let count = generated.entry(hash).or_insert(0);
+        *count += 1;
+        *count - 1
+    };
     match previous {
         0 => format_ident!("__nject_module_{}_{:016x}", ident, hash),
         n => format_ident!("__nject_module_{}_{:016x}_{}", ident, hash, n),

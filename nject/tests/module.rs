@@ -1115,3 +1115,48 @@ fn module_exporting_self_and_its_own_name_should_merge_them() {
     assert_eq!(renamed_values, vec![1, 2]);
     assert_eq!(renamed.provide::<&RenamedModule>().0, 2);
 }
+
+/// Exports whose types are the same for some generic args (`T` and `u8` when `T = u8`).
+#[injectable]
+#[module]
+#[export(T, self.0.clone())]
+#[export(u8, 1)]
+#[export(Vec<T>, vec![self.0.clone()])]
+#[export(Vec<u8>, vec![2])]
+struct OverlappingExportsModule<T: Clone + Default>(#[inject(Default::default())] T);
+
+#[test]
+fn generic_module_exports_overlapping_for_some_args_should_be_provided_separately() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] OverlappingExportsModule<String>);
+    let provider: Provider = init!();
+    // When
+    let value = provider.provide::<String>();
+    let byte = provider.provide::<u8>();
+    let values = provider.provide::<Vec<String>>();
+    let bytes = provider.provide::<Vec<u8>>();
+    // Then
+    assert_eq!(value, "");
+    assert_eq!(byte, 1);
+    assert_eq!(values, vec![String::new()]);
+    assert_eq!(bytes, vec![2]);
+}
+
+#[test]
+fn generic_module_exports_of_the_same_type_for_the_imported_args_should_be_merged() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] OverlappingExportsModule<u8>);
+    let provider: Provider = init!();
+    // When
+    let bytes = provider.iter::<u8>().collect::<Vec<_>>();
+    let vecs = provider.iter::<Vec<u8>>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(bytes, vec![0, 1]);
+    assert_eq!(vecs, vec![vec![0], vec![2]]);
+    assert_eq!(provider.provide::<u8>(), 1);
+    assert_eq!(provider.provide::<Vec<u8>>(), vec![2]);
+}

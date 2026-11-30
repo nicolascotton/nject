@@ -290,6 +290,7 @@ fn main() {
 #### Limitations
 1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
 1. Modules are imported through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which the provider calls. Importing a type alias, or a struct without `#[module]`, fails with "cannot find macro `Name`".
+1. A provider imports up to about 120 modules (scopes included): each import nests a macro call. Beyond that, compilation fails with "recursion limit reached". Raise the limit at the root of the crate declaring the provider (ex: `#![recursion_limit = "256"]`).
 
 ### Use modules to export public dependencies
 ```rust
@@ -383,6 +384,9 @@ fn main() {
     assert_eq!(provider.provide::<Vec<i32>>(), vec![7, 7, 7]);
 }
 ```
+#### Limitations
+1. An internal export can't be a generic parameter (`#[export] value: T`): its implementation would cover types of other crates, which Rust doesn't allow. Export it on the struct instead (ex: `#[export(&'prov T, &self.value)]`).
+1. A generic provider importing a module with its own generic parameters (ex: `Provider<T>` importing `Module<T>`) can't get the exports that are a generic parameter or a reference to it (ex: `T` or `&'prov T`), nor two exports that are the same type for some generic args (ex: `Vec<T>` and `Vec<u8>`): their implementations of `Provider` overlap. Import the module with concrete generic args instead (ex: `Module<String>`), where exports of the same type are merged.
 
 ### Use modules to export multiple implementations for a public type
 ```rust

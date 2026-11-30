@@ -1,4 +1,6 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error};
+use crate::core::{
+    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, type_key::import_key,
+};
 use proc_macro2::Span;
 use quote::{format_ident, quote};
 use syn::{
@@ -254,7 +256,8 @@ fn gen_imports_for_import_attr(
 
 /// Fails if a module is imported twice (ex: `#[import] A` and `#[import] &'a A`), which would
 /// otherwise fail with conflicting implementations of `nject::Import<A>`. Different generic args
-/// are different modules (ex: `Module<u8>` and `Module<u16>`).
+/// are different modules (ex: `Module<u8>` and `Module<u16>`). Modules imported through
+/// different paths can't be told apart: they fail with conflicting implementations.
 fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::Result<()> {
     let mut imported = Vec::new();
     for ty in types {
@@ -262,7 +265,7 @@ fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::
             Type::Reference(r) => &*r.elem,
             _ => ty,
         };
-        let key = quote!(#module).to_string();
+        let key = import_key(module);
         if imported.contains(&key) {
             return Err(syn::Error::new_spanned(
                 ty,
@@ -306,34 +309,50 @@ fn gen_chain_invocation(
 
             Ok((macro_path, field_key, module_ty, module_args))
         })
-        .collect::<syn::Result<_>>()?;
+        .collect::<syn::Result<Vec<_>>>()?;
 
-    if module_infos.is_empty() {
-        return Ok(None);
-    }
+    let provider_generics = quote! { #(#generic_params),* };
+    let provider_type = quote! { #ident<#(#generic_keys),*> };
+    Ok(gen_chain_start(
+        &module_infos,
+        &provider_generics,
+        &provider_type,
+        where_predicates,
+        fields_path_prefix,
+    ))
+}
 
-    // Build the `next` list (all modules except the first)
-    let next_entries: Vec<proc_macro2::TokenStream> = module_infos[1..]
+/// (macro path, field key, module type, module generic args) of an imported module.
+type ChainModuleInfo = (
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+);
+
+/// Calls the macro of the first imported module, which collects its exports and calls the
+/// macro of the next one, and so on. `nject::__nject_finalize_imports`, last in the `next` list,
+/// then generates the provider's impls for all the exports.
+fn gen_chain_start(
+    module_infos: &[ChainModuleInfo],
+    provider_generics: &proc_macro2::TokenStream,
+    provider_type: &proc_macro2::TokenStream,
+    where_predicates: &proc_macro2::TokenStream,
+    fields_prefix: &proc_macro2::TokenStream,
+) -> Option<proc_macro2::TokenStream> {
+    let ((first_macro_path, first_field_key, first_module_ty, first_module_args), rest) =
+        module_infos.split_first()?;
+    let next_entries = rest
         .iter()
         .map(|(macro_path, field_key, module_ty, module_args)| {
             quote! { (#macro_path, [#field_key], [#module_ty], [#module_args]) }
         })
-        .collect();
+        .chain([quote! { (::nject::__nject_finalize_imports, [], [], []) }]);
 
-    let next_list = quote! { #(#next_entries),* };
-
-    // First module info
-    let (first_macro_path, first_field_key, first_module_ty, first_module_args) = &module_infos[0];
-
-    // Provider context info
-    let provider_generics = quote! { #(#generic_params),* };
-    let provider_type = quote! { #ident<#(#generic_keys),*> };
-
-    // Generate the chain start invocation
-    Ok(Some(quote! {
+    Some(quote! {
         #first_macro_path! {
             @nject_collect
-            next = [#next_list],
+            next = [#(#next_entries),*],
             field = [#first_field_key],
             module_ty = [#first_module_ty],
             module_args = [#first_module_args],
@@ -341,9 +360,9 @@ fn gen_chain_invocation(
             provider_generics = [#provider_generics],
             provider_type = [#provider_type],
             where_clause = [#where_predicates],
-            fields_prefix = [#fields_path_prefix],
+            fields_prefix = [#fields_prefix],
         }
-    }))
+    })
 }
 
 /// (macro path, module type, module generic args)
@@ -485,12 +504,7 @@ fn gen_unified_scope_imports(
         .collect();
 
     // Build unified module info for the chain (both root and scope modules combined)
-    let mut all_module_infos: Vec<(
-        proc_macro2::TokenStream,
-        proc_macro2::TokenStream,
-        proc_macro2::TokenStream,
-        proc_macro2::TokenStream,
-    )> = Vec::new();
+    let mut all_module_infos: Vec<ChainModuleInfo> = Vec::new();
 
     // Root's modules: accessed via self.{root_path}.{field_key}
     for i in root_import_attr_indexes {
@@ -519,40 +533,17 @@ fn gen_unified_scope_imports(
     outputs.extend(root_import_impls);
     outputs.extend(scope_import_impls);
 
-    // Generate the unified chain invocation if there are any imports
-    if !all_module_infos.is_empty() {
-        let next_entries: Vec<proc_macro2::TokenStream> = all_module_infos[1..]
-            .iter()
-            .map(|(macro_path, field_key, module_ty, module_args)| {
-                quote! { (#macro_path, [#field_key], [#module_ty], [#module_args]) }
-            })
-            .collect();
-
-        let next_list = quote! { #(#next_entries),* };
-
-        let (first_macro_path, first_field_key, first_module_ty, first_module_args) =
-            &all_module_infos[0];
-
-        let provider_generics = quote! { #(#scope_generic_params),* };
-        let provider_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
-
-        // Use empty fields_prefix since each field_key encodes its full path
-        let chain = quote! {
-            #first_macro_path! {
-                @nject_collect
-                next = [#next_list],
-                field = [#first_field_key],
-                module_ty = [#first_module_ty],
-                module_args = [#first_module_args],
-                exports = [],
-                provider_generics = [#provider_generics],
-                provider_type = [#provider_type],
-                where_clause = [#where_predicates],
-                fields_prefix = [],
-            }
-        };
-        outputs.push(chain);
-    }
+    // Generate the unified chain invocation if there are any imports. Empty fields prefix: each
+    // field key holds its full path.
+    let provider_generics = quote! { #(#scope_generic_params),* };
+    let provider_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+    outputs.extend(gen_chain_start(
+        &all_module_infos,
+        &provider_generics,
+        &provider_type,
+        where_predicates,
+        &quote! {},
+    ));
 
     Ok(outputs)
 }
