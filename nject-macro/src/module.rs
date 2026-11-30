@@ -2,10 +2,12 @@ use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::t
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote, quote_spanned};
+use std::collections::HashSet;
 use syn::{
     Expr, GenericParam, PatType, Token, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
+    visit::Visit,
 };
 
 #[derive(Clone)]
@@ -102,10 +104,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 
     let generic_keys = input.generic_keys();
     let lifetime_keys = input.lifetime_keys();
-    let prov_lifetimes = match lifetime_keys.is_empty() {
-        false => quote! { 'prov: #(#lifetime_keys)+*, },
-        true => quote! {},
-    };
 
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
@@ -148,7 +146,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
-                        #prov_lifetimes
                         NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
@@ -183,7 +180,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 
                 impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
-                        #prov_lifetimes
                         NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
@@ -198,7 +194,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         });
 
     // Type and const params must appear in an impl's trait ref or self type (E0207).
-    // A field export whose type does not mention all of them is resolved through
+    // A field export whose type does not constrain all of them is resolved through
     // `nject::ImportFamily`, whose associated `Module` type constrains the params.
     let constrained_param_names = generic_params
         .iter()
@@ -207,7 +203,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             GenericParam::Const(c) => Some(c.ident.to_string()),
             GenericParam::Lifetime(_) => None,
         })
-        .collect::<Vec<_>>();
+        .collect::<HashSet<_>>();
     let type_param_idents = generic_params
         .iter()
         .filter_map(|p| match p {
@@ -258,14 +254,15 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 ExportFieldInput::TypeExpr(t, _, _) => quote! { #t },
             };
 
-            let use_family = constrained_param_names
-                .iter()
-                .any(|name| !mentions_ident(&ty, name));
+            let written_type = match &input {
+                ExportFieldInput::None => &field.ty,
+                ExportFieldInput::Type(t) | ExportFieldInput::TypeExpr(t, _, _) => t,
+            };
+            let use_family = needs_import_family(written_type, &constrained_param_names);
             let (provider_bound, module_ref) = if use_family {
                 (
                     quote! {
                         NjectProvider: ::nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
-                        #(#type_param_idents: 'prov,)*
                     },
                     quote! { ::nject::ImportFamily::<#family_ident>::reference(provider) },
                 )
@@ -286,13 +283,15 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                         #e
                     }
                 },
+                _ if matches!(field.ty, Type::Reference(_)) => quote!{ #module_ref. #field_key },
                 _ => quote!{ & #module_ref. #field_key }
             };
             let output = quote! {
                 #[allow(non_local_definitions)]
                 impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ty
                     where
-                        #prov_lifetimes
+                        #(#lifetime_keys: 'prov,)*
+                        #(#type_param_idents: 'prov,)*
                         #provider_bound #where_predicates
                 {
                     #[inline]
@@ -357,13 +356,49 @@ fn same_export_value(ty: &Type, group_ty: &Type, value: Box<Expr>) -> TokenStrea
     }}
 }
 
-/// Whether the token stream contains the given identifier (at any depth).
-fn mentions_ident(ts: &TokenStream2, name: &str) -> bool {
-    ts.clone().into_iter().any(|tt| match tt {
-        proc_macro2::TokenTree::Ident(i) => i == name,
-        proc_macro2::TokenTree::Group(g) => mentions_ident(&g.stream(), name),
-        _ => false,
-    })
+/// A nominal argument like `Wrapper<T>` determines `T`. An associated type
+/// like `T::Item` or `<T as Trait>::Item` does not: many types can share it.
+struct ConstrainingParams<'a> {
+    missing: HashSet<String>,
+    params: &'a HashSet<String>,
+}
+
+fn needs_import_family(ty: &Type, params: &HashSet<String>) -> bool {
+    if params.is_empty() {
+        return false;
+    }
+    let mut visitor = ConstrainingParams {
+        missing: params.clone(),
+        params,
+    };
+    visitor.visit_type(ty);
+    !visitor.missing.is_empty()
+}
+
+impl<'ast> Visit<'ast> for ConstrainingParams<'_> {
+    fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+        if ty.qself.is_some() {
+            return;
+        }
+        if let Some(ident) = ty.path.get_ident() {
+            self.missing.remove(&ident.to_string());
+        } else if let Some(last) = ty.path.segments.last() {
+            if ty.path.segments.len() > 1
+                && self.params.contains(&ty.path.segments[0].ident.to_string())
+            {
+                return;
+            }
+            self.visit_path_arguments(&last.arguments);
+        }
+    }
+
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if expr.qself.is_none() {
+            if let Some(ident) = expr.path.get_ident() {
+                self.missing.remove(&ident.to_string());
+            }
+        }
+    }
 }
 
 /// Replacements of a module's generic params (in declaration order) and of `Self` in its export
@@ -407,17 +442,19 @@ impl Substitution {
     fn import_args(params: &[&GenericParam], arg_count: usize) -> Self {
         let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
         let mut substitution = Self::identity(params);
-        for (i, ((_, _, value), param)) in substitution.params.iter_mut().zip(params).enumerate() {
-            *value = if i < arg_count {
+        for (i, param) in params.iter().enumerate() {
+            substitution.params[i].2 = if i < arg_count {
                 let var = format_ident!("__nject_g{}", i);
                 quote! { #d #var }
             } else {
-                match param {
+                let default = match param {
                     GenericParam::Type(t) => t.default.as_ref().map(|(_, ty)| quote! { #ty }),
                     GenericParam::Const(c) => c.default.as_ref().map(|(_, expr)| quote! { #expr }),
                     GenericParam::Lifetime(_) => None,
                 }
-                .expect("omitted generic args have a default")
+                .expect("omitted generic args have a default");
+                // Defaults can use earlier params, including other omitted defaults.
+                substitute_generics(default, &substitution)
             };
         }
         substitution.self_ty = quote! { #d(#d __nject_module_ty)* };
@@ -511,6 +548,22 @@ fn gen_module_macro(
     let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
     // With their defaults: an import can omit the args of the trailing params that have one.
     let params = input.generics.params.iter().collect::<Vec<_>>();
+    // `init!` normally makes each listed module available by reference. An
+    // explicit self-reference export already provides it (also through `use`
+    // aliases, since this check happens in the module's own scope).
+    let args = input.generic_keys();
+    let module_key = if args.is_empty() {
+        tokens_key(&quote!(#ident))
+    } else {
+        tokens_key(&quote!(#ident<#(#args),*>))
+    };
+    let exports_self_ref = struct_type_exports.iter().any(|(_, ty)| {
+        let Type::Reference(r) = ty else { return false };
+        let inner = &r.elem;
+        let key = tokens_key(&quote!(#inner));
+        r.mutability.is_none() && (key == "Self" || key == module_key)
+    });
+    let implicit_ref = (!exports_self_ref).then(|| quote!(#d(#d item)*));
     let required_count = params
         .iter()
         .position(|p| match p {
@@ -663,6 +716,7 @@ fn gen_module_macro(
         #[doc(hidden)]
         #[macro_export]
         macro_rules! #macro_name {
+            (@nject_implicit_ref #d(#d item:tt)*) => { #implicit_ref };
             #(#arms)*
             #wrong_args_arms
         }
