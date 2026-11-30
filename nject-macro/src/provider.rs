@@ -133,11 +133,11 @@ pub(crate) fn handle_provider(
     })?;
 
     let output = quote! {
-        #[derive(nject::ProviderHelperAttr)]
+        #[derive(::nject::ProviderHelperAttr)]
         #input
 
-        impl<'prov, #(#generic_params,)*Njecty> nject::Provider<'prov, Njecty> for #ident<#(#generic_keys),*>
-        where Njecty: nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
+        impl<'prov, #(#generic_params,)*Njecty> ::nject::Provider<'prov, Njecty> for #ident<#(#generic_keys),*>
+        where Njecty: ::nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
         {
             #[inline]
             fn provide(&'prov self) -> Njecty {
@@ -145,11 +145,11 @@ pub(crate) fn handle_provider(
             }
         }
 
-        impl<'prov, #(#generic_params,)*Njecty> nject::Provider<'prov, &'prov dyn nject::Provider<'prov, Njecty>> for #ident<#(#generic_keys),*>
-        where Self: nject::Provider<'prov, Njecty>, #where_predicates
+        impl<'prov, #(#generic_params,)*Njecty> ::nject::Provider<'prov, &'prov dyn ::nject::Provider<'prov, Njecty>> for #ident<#(#generic_keys),*>
+        where Self: ::nject::Provider<'prov, Njecty>, #where_predicates
         {
             #[inline]
-            fn provide(&'prov self) -> &'prov dyn nject::Provider<'prov, Njecty> {
+            fn provide(&'prov self) -> &'prov dyn ::nject::Provider<'prov, Njecty> {
                 self
             }
         }
@@ -160,9 +160,9 @@ pub(crate) fn handle_provider(
             /// Provides a value of type `Njecty`.
             #[inline]
             pub fn provide<'prov, Njecty>(&'prov self) -> Njecty
-            where Self: nject::Provider<'prov, Njecty>
+            where Self: ::nject::Provider<'prov, Njecty>
             {
-                <Self as nject::Provider<'prov, Njecty>>::provide(self)
+                <Self as ::nject::Provider<'prov, Njecty>>::provide(self)
             }
         }
 
@@ -172,9 +172,9 @@ pub(crate) fn handle_provider(
             /// Iterates over the values of type `Value` exported by the imported modules, in import order.
             #[inline]
             pub fn iter<'prov, Value>(&'prov self) -> impl ::core::iter::Iterator<Item = Value> + use<'prov #(,#generic_keys)*, Value>
-            where Self: nject::Iterable<'prov, Value>
+            where Self: ::nject::Iterable<'prov, Value>
             {
-                nject::Iterable::<'prov, Value>::iter(self)
+                ::nject::Iterable::<'prov, Value>::iter(self)
             }
         }
         #(#import_outputs)*
@@ -222,7 +222,7 @@ fn gen_imports_for_import_attr(
             };
             quote! {
 
-                impl<#(#generic_params),*> nject::Import<#ty_output> for #ident<#(#generic_keys),*>
+                impl<#(#generic_params),*> ::nject::Import<#ty_output> for #ident<#(#generic_keys),*>
                     where #where_predicates
                 {
                     #[inline]
@@ -448,7 +448,7 @@ fn gen_unified_scope_imports(
                 _ => quote! { #ty },
             };
             quote! {
-                impl<#(#scope_generic_params),*> nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
+                impl<#(#scope_generic_params),*> ::nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
                     where #where_predicates
                 {
                     #[inline]
@@ -475,7 +475,7 @@ fn gen_unified_scope_imports(
                 _ => quote! { #ty },
             };
             quote! {
-                impl<#(#scope_generic_params),*> nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
+                impl<#(#scope_generic_params),*> ::nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
                     where #where_predicates
                 {
                     #[inline]
@@ -630,7 +630,7 @@ fn gen_providers_for_provide_attr_on_fields(
 
             quote! {
 
-                impl<'prov, #(#generic_params),*> nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
                     where #where_predicates
                 {
                     #[inline]
@@ -666,7 +666,7 @@ pub(crate) fn gen_providers_for_provide_attr_on_struct(
             };
             quote!{
 
-                impl<'prov, #(#generic_params),*> nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
                     where #where_predicates
                 {
                     #[inline]
@@ -823,7 +823,7 @@ fn gen_scope_output(
             #[doc = #scope_struct_doc]
             #[provider]
             #[injectable]
-            #[derive(nject::ScopeHelperAttr)]
+            #[derive(::nject::ScopeHelperAttr)]
             #visibility struct #scope_ident<'scope, #(#generic_params),*>(#(#scope_field_outputs,)* &'scope #ident<#(#generic_keys),*>)
                 where #where_predicates;
 

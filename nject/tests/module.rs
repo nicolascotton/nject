@@ -964,3 +964,42 @@ fn provide_with_prelude_names_shadowed_should_export_module_members() {
     assert_eq!(values, vec![1, 2]);
     assert_eq!(scoped, 3);
 }
+
+#[test]
+fn provide_with_a_local_item_named_nject_should_export_module_members() {
+    // Given
+    #[allow(dead_code)]
+    mod nject {}
+
+    #[injectable]
+    struct LocalDep;
+
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct LocalModule(#[export] LocalDep);
+
+    #[injectable]
+    #[module]
+    #[export(u16, 2)]
+    struct LocalScopeModule;
+
+    #[injectable]
+    #[provider]
+    #[provide(i32, 3)]
+    #[scope(#[import] LocalScopeModule)]
+    struct Provider(#[import] LocalModule);
+
+    #[injectable]
+    struct LocalFacade<'a>(&'a LocalDep, u8);
+    let provider: Provider = init!(LocalModule);
+    // When
+    let facade = provider.provide::<LocalFacade>();
+    let scoped = provider.scope().provide::<u16>();
+    let provided = provider.provide::<i32>();
+    // Then
+    assert!(core::ptr::eq(facade.0, &provider.0.0));
+    assert_eq!(facade.1, 1);
+    assert_eq!(scoped, 2);
+    assert_eq!(provided, 3);
+}

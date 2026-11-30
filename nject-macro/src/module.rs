@@ -146,10 +146,10 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &i.ty));
             let ty = &group_ty;
             let iter_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> nject::RefIterable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
                         #prov_lifetimes
-                        NjectProvider: #(nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov NjectProvider, index: usize) -> #ty {
@@ -165,7 +165,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`).
             // This holds wherever a `&'prov` reference to the module exists.
             let export_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> nject::Export<'prov, #export_index, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Export<'prov, #export_index, NjectProvider> for #ident<#(#generic_keys),*>
                     where
                         #(#lifetime_keys: 'prov,)*
                         #(#export_type_params: 'prov,)*
@@ -181,10 +181,10 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             quote!{
                 #export_output
 
-                impl<'prov, #(#generic_params,)*NjectProvider> nject::RefInjectable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
                         #prov_lifetimes
-                        NjectProvider: #(nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov NjectProvider) -> #ty {
@@ -264,15 +264,15 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             let (provider_bound, module_ref) = if use_family {
                 (
                     quote! {
-                        NjectProvider: nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
+                        NjectProvider: ::nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
                         #(#type_param_idents: 'prov,)*
                     },
-                    quote! { nject::ImportFamily::<#family_ident>::reference(provider) },
+                    quote! { ::nject::ImportFamily::<#family_ident>::reference(provider) },
                 )
             } else {
                 (
-                    quote! { NjectProvider: nject::Import<#ident<#(#generic_keys),*>>, },
-                    quote! { nject::Import::<#ident<#(#generic_keys),*>>::reference(provider) },
+                    quote! { NjectProvider: ::nject::Import<#ident<#(#generic_keys),*>>, },
+                    quote! { ::nject::Import::<#ident<#(#generic_keys),*>>::reference(provider) },
                 )
             };
             let body = match &input {
@@ -290,7 +290,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             };
             let output = quote! {
                 #[allow(non_local_definitions)]
-                impl<'prov, #(#generic_params,)*NjectProvider> nject::Injectable<'prov, NjectProvider> for #ty
+                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ty
                     where
                         #prov_lifetimes
                         #provider_bound #where_predicates
@@ -317,7 +317,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             #[doc(hidden)]
             #vis struct #family_ident;
 
-            impl<#(#generic_params),*> nject::ModuleFamily for #ident<#(#generic_keys),*>
+            impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>
                 where #where_predicates
             {
                 type Family = #family_ident;
@@ -331,7 +331,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     let module_macro_output = gen_module_macro(&input, ident, &struct_type_exports, needs_family);
 
     let output = quote! {
-        #[derive(nject::ModuleHelperAttr)]
+        #[derive(::nject::ModuleHelperAttr)]
         #[allow(clippy::duplicated_attributes)]
         #input
         #(#struct_export_outputs)*
@@ -349,7 +349,8 @@ fn same_export_value(ty: &Type, group_ty: &Type, value: Box<Expr>) -> TokenStrea
     if quote!(#ty).to_string() == quote!(#group_ty).to_string() {
         return quote! { #value };
     }
-    let into_same = quote_spanned! {ty.span()=> <#ty as nject::SameExport<#group_ty>>::into_same };
+    let into_same =
+        quote_spanned! {ty.span()=> <#ty as ::nject::SameExport<#group_ty>>::into_same };
     quote! {{
         let nject_value: #ty = #value;
         #into_same(nject_value)

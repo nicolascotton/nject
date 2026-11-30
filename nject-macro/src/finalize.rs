@@ -52,7 +52,7 @@ impl ExportEntry {
     fn ty(&self, provider_type: &TokenStream2) -> TokenStream2 {
         let module = &self.module;
         let index = &self.index;
-        quote! { <#module as nject::Export<'prov, #index, #provider_type>>::Ty }
+        quote! { <#module as ::nject::Export<'prov, #index, #provider_type>>::Ty }
     }
 }
 
@@ -142,12 +142,12 @@ fn gen_provider_impl(
     // to the call site instead of requiring them for every `'prov`. `Module: 'prov` lets
     // export types borrow the module or its generic params (e.g. `&'prov T`).
     quote! {
-        impl<'prov, #provider_generics> nject::Provider<'prov, #ty> for #provider_type
-            where #where_clause #module: 'prov + nject::RefInjectable<'prov, #ty, #provider_type>
+        impl<'prov, #provider_generics> ::nject::Provider<'prov, #ty> for #provider_type
+            where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #ty, #provider_type>
         {
             #[inline]
             fn provide(&'prov self) -> #ty {
-                nject::RefInjectable::<#ty, Self>::inject(&self.#fields_prefix #field, self)
+                ::nject::RefInjectable::<#ty, Self>::inject(&self.#fields_prefix #field, self)
             }
         }
     }
@@ -185,8 +185,8 @@ fn gen_iter_match_arms(
                 .map_or_else(proc_macro2::Span::call_site, |t| t.span());
             let value = respan(
                 quote! {
-                    <#entry_ty as nject::SameExport<#ty>>::into_same(
-                        nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
+                    <#entry_ty as ::nject::SameExport<#ty>>::into_same(
+                        ::nject::RefIterable::<#entry_ty, #provider_type>::inject(&self.provider.#fields_prefix #entry_field, self.provider, #sub_index_lit)
                     )
                 },
                 proc_macro2::Span::call_site().located_at(key_span),
@@ -212,12 +212,12 @@ fn gen_iterable_impl(
         .map(|(_, entry)| {
             let module = &entry.module;
             let entry_ty = entry.ty(provider_type);
-            quote! { #module: 'prov + nject::RefIterable<'prov, #entry_ty, #provider_type>, }
+            quote! { #module: 'prov + ::nject::RefIterable<'prov, #entry_ty, #provider_type>, }
         })
         .collect::<Vec<_>>();
 
     quote! {
-        impl<'prov, #provider_generics> nject::Iterable<'prov, #ty> for #provider_type
+        impl<'prov, #provider_generics> ::nject::Iterable<'prov, #ty> for #provider_type
             where #where_clause #(#module_bounds)*
         {
             #[inline]
