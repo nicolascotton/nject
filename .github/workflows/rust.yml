@@ -14,13 +14,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Install rustfmt and clippy
         run: rustup component add --toolchain stable rustfmt clippy
       - name: Check formatting
         run: cargo +stable fmt --all --check
       - name: Build
         run: cargo +stable build --verbose
+      # The UI tests check the compile errors against the latest stable Rust, on purpose: a new
+      # release changing them fails here. Review and update them with
+      # `TRYBUILD=overwrite cargo +stable test --test ui`.
       - name: Run tests
         run: cargo +stable test --verbose
       - name: Build examples
@@ -30,3 +33,24 @@ jobs:
         run: |
           cargo +stable clippy --workspace --exclude perf --all-targets -- -D warnings
           cargo +stable clippy -p perf -- -D warnings
+
+  # Tests the libraries with their minimum supported Rust version (`rust-version` in Cargo.toml).
+  msrv:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the minimum supported Rust version
+        run: |
+          msrv=$(cargo +stable metadata --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "nject") | .rust_version')
+          echo "MSRV=$msrv" >> "$GITHUB_ENV"
+      - name: Install Rust ${{ env.MSRV }}
+        run: rustup toolchain install "$MSRV" --profile minimal
+      # The lockfile isn't committed: use the latest dependency versions supporting the MSRV.
+      - name: Resolve dependencies for Rust ${{ env.MSRV }}
+        run: cargo +stable generate-lockfile
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      # The UI tests compare compiler output, which depends on the Rust version.
+      - name: Run tests
+        run: cargo +"$MSRV" test --verbose -p nject -p nject-macro -- --skip ui --exact
