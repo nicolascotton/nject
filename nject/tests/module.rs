@@ -1076,6 +1076,36 @@ fn a_field_export_with_an_associated_type_uses_the_imported_module() {
 }
 
 #[test]
+fn associated_type_made_a_generic_param_should_merge_with_the_type_it_resolves_to() {
+    // Given
+    trait Source {
+        type Item;
+    }
+    struct Tag;
+    impl Source for Tag {
+        type Item = i32;
+    }
+    #[injectable]
+    #[module]
+    #[export(I, I::from(1u8))]
+    struct LiftedModule<T: Source<Item = I>, I: From<u8>>(
+        #[inject(core::marker::PhantomData)] core::marker::PhantomData<T>,
+    );
+    #[injectable]
+    #[module]
+    #[export(i32, 2)]
+    struct ConcreteModule;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] LiftedModule<Tag, i32>, #[import] ConcreteModule);
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<i32>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1, 2]);
+}
+
+#[test]
 fn module_exporting_self_and_its_own_name_should_merge_them() {
     mod inner {
         use nject::{injectable, module};

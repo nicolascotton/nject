@@ -253,9 +253,11 @@ fn init_block_mut_without_modules_should_allow_mutation() {
     init! {
         let provider2: Provider;
     }
+    let before: Service = provider.provide();
     provider = provider2;
 
     let value: Service = provider.provide();
+    assert_eq!(before.0, 0);
     assert_eq!(value.0, 0);
 }
 

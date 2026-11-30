@@ -1,0 +1,35 @@
+error: Unable to parse struct export attribute.
+ --> tests/ui/invalid_attrs_only_report_themselves.rs:9:1
+  |
+9 | #[export(u8 1)]
+  | ^
+
+error: expected `,`
+ --> tests/ui/invalid_attrs_only_report_themselves.rs:9:13
+  |
+9 | #[export(u8 1)]
+  |             ^
+
+error: Unable to parse provide attribute.
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:19:1
+   |
+19 | #[provide(u16 2)]
+   | ^
+
+error: expected `,`
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:19:15
+   |
+19 | #[provide(u16 2)]
+   |               ^
+
+error: Unable to parse inject attribute
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:24:16
+   |
+24 | struct Service(#[inject(3 4)] u32);
+   |                ^
+
+error: unexpected token
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:24:27
+   |
+24 | struct Service(#[inject(3 4)] u32);
+   |                           ^

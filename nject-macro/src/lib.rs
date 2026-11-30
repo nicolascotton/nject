@@ -8,6 +8,7 @@ mod inject;
 mod injectable;
 mod module;
 mod provider;
+use crate::core::item_with_error;
 use finalize::handle_finalize_imports;
 use init::handle_init;
 use inject::handle_inject;
@@ -15,6 +16,7 @@ use injectable::handle_injectable;
 use module::handle_module;
 use proc_macro::TokenStream;
 use provider::handle_provider;
+use quote::quote;
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
@@ -58,7 +60,9 @@ pub fn scope_helper_attr(_item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn injectable(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_injectable(item).unwrap_or_else(|e| e.to_compile_error().into())
+    handle_injectable(item.clone()).unwrap_or_else(|e| {
+        item_with_error(item, e, quote!(::nject::InjectableHelperAttr), |_| quote!())
+    })
 }
 
 /// Use the given value to inject.
@@ -83,7 +87,8 @@ pub fn injectable(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn inject(attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_inject(item, attr).unwrap_or_else(|e| e.to_compile_error().into())
+    handle_inject(item.clone(), attr)
+        .unwrap_or_else(|e| item_with_error(item, e, quote!(), |_| quote!()))
 }
 
 /// Provide a value for a specific type.
@@ -114,7 +119,14 @@ pub fn inject(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_provider(item).unwrap_or_else(|e| e.to_compile_error().into())
+    handle_provider(item.clone()).unwrap_or_else(|e| {
+        item_with_error(
+            item,
+            e,
+            quote!(::nject::ProviderHelperAttr),
+            provider::gen_provider_core,
+        )
+    })
 }
 
 /// Declare a module to export internal types.
@@ -161,7 +173,14 @@ pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_module(attr, item).unwrap_or_else(|e| e.to_compile_error().into())
+    handle_module(attr, item.clone()).unwrap_or_else(|e| {
+        item_with_error(
+            item,
+            e,
+            quote!(::nject::ModuleHelperAttr),
+            module::gen_fallback_macro,
+        )
+    })
 }
 
 /// Create a provider (or any injectable value), with the modules it imports.

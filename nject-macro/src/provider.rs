@@ -134,10 +134,36 @@ pub(crate) fn handle_provider(
         scope_input_attr: &scope_attr,
     })?;
 
+    let core_output = gen_provider_core(&input);
     let output = quote! {
         #[derive(::nject::ProviderHelperAttr)]
         #input
 
+        #core_output
+        #(#import_outputs)*
+        #(#provide_outputs)*
+        #(#input_provide_outputs)*
+
+        #scope_output
+    };
+    Ok(output.into())
+}
+
+/// What a provider gets whatever its attributes: the values of injectable types and its
+/// `provide` and `iter` methods. Also generated when its attributes are invalid, so that its
+/// uses don't add misleading errors (ex: no method named `provide`).
+pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream {
+    let ident = &input.ident;
+    let generic_keys = input.generic_keys();
+    let generic_params = input.generic_params();
+    let where_predicates = match &input.generics.where_clause {
+        Some(w) => {
+            let predicates = &w.predicates;
+            quote! { #predicates }
+        }
+        None => quote! {},
+    };
+    quote! {
         impl<'prov, #(#generic_params,)*Njecty> ::nject::Provider<'prov, Njecty> for #ident<#(#generic_keys),*>
         where Njecty: ::nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
         {
@@ -183,13 +209,7 @@ pub(crate) fn handle_provider(
                 ::nject::Iter::new(self)
             }
         }
-        #(#import_outputs)*
-        #(#provide_outputs)*
-        #(#input_provide_outputs)*
-
-        #scope_output
-    };
-    Ok(output.into())
+    }
 }
 
 fn gen_imports_for_import_attr(
