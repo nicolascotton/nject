@@ -102,7 +102,7 @@ pub(crate) fn handle_provider(
         &fields_path_prefix,
         &fields,
         &import_attr_indexes,
-    );
+    )?;
     let provide_outputs = gen_providers_for_provide_attr_on_fields(
         ident,
         &generic_params,
@@ -169,12 +169,12 @@ pub(crate) fn handle_provider(
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
-            /// Iterates over the values of type `Value` exported by the imported modules, in import order.
+            /// Iterates over the values of type `Njecty` exported by the imported modules, in import order.
             #[inline]
-            pub fn iter<'prov, Value>(&'prov self) -> impl ::core::iter::Iterator<Item = Value> + use<'prov #(,#generic_keys)*, Value>
-            where Self: ::nject::Iterable<'prov, Value>
+            pub fn iter<'prov, Njecty>(&'prov self) -> impl ::core::iter::Iterator<Item = Njecty> + use<'prov #(,#generic_keys)*, Njecty>
+            where Self: ::nject::Iterable<'prov, Njecty>
             {
-                ::nject::Iterable::<'prov, Value>::iter(self)
+                ::nject::Iterable::<'prov, Njecty>::iter(self)
             }
         }
         #(#import_outputs)*
@@ -194,7 +194,7 @@ fn gen_imports_for_import_attr(
     fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     import_attr_indexes: &[usize],
-) -> Vec<proc_macro2::TokenStream> {
+) -> syn::Result<Vec<proc_macro2::TokenStream>> {
     let imported_modules: Vec<_> = import_attr_indexes
         .iter()
         .map(|i| {
@@ -243,13 +243,13 @@ fn gen_imports_for_import_attr(
         fields_path_prefix,
         fields,
         import_attr_indexes,
-    );
+    )?;
 
     let mut outputs = import_impl_outputs;
     if let Some(chain) = chain_output {
         outputs.push(chain);
     }
-    outputs
+    Ok(outputs)
 }
 
 /// Fails if a module is imported twice (ex: `#[import] A` and `#[import] &'a A`), which would
@@ -284,9 +284,9 @@ fn gen_chain_invocation(
     fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     import_attr_indexes: &[usize],
-) -> Option<proc_macro2::TokenStream> {
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
     if import_attr_indexes.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     // Build the list of module info for the chain
@@ -302,17 +302,14 @@ fn gen_chain_invocation(
             };
 
             // Extract the module path and compute the macro path
-            let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
-                Ok(result) => result,
-                Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
-            };
+            let (macro_path, module_ty, module_args) = extract_module_macro_path(ty)?;
 
-            (macro_path, field_key, module_ty, module_args)
+            Ok((macro_path, field_key, module_ty, module_args))
         })
-        .collect();
+        .collect::<syn::Result<_>>()?;
 
     if module_infos.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     // Build the `next` list (all modules except the first)
@@ -333,7 +330,7 @@ fn gen_chain_invocation(
     let provider_type = quote! { #ident<#(#generic_keys),*> };
 
     // Generate the chain start invocation
-    Some(quote! {
+    Ok(Some(quote! {
         #first_macro_path! {
             @nject_collect
             next = [#next_list],
@@ -346,7 +343,7 @@ fn gen_chain_invocation(
             where_clause = [#where_predicates],
             fields_prefix = [#fields_path_prefix],
         }
-    })
+    }))
 }
 
 /// (macro path, module type, module generic args)
@@ -428,7 +425,7 @@ fn gen_unified_scope_imports(
         scope_fields,
         scope_import_field_indexes,
     }: GenUnifiedScopeImportsInput<'_>,
-) -> Vec<proc_macro2::TokenStream> {
+) -> syn::Result<Vec<proc_macro2::TokenStream>> {
     // Build Import<Module> impls for root's modules (accessed via root reference)
     let root_import_impls: Vec<proc_macro2::TokenStream> = root_import_attr_indexes
         .iter()
@@ -504,10 +501,7 @@ fn gen_unified_scope_imports(
             Some(ident) => quote! { #root_path.#ident },
             None => quote! { #root_path.#index },
         };
-        let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
-            Ok(result) => result,
-            Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
-        };
+        let (macro_path, module_ty, module_args) = extract_module_macro_path(ty)?;
         all_module_infos.push((macro_path, field_key, module_ty, module_args));
     }
 
@@ -517,10 +511,7 @@ fn gen_unified_scope_imports(
         let ty = &field.ty;
         let index = syn::Index::from(*i);
         let field_key = quote! { #index };
-        let (macro_path, module_ty, module_args) = match extract_module_macro_path(ty) {
-            Ok(result) => result,
-            Err(e) => (e.to_compile_error(), quote! {}, quote! {}),
-        };
+        let (macro_path, module_ty, module_args) = extract_module_macro_path(ty)?;
         all_module_infos.push((macro_path, field_key, module_ty, module_args));
     }
 
@@ -563,7 +554,7 @@ fn gen_unified_scope_imports(
         outputs.push(chain);
     }
 
-    outputs
+    Ok(outputs)
 }
 
 fn gen_providers_for_provide_attr_on_fields(
@@ -740,7 +731,7 @@ fn gen_scope_output(
             .map(|f| &f.ty);
         ensure_unique_imports(root_imports.chain(scope_imports))?;
     }
-    let scope_outputs = grouped_fields.iter().map(|(scope_name, scope_fields)| {
+    let scope_outputs = grouped_fields.iter().map(|(scope_name, scope_fields)| -> syn::Result<_> {
         let scope_ident = match scope_name {
             Some(n) => format_ident!("{}{}Scope", ident, snake_to_pascal(n)),
             None => format_ident!("{ident}Scope"),
@@ -755,12 +746,19 @@ fn gen_scope_output(
                 _ => false,
             }).is_some()).collect::<Vec<_>>();
         // Strip #[import] from scope field outputs so #[provider] on the scope struct
-        // doesn't process them independently (we handle them in the unified chain below)
+        // doesn't process them independently (we handle them in the unified chain below).
+        // Imported modules are not implicitly `#[provide]`d, matching root providers (and
+        // avoiding conflicts with `#[export(&'prov Self, ...)]`).
         let scope_field_outputs = scope_fields.iter().map(|f| {
             let mut f = f.to_owned().to_owned();
             f.ident = None;
+            let is_import = f.attrs.iter().any(|a| a.path().is_ident("import"));
             f.attrs.retain(|a| !a.path().is_ident("import"));
-            quote!{#[provide] #f}
+            if is_import {
+                quote! { #f }
+            } else {
+                quote! { #[provide] #f }
+            }
         });
         let root_path = syn::Index::from(scope_fields.len());
         let fields_path_prefix = quote!{#root_path.};
@@ -782,7 +780,7 @@ fn gen_scope_output(
             root_import_attr_indexes: import_attr_indexes,
             scope_fields,
             scope_import_field_indexes: &scope_import_field_indexes,
-        });
+        })?;
         let provide_outputs = gen_providers_for_provide_attr_on_fields(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes);
         let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr);
         let scope_field_provides = scope_fields.iter()
@@ -807,7 +805,7 @@ fn gen_scope_output(
 
         let scope_fn_doc = format!("Creates a `{scope_ident}`, providing the scoped dependencies.");
         let scope_struct_doc = format!("Scope of `{ident}`, created with `{ident}::{scope_fn_ident}`.");
-        quote!{
+        Ok(quote!{
 
             impl<#(#generic_params),*> #ident<#(#generic_keys),*>
                 where #where_predicates
@@ -830,8 +828,8 @@ fn gen_scope_output(
             #(#import_outputs)*
             #(#provide_outputs)*
             #(#input_provide_outputs)*
-        }
-    });
+        })
+    }).collect::<syn::Result<Vec<_>>>()?;
     Ok(quote! {#(#scope_outputs)*})
 }
 

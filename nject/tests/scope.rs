@@ -282,3 +282,22 @@ fn scope_with_root_and_scope_modules_exporting_same_type_should_iterate_all() {
     // Then
     assert_eq!(values, vec![10, 20]);
 }
+
+#[test]
+fn scope_importing_module_exporting_self_ref_should_work() {
+    #[injectable]
+    #[module]
+    #[export(&'prov Self, self)]
+    #[export(u8, self.0)]
+    struct SelfRefScopeModule(#[inject(42)] u8);
+
+    #[injectable]
+    #[provider]
+    #[scope(#[import] SelfRefScopeModule)]
+    struct Root;
+
+    let root: Root = init!();
+    let scope = root.scope();
+    assert_eq!(scope.provide::<u8>(), 42);
+    assert_eq!(scope.provide::<&SelfRefScopeModule>().0, 42);
+}

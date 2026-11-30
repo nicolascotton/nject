@@ -79,30 +79,38 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     // The group position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl
     // for that type.
     let generic_params = input.generic_params();
+    let generic_keys = input.generic_keys();
+    let self_ty = if generic_keys.is_empty() {
+        quote! { #ident }
+    } else {
+        quote! { #ident<#(#generic_keys),*> }
+    };
     let mut struct_export_groups: Vec<(String, Vec<&ExportStructInput>)> = Vec::new();
     for export in &struct_exports {
         let ty = export_type(export);
-        let key = module_type_key(&ty, &generic_params);
+        let key = module_type_key(&ty, &generic_params, &self_ty);
         match struct_export_groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, group)) => group.push(export),
             None => struct_export_groups.push((key, vec![export])),
         }
     }
-    // (export index, written type) for each struct export, in declaration order.
+    // (export index, group's first written type) for each struct export, in declaration order.
+    // Using the group's first type guarantees exports already merged in this module keep identical
+    // keys at the provider (ex: `&'prov Self` and `&'prov Module` imported through a `use` alias).
     let struct_type_exports = struct_exports
         .iter()
         .map(|e| {
             let ty = export_type(e);
-            let key = module_type_key(&ty, &generic_params);
+            let key = module_type_key(&ty, &generic_params, &self_ty);
             let index = struct_export_groups
                 .iter()
                 .position(|(k, _)| *k == key)
                 .unwrap();
-            (index, ty)
+            let group_ty = export_type(struct_export_groups[index].1[0]);
+            (index, group_ty)
         })
         .collect::<Vec<_>>();
 
-    let generic_keys = input.generic_keys();
     let lifetime_keys = input.lifetime_keys();
 
     let where_predicates = match &input.generics.where_clause {
@@ -410,8 +418,9 @@ struct Substitution {
 }
 
 impl Substitution {
-    /// Keeps the params and `Self`: the keys used to merge the exports of a module.
-    fn identity(params: &[&GenericParam]) -> Self {
+    /// Keeps the params and replaces `Self` by the module type: the keys used to merge the
+    /// exports of a module (`&'prov Self` and `&'prov Module` belong to the same group).
+    fn identity(params: &[&GenericParam], self_ty: TokenStream2) -> Self {
         let params = params
             .iter()
             .map(|p| match p {
@@ -429,10 +438,7 @@ impl Substitution {
                 }
             })
             .collect();
-        Self {
-            params,
-            self_ty: quote! { Self },
-        }
+        Self { params, self_ty }
     }
 
     /// Replaces the params by the import's generic args: the `macro_rules!` metavariables
@@ -441,7 +447,7 @@ impl Substitution {
     /// different args yields different keys.
     fn import_args(params: &[&GenericParam], arg_count: usize) -> Self {
         let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-        let mut substitution = Self::identity(params);
+        let mut substitution = Self::identity(params, quote! { Self });
         for (i, param) in params.iter().enumerate() {
             substitution.params[i].2 = if i < arg_count {
                 let var = format_ident!("__nject_g{}", i);
@@ -463,10 +469,10 @@ impl Substitution {
 }
 
 /// The merge key of an export type of the module (see `type_key`).
-fn module_type_key(ty: &Type, params: &[&GenericParam]) -> String {
+fn module_type_key(ty: &Type, params: &[&GenericParam], self_ty: &TokenStream2) -> String {
     tokens_key(&substitute_generics(
         quote!(#ty),
-        &Substitution::identity(params),
+        &Substitution::identity(params, self_ty.clone()),
     ))
 }
 
@@ -564,14 +570,15 @@ fn gen_module_macro(
         r.mutability.is_none() && (key == "Self" || key == module_key)
     });
     let implicit_ref = (!exports_self_ref).then(|| quote!(#d(#d item)*));
+    let has_default = |p: &GenericParam| match p {
+        GenericParam::Type(t) => t.default.is_some(),
+        GenericParam::Const(c) => c.default.is_some(),
+        GenericParam::Lifetime(_) => false,
+    };
     let required_count = params
         .iter()
-        .position(|p| match p {
-            GenericParam::Type(t) => t.default.is_some(),
-            GenericParam::Const(c) => c.default.is_some(),
-            GenericParam::Lifetime(_) => false,
-        })
-        .unwrap_or(params.len());
+        .rposition(|p| !has_default(p))
+        .map_or(0, |i| i + 1);
     // Lets the module's field exports find this module in the importing provider,
     // even when they cannot name all of the module's generic params.
     let family_impl = if needs_family {
