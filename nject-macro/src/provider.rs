@@ -172,11 +172,15 @@ pub(crate) fn handle_provider(
         where #where_predicates
         {
             /// Iterates over the values of type `Njecty` exported by the imported modules, in import order.
+            // Returns the concrete iterator of providers, rather than `<Self as Iterable>::Iter`:
+            // a missing export is then reported with its type, instead of `iter` not being found.
+            // It only requires `Iterable`, without its `Iter` type: generic code bounded by
+            // `Self: Iterable<'prov, T>` can call it.
             #[inline]
-            pub fn iter<'prov, Njecty>(&'prov self) -> impl ::core::iter::Iterator<Item = Njecty> + use<'prov #(,#generic_keys)*, Njecty>
+            pub fn iter<'prov, Njecty>(&'prov self) -> ::nject::Iter<'prov, Self, Njecty>
             where Self: ::nject::Iterable<'prov, Njecty>
             {
-                ::nject::Iterable::<'prov, Njecty>::iter(self)
+                ::nject::Iter::new(self)
             }
         }
         #(#import_outputs)*

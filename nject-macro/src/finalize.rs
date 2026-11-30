@@ -275,20 +275,27 @@ fn gen_iterable_impl(
         })
         .collect::<Vec<_>>();
 
+    let len = entries.len();
+
+    // `nject::Iter` creates the values by position, with `nth_export`.
     quote! {
         impl<'prov, #provider_generics> ::nject::Iterable<'prov, #ty> for #provider_type
-            where #where_clause #(#module_bounds)*
+            where Self: 'prov, #where_clause #(#module_bounds)*
         {
+            type Iter = ::nject::Iter<'prov, Self, #ty>;
+
             #[inline]
-            fn iter(&'prov self) -> impl ::core::iter::Iterator<Item = #ty> {
-                let mut index = 0usize;
-                ::core::iter::from_fn(move || {
-                    let result = match index {
-                        #(#iter_match_arms_with_subindex)*
-                        _ => return ::core::option::Option::None,
-                    };
-                    index += 1;
-                    ::core::option::Option::Some(result)
+            fn iter(&'prov self) -> Self::Iter {
+                ::nject::Iter::new(self)
+            }
+
+            const LEN: usize = #len;
+
+            #[inline]
+            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#ty> {
+                ::core::option::Option::Some(match index {
+                    #(#iter_match_arms_with_subindex)*
+                    _ => return ::core::option::Option::None,
                 })
             }
         }
