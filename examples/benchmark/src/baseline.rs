@@ -2489,8 +2489,11 @@ fn by_value_from_multiple(b: &mut Bencher) {
 
 #[bench]
 fn by_ref_dyn_from_multiple(b: &mut Bencher) {
-    let value: &dyn MultiTrait = &Dep1(10);
+    // A reference to a value owned by the benchmark, like the exports of a provider: `&Dep1(10)`
+    // would be promoted to a constant, whose address is cheaper to store.
+    let dep = Dep1(10);
     b.iter(move || {
+        let value: &dyn MultiTrait = &dep;
         for _ in 0..ITERATION_COUNT {
             test::black_box((
                 value, value, value, value, value, value, value, value, value, value,
