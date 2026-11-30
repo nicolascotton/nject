@@ -17,21 +17,27 @@ note: required by a bound in `Provider::iter`
   | ^^^^^^^^^^^ required by this bound in `Provider::iter`
   = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `Provider` cannot iterate over `u8`
- --> tests/ui/missing_iterable_export.rs:7:13
-  |
-7 |     let _ = Provider.iter::<u8>().count();
-  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no module imported by `Provider` exports `u8`
-  |
-help: the trait `Iterable<'_, u8>` is not implemented for `Provider`
- --> tests/ui/missing_iterable_export.rs:4:1
+error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
+ --> tests/ui/missing_iterable_export.rs:7:35
   |
 4 | struct Provider;
-  | ^^^^^^^^^^^^^^^
-  = note: iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `Provider`
-note: required by a bound in `Provider::iter`
- --> tests/ui/missing_iterable_export.rs:3:1
+  | --------------- doesn't satisfy `Provider: Iterable<'_, u8>`
+...
+7 |     let _ = Provider.iter::<u8>().count();
+  |                                   ^^^^^ method cannot be called on `nject::Iter<'_, Provider, u8>` due to unsatisfied trait bounds
   |
-3 | #[provider]
-  | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-  = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+ ::: src/lib.rs
+  |
+  | pub struct Iter<'prov, P, T> {
+  | ---------------------------- doesn't satisfy `nject::Iter<'_, Provider, u8>: Iterator`
+  |
+  = note: the following trait bounds were not satisfied:
+          `Provider: Iterable<'_, u8>`
+          which is required by `nject::Iter<'_, Provider, u8>: Iterator`
+          `nject::Iter<'_, Provider, u8>: Iterator`
+          which is required by `&mut nject::Iter<'_, Provider, u8>: Iterator`
+note: the trait `Iterable` must be implemented
+ --> src/lib.rs
+  |
+  | pub trait Iterable<'prov, T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
