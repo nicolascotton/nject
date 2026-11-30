@@ -10,7 +10,7 @@ baseline = The performance we want to achieve.
 // BASELINE
 test baseline::by_ref                    ... bench:       8,505.15 ns/iter (+/- 251.67)
 test baseline::by_ref_dyn                ... bench:      21,829.17 ns/iter (+/- 404.64)
-test baseline::by_ref_dyn_from_multiple  ... bench:      10,912.55 ns/iter (+/- 140.86)
+test baseline::by_ref_dyn_from_multiple  ... bench:      21,851.22 ns/iter (+/- 145.25)
 test baseline::by_ref_from_scope_root    ... bench:       8,471.98 ns/iter (+/- 272.96)
 test baseline::by_value                  ... bench:     139,720.83 ns/iter (+/- 2,184.22)
 test baseline::by_value_from_multiple    ... bench:       3,279.10 ns/iter (+/- 51.89)
