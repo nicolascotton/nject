@@ -18,11 +18,10 @@ pub struct Provider {
 impl Provider {
     /// Initialize the shared provider. Must be called once, before any injection.
     pub fn init() {
-        let provider: &'static Provider = Box::leak(Box::new(init!()));
         PROVIDER.with(|cell| {
-            if cell.set(provider).is_err() {
-                panic!("Provider already initialized");
-            }
+            // Checked before creating the provider, which would otherwise leak.
+            assert!(cell.get().is_none(), "Provider already initialized");
+            cell.get_or_init(|| Box::leak(Box::new(init!())));
         });
     }
 
