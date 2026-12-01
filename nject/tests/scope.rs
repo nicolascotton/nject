@@ -1,4 +1,4 @@
-use nject::{init, inject, injectable, module, provider};
+use nject::{Iterable, init, inject, injectable, module, provider};
 
 #[test]
 fn provide_with_type_providable_by_root_should_be_providable_by_scope() {
@@ -300,4 +300,472 @@ fn scope_importing_module_exporting_self_ref_should_work() {
     let scope = root.scope();
     assert_eq!(scope.provide::<u8>(), 42);
     assert_eq!(scope.provide::<&SelfRefScopeModule>().0, 42);
+}
+
+#[test]
+fn provide_on_struct_using_self_should_use_the_root_in_scopes() {
+    // Given
+    #[injectable]
+    struct Facade<'a> {
+        root: &'a Root,
+        value: &'a i32,
+    }
+
+    #[provider]
+    #[provide(&'prov Root, self)]
+    #[provide(&'prov i32, &self.value)]
+    #[scope(#[arg] &'scope str)]
+    #[scope(other: Integer)]
+    struct Root {
+        value: i32,
+    }
+
+    let root = Root { value: 42 };
+    let scope = root.scope("request");
+    let other_scope = root.other_scope();
+    // When
+    let root_facade = root.provide::<Facade>();
+    let scope_facade = scope.provide::<Facade>();
+    let other_scope_facade = other_scope.provide::<Facade>();
+    // Then
+    for facade in [root_facade, scope_facade, other_scope_facade] {
+        assert!(core::ptr::eq(facade.root, &root));
+        assert!(core::ptr::eq(facade.value, &root.value));
+    }
+}
+
+#[test]
+fn provide_on_struct_using_root_methods_should_use_the_root_in_scopes() {
+    // Given
+    trait Describe {
+        fn describe(&self) -> String;
+    }
+
+    fn describe_generic<T: Describe>(value: &T) -> String {
+        value.describe()
+    }
+
+    // Methods are found through the scope's deref. Where the type is inferred from `self` (ex:
+    // `self.clone()`, `describe_generic(self)`), it is the scope's: `Self` names the root's.
+    #[derive(Clone, Debug, PartialEq)]
+    #[provider]
+    #[provide(Root, Self::clone(self))]
+    #[provide(i32, self.doubled())]
+    #[provide(String, describe_generic::<Self>(self))]
+    #[provide(usize, <Self as Describe>::describe(self).len())]
+    #[provide(Option<String>, Some(self.describe()))]
+    #[scope(#[arg] &'scope str)]
+    struct Root(i32);
+
+    impl Root {
+        fn doubled(&self) -> i32 {
+            self.0 * 2
+        }
+    }
+
+    impl Describe for Root {
+        fn describe(&self) -> String {
+            format!("root {}", self.0)
+        }
+    }
+
+    let root = Root(21);
+    let scope = root.scope("request");
+    // When
+    let values = (
+        scope.provide::<Root>(),
+        scope.provide::<i32>(),
+        scope.provide::<String>(),
+        scope.provide::<usize>(),
+        scope.provide::<Option<String>>(),
+    );
+    // Then
+    assert_eq!(
+        values,
+        (
+            Root(21),
+            42,
+            "root 21".to_owned(),
+            7,
+            Some("root 21".to_owned())
+        )
+    );
+}
+
+#[test]
+fn provide_on_struct_using_self_type_should_use_the_root_type_in_scopes() {
+    // Given
+    #[provider]
+    #[provide(&'prov str, Self::NAME)]
+    #[provide(&'prov Self, self)]
+    #[provide(Option<&'prov Self>, Some(self))]
+    #[provide(Self, |root: &'prov Self| Self { value: root.value + 1 })]
+    #[scope(Integer)]
+    struct Root {
+        value: i32,
+    }
+
+    impl Root {
+        const NAME: &'static str = "root";
+    }
+
+    let root = Root { value: 1 };
+    let scope = root.scope();
+    // When
+    let name = scope.provide::<&str>();
+    let provided_ref = scope.provide::<&Root>();
+    let provided_option = scope.provide::<Option<&Root>>();
+    let provided_value = scope.provide::<Root>();
+    // Then
+    assert_eq!(name, "root");
+    assert!(core::ptr::eq(provided_ref, &root));
+    assert!(core::ptr::eq(provided_option.unwrap(), &root));
+    assert_eq!(provided_value.value, 2);
+}
+
+#[test]
+fn provide_on_struct_using_self_in_generic_root_should_use_the_root_in_scopes() {
+    // Given
+    #[provider]
+    #[provide(i32, self.0.value())]
+    #[provide(&'prov Self, self)]
+    #[provide(Self, Self(self.0))]
+    #[provide(&'prov str, <Self as Named>::NAME)]
+    #[scope(#[arg] &'scope u8)]
+    struct Root<'a, T: IntegerOwner>(&'a T);
+
+    trait Named {
+        const NAME: &'static str;
+    }
+
+    impl<T: IntegerOwner> Named for Root<'_, T> {
+        const NAME: &'static str = "root";
+    }
+
+    let root = Root(&Integer(7));
+    let scope = root.scope(&1);
+    // When
+    let value = scope.provide::<i32>();
+    let provided_root = scope.provide::<&Root<Integer>>();
+    let provided_value = scope.provide::<Root<Integer>>();
+    let provided_scope = scope.provide::<&RootScope<Integer>>();
+    let name = scope.provide::<&str>();
+    // Then
+    assert_eq!(value, 7);
+    assert!(core::ptr::eq(provided_root, &root));
+    assert!(core::ptr::eq(provided_value.0, root.0));
+    assert!(core::ptr::eq(provided_scope, &scope));
+    assert_eq!(name, "root");
+}
+
+#[test]
+fn provide_on_struct_iterating_self_should_iterate_the_scope_exports_in_scopes() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn IntegerOwner, &self.0)]
+    struct RootCountModule(#[inject(Integer(10))] Integer);
+
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn IntegerOwner, &self.0)]
+    struct ScopeCountModule(#[inject(Integer(20))] Integer);
+
+    #[injectable]
+    #[provider]
+    #[provide(Vec<i32>, self.iter::<&dyn IntegerOwner>().map(|o| o.value()).collect())]
+    #[scope(#[import] ScopeCountModule)]
+    struct CountRoot(#[import] RootCountModule);
+
+    let root: CountRoot = init!();
+    let scope = root.scope();
+    // When
+    let root_values = root.provide::<Vec<i32>>();
+    let scope_values = scope.provide::<Vec<i32>>();
+    // Then
+    assert_eq!(root_values, vec![10]);
+    assert_eq!(scope_values, vec![10, 20]);
+}
+
+#[test]
+fn provide_on_struct_calling_self_provide_should_resolve_with_the_scope() {
+    // Given
+    #[provider]
+    #[provide(String, format!("{}:{}", self.prefix, self.provide::<&str>()))]
+    #[provide(Option<String>, { let name: &str = self.provide(); Some(name.to_owned()) })]
+    #[scope(#[arg] &'scope str)]
+    struct Root {
+        prefix: &'static str,
+    }
+
+    // Provided by the root only: the scope provides its own `&str`, its arg.
+    impl<'prov> nject::Provider<'prov, &'prov str> for Root {
+        fn provide(&'prov self) -> &'prov str {
+            "root"
+        }
+    }
+
+    let root = Root { prefix: "user" };
+    let scope = root.scope("request");
+    // When
+    let root_values = (root.provide::<String>(), root.provide::<Option<String>>());
+    let scope_values = (scope.provide::<String>(), scope.provide::<Option<String>>());
+    // Then
+    assert_eq!(
+        root_values,
+        ("user:root".to_owned(), Some("root".to_owned()))
+    );
+    assert_eq!(
+        scope_values,
+        ("user:request".to_owned(), Some("request".to_owned()))
+    );
+}
+
+#[test]
+fn provide_on_struct_with_factory_should_resolve_inputs_with_the_scope() {
+    // Given
+    #[provider]
+    #[provide(String, |name: &str| format!("{}:{name}", self.prefix))]
+    #[scope(#[arg] &'scope str)]
+    struct Root {
+        prefix: &'static str,
+    }
+
+    // Provided by the root only: the scope provides its own `&str`, its arg.
+    impl<'prov> nject::Provider<'prov, &'prov str> for Root {
+        fn provide(&'prov self) -> &'prov str {
+            "root"
+        }
+    }
+
+    let root = Root { prefix: "user" };
+    let scope = root.scope("request");
+    // When
+    let root_value = root.provide::<String>();
+    let scope_value = scope.provide::<String>();
+    // Then
+    assert_eq!(root_value, "user:root");
+    assert_eq!(scope_value, "user:request");
+}
+
+mod describe {
+    pub fn value(value: i32) -> String {
+        format!("value {value}")
+    }
+}
+
+#[test]
+// The `self::` path is tested: it must stay a path in scopes.
+#[allow(unused_qualifications)]
+fn provide_on_struct_using_self_in_paths_closures_and_macros_should_use_the_root_in_scopes() {
+    // Given
+    #[provider]
+    #[provide(String, self::describe::value(self.value))]
+    #[provide(i32, Some(1).map(|one| self.value + one).unwrap())]
+    #[provide(Option<String>, Some(format!("{}", self.value)))]
+    #[provide(usize, self.iter.len())]
+    #[scope(#[arg] &'scope str)]
+    struct Root {
+        value: i32,
+        // Named as a method of the provider: still a field.
+        iter: Vec<u8>,
+    }
+
+    let root = Root {
+        value: 1,
+        iter: vec![1, 2],
+    };
+    let scope = root.scope("request");
+    // When
+    let values = (
+        scope.provide::<String>(),
+        scope.provide::<i32>(),
+        scope.provide::<Option<String>>(),
+        scope.provide::<usize>(),
+    );
+    // Then
+    assert_eq!(values, ("value 1".to_owned(), 2, Some("1".to_owned()), 2));
+}
+
+macro_rules! scoped_provider {
+    ($name:ident) => {
+        #[provider]
+        #[provide(&'prov i32, &self.value)]
+        #[provide(&'prov $name, self)]
+        #[scope(#[arg] &'scope str)]
+        struct $name {
+            value: i32,
+        }
+    };
+}
+
+#[test]
+fn provide_on_struct_using_self_in_macro_generated_provider_should_use_the_root_in_scopes() {
+    // Given
+    scoped_provider!(MacroRoot);
+
+    let root = MacroRoot { value: 3 };
+    let scope = root.scope("request");
+    // When
+    let value = scope.provide::<&i32>();
+    let provided_root = scope.provide::<&MacroRoot>();
+    // Then
+    assert_eq!(*value, 3);
+    assert!(core::ptr::eq(provided_root, &root));
+}
+
+#[test]
+fn provide_on_struct_passing_self_as_a_provider_should_resolve_with_the_scope() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn IntegerOwner, &self.0)]
+    struct RootValueModule(#[inject(Integer(10))] Integer);
+
+    #[injectable]
+    #[module]
+    #[export(&'prov dyn IntegerOwner, &self.0)]
+    struct ScopeValueModule(#[inject(Integer(20))] Integer);
+
+    fn sum_values<'prov>(provider: &'prov impl Iterable<'prov, &'prov dyn IntegerOwner>) -> i32 {
+        provider.iter().map(|o| o.value()).sum()
+    }
+
+    trait ValueSum<'prov> {
+        fn value_sum(&'prov self) -> i32;
+    }
+
+    impl<'prov, P: Iterable<'prov, &'prov dyn IntegerOwner>> ValueSum<'prov> for P {
+        fn value_sum(&'prov self) -> i32 {
+            sum_values(self)
+        }
+    }
+
+    #[injectable]
+    #[provider]
+    #[provide(i32, sum_values(self))]
+    #[provide(i64, i64::from(self.value_sum()))]
+    #[provide(usize, Iterable::<&dyn IntegerOwner>::iter(self).count())]
+    #[provide(Vec<i32>, { let provider = self; provider.iter::<&dyn IntegerOwner>().map(|o| o.value()).collect() })]
+    #[scope(#[import] ScopeValueModule)]
+    struct Root(#[import] RootValueModule);
+
+    let root: Root = init!();
+    let scope = root.scope();
+    // When
+    let root_values = (
+        root.provide::<i32>(),
+        root.provide::<i64>(),
+        root.provide::<usize>(),
+        root.provide::<Vec<i32>>(),
+    );
+    let scope_values = (
+        scope.provide::<i32>(),
+        scope.provide::<i64>(),
+        scope.provide::<usize>(),
+        scope.provide::<Vec<i32>>(),
+    );
+    // Then
+    assert_eq!(root_values, (10, 10, 1, vec![10]));
+    assert_eq!(scope_values, (30, 30, 2, vec![10, 20]));
+}
+
+#[test]
+fn provide_on_struct_accessing_tuple_fields_should_use_the_root_fields_in_scopes() {
+    // Given
+    #[provider]
+    #[provide(i64, i64::from(self.0))]
+    #[provide(Option<i32>, Some(self.0 + 1))]
+    #[scope(#[arg] i32)]
+    struct Root(i32);
+
+    let root = Root(1);
+    // The scope's own field `0`, also an `i32`.
+    let scope = root.scope(2);
+    // When
+    let values = (
+        scope.provide::<i64>(),
+        scope.provide::<Option<i32>>(),
+        *scope.provide::<&i32>(),
+    );
+    // Then
+    assert_eq!(values, (1, Some(2), 2));
+}
+
+#[test]
+fn provide_on_struct_with_nested_items_should_keep_their_self_in_scopes() {
+    // Given
+    #[provider]
+    #[provide(i32, {
+        struct Counter(i32);
+        impl Counter {
+            fn next(&self) -> Self {
+                Self(self.0 + 1)
+            }
+        }
+        Counter(self.0).next().0
+    })]
+    #[scope(#[arg] &'scope str)]
+    struct Root(i32);
+
+    let root = Root(1);
+    let scope = root.scope("request");
+    // When
+    let value = scope.provide::<i32>();
+    // Then
+    assert_eq!(value, 2);
+}
+
+#[test]
+fn scope_should_deref_to_its_provider() {
+    // Given
+    #[provider]
+    #[scope(#[arg] &'scope str)]
+    struct Root {
+        value: i32,
+    }
+
+    impl Root {
+        fn doubled(&self) -> i32 {
+            self.value * 2
+        }
+    }
+
+    let root = Root { value: 21 };
+    let scope = root.scope("request");
+    // When
+    let provider: &Root = &scope;
+    // Then
+    assert!(core::ptr::eq(provider, &root));
+    assert_eq!(scope.value, 21);
+    assert_eq!(scope.doubled(), 42);
+    // The scope's own fields come first.
+    assert_eq!(scope.0, "request");
+}
+
+#[test]
+fn scope_should_provide_itself() {
+    // Given
+    #[injectable]
+    struct Handler<'a> {
+        scope: &'a RootScope<'a>,
+        root: &'a Root,
+    }
+
+    #[provider]
+    #[provide(&'prov Self, self)]
+    #[scope(#[arg] &'scope str)]
+    #[scope(other: Integer)]
+    struct Root;
+
+    let root = Root;
+    let scope = root.scope("request");
+    let other_scope = root.other_scope();
+    // When
+    let handler = scope.provide::<Handler>();
+    let provided_other_scope = other_scope.provide::<&RootOtherScope>();
+    // Then
+    assert!(core::ptr::eq(handler.scope, &scope));
+    assert!(core::ptr::eq(handler.root, &root));
+    assert!(core::ptr::eq(provided_other_scope, &other_scope));
 }

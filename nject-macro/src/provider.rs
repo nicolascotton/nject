@@ -1,8 +1,8 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, type_key::import_key,
 };
-use proc_macro2::Span;
-use quote::{format_ident, quote};
+use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Expr, Field, GenericParam, Ident, Lifetime, LifetimeParam, PatType, Token, Type,
     parse::{Parse, ParseStream},
@@ -120,6 +120,7 @@ pub(crate) fn handle_provider(
         &generic_keys,
         &where_predicates,
         &provide_input_attr,
+        None,
     );
     let scope_output = gen_scope_output(GenScopeOuptutInput {
         visibility: &input.vis,
@@ -654,12 +655,28 @@ fn gen_providers_for_provide_attr_on_fields(
     provide_outputs.collect()
 }
 
-pub(crate) fn gen_providers_for_provide_attr_on_struct(
+/// A scope receiving the struct-level `#[provide]`s of its provider.
+struct ProvideScope<'a> {
+    /// The scope's field referencing the provider.
+    root_path: &'a syn::Index,
+    /// The provider's type, usable in expressions (ex: `Root::<'a, T>`).
+    provider_type: proc_macro2::TokenStream,
+}
+
+/// The `Provider` impls of the struct-level `#[provide]`s, for the provider or, with `scope`, one
+/// of its scopes.
+///
+/// The attributes are written for the provider. In a scope, `self` is the scope, which derefs to
+/// the provider: the factory inputs, `self.provide()`, `self.iter()` and code taking `self` as a
+/// provider resolve with the scope, so that they get what it adds (its fields, args and modules).
+/// Field accesses (`self.field`) and `Self` are the provider's: see `replace_self`.
+fn gen_providers_for_provide_attr_on_struct(
     ident: &Ident,
     generic_params: &[&GenericParam],
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
     provide_input_attr: &[&syn::Attribute],
+    scope: Option<&ProvideScope>,
 ) -> Vec<proc_macro2::TokenStream> {
     let input_provide_outputs = provide_input_attr
         .iter()
@@ -669,6 +686,26 @@ pub(crate) fn gen_providers_for_provide_attr_on_struct(
             let (ty, inputs, value) = match t {
                 ProvideStructInput::TypeExpr(t, v) => (t, vec![], v),
                 ProvideStructInput::TypeExprFact(t, i, v) =>(t, i, v),
+            };
+            let (ty, inputs, value) = match scope {
+                None => (
+                    ty.to_token_stream(),
+                    inputs.iter().map(ToTokens::to_token_stream).collect::<Vec<_>>(),
+                    value.to_token_stream(),
+                ),
+                Some(ProvideScope { root_path, provider_type }) => {
+                    let provider = Ident::new(SCOPE_PROVIDER, Span::call_site());
+                    let replace_self_type = |tokens| replace_self(tokens, provider_type, None);
+                    let value = replace_self(value.to_token_stream(), provider_type, Some(&provider));
+                    (
+                        replace_self_type(ty.to_token_stream()),
+                        inputs.iter().map(|i| replace_self_type(i.to_token_stream())).collect(),
+                        quote! {
+                            let #provider: &'prov #provider_type = self.#root_path;
+                            #value
+                        },
+                    )
+                }
             };
             quote!{
 
@@ -684,6 +721,87 @@ pub(crate) fn gen_providers_for_provide_attr_on_struct(
             }
         });
     input_provide_outputs.collect()
+}
+
+/// The variable holding the provider in its scopes' struct-level `#[provide]`s, for their field
+/// accesses. Prefixed with `_`: unused when the expression doesn't access a field.
+const SCOPE_PROVIDER: &str = "__nject_provider";
+
+/// Applies a provider's struct-level `#[provide]` tokens to one of its scopes, where `self` is the
+/// scope: `Self` becomes `provider_type` and, with `provider`, `self` in field accesses
+/// (`self.field`, `self.0`) becomes that variable holding the provider. A scope's own fields
+/// would otherwise shadow the provider's (ex: `self.0`).
+///
+/// Any other `self` is kept (ex: `self.method()`, `generic(self)`, `self::item`): the scope derefs
+/// to the provider. Groups are included (ex: `format!("{}", self.value)`), but not nested `impl`,
+/// `trait`, `struct` and `enum` items, which have their own `self` and `Self`.
+fn replace_self(
+    tokens: proc_macro2::TokenStream,
+    provider_type: &proc_macro2::TokenStream,
+    provider: Option<&Ident>,
+) -> proc_macro2::TokenStream {
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    let mut output = proc_macro2::TokenStream::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        match token {
+            TokenTree::Ident(i) if ["impl", "trait", "struct", "enum"].iter().any(|k| i == k) => {
+                let end = nested_item_end(&tokens, index);
+                output.extend(tokens[index..end].iter().cloned());
+                index = end;
+                continue;
+            }
+            TokenTree::Ident(i) if i == "Self" => output.extend(provider_type.clone()),
+            TokenTree::Ident(i) if i == "self" => match provider {
+                Some(provider) if is_field_access(&tokens[index + 1..]) => {
+                    // Errors point at `self`.
+                    let mut provider = provider.clone();
+                    provider.set_span(provider.span().located_at(i.span()));
+                    output.extend([TokenTree::Ident(provider)]);
+                }
+                _ => output.extend([token.clone()]),
+            },
+            TokenTree::Group(g) => {
+                let stream = replace_self(g.stream(), provider_type, provider);
+                let mut group = Group::new(g.delimiter(), stream);
+                group.set_span(g.span());
+                output.extend([TokenTree::Group(group)]);
+            }
+            _ => output.extend([token.clone()]),
+        }
+        index += 1;
+    }
+    output
+}
+
+/// The end (exclusive) of the nested item starting with the keyword at `start`: after its body
+/// (ex: `impl Trait for Type { .. }`), or its `;` (ex: `struct Wrapper(Box<Self>);`).
+fn nested_item_end(tokens: &[TokenTree], start: usize) -> usize {
+    tokens[start + 1..]
+        .iter()
+        .position(|t| match t {
+            TokenTree::Group(g) => g.delimiter() == Delimiter::Brace,
+            TokenTree::Punct(p) => p.as_char() == ';',
+            _ => false,
+        })
+        .map_or(tokens.len(), |i| start + 1 + i + 1)
+}
+
+/// Whether the tokens following a `self` access one of its fields (`self.field`, `self.0`), rather
+/// than calling a method (`self.method(..)`, `self.method::<T>(..)`).
+fn is_field_access(next: &[TokenTree]) -> bool {
+    match next {
+        [TokenTree::Punct(dot), TokenTree::Literal(_), ..] => dot.as_char() == '.',
+        [TokenTree::Punct(dot), TokenTree::Ident(_), rest @ ..] if dot.as_char() == '.' => {
+            match rest.first() {
+                Some(TokenTree::Group(g)) => g.delimiter() != Delimiter::Parenthesis,
+                Some(TokenTree::Punct(p)) => !(p.as_char() == ':' && p.spacing() == Spacing::Joint),
+                _ => true,
+            }
+        }
+        _ => false,
+    }
 }
 
 struct GenScopeOuptutInput<'a> {
@@ -797,7 +915,14 @@ fn gen_scope_output(
             scope_import_field_indexes: &scope_import_field_indexes,
         })?;
         let provide_outputs = gen_providers_for_provide_attr_on_fields(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes);
-        let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr);
+        let provide_scope = ProvideScope {
+            root_path: &root_path,
+            provider_type: match generic_keys {
+                [] => quote! { #ident },
+                keys => quote! { #ident::<#(#keys),*> },
+            },
+        };
+        let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr, Some(&provide_scope));
         let scope_field_provides = scope_fields.iter()
             .enumerate()
             .map(|(i, _)| match arg_scope_fields[i] {
@@ -819,7 +944,7 @@ fn gen_scope_output(
             });
 
         let scope_fn_doc = format!("Creates a `{scope_ident}`, providing the scoped dependencies.");
-        let scope_struct_doc = format!("Scope of `{ident}`, created with `{ident}::{scope_fn_ident}`.");
+        let scope_struct_doc = format!("Scope of `{ident}`, created with `{ident}::{scope_fn_ident}`. Provides itself, and derefs to its `{ident}`.");
         Ok(quote!{
 
             impl<#(#generic_params),*> #ident<#(#generic_keys),*>
@@ -839,6 +964,30 @@ fn gen_scope_output(
             #[derive(::nject::ScopeHelperAttr)]
             #visibility struct #scope_ident<'scope, #(#generic_params),*>(#(#scope_field_outputs,)* &'scope #ident<#(#generic_keys),*>)
                 where #where_predicates;
+
+            // The provider's `#[provide]` attributes use `self` as the provider: in the scope,
+            // `self` is the scope, which gets the provider's methods and converts to it.
+            impl<#(#scope_generic_params),*> ::core::ops::Deref for #scope_ident<#(#scope_generic_keys),*>
+                where #where_predicates
+            {
+                type Target = #ident<#(#generic_keys),*>;
+
+                #[inline]
+                fn deref(&self) -> &Self::Target {
+                    self.#root_path
+                }
+            }
+
+            // Its dependencies can use the scope (ex: to resolve values later). A provider's
+            // `#[provide(&'prov Self, self)]` gives the provider's reference instead, in the scope too.
+            impl<'prov, #(#scope_generic_params),*> ::nject::Provider<'prov, &'prov #scope_ident<#(#scope_generic_keys),*>> for #scope_ident<#(#scope_generic_keys),*>
+                where #where_predicates
+            {
+                #[inline]
+                fn provide(&'prov self) -> &'prov #scope_ident<#(#scope_generic_keys),*> {
+                    self
+                }
+            }
 
             #(#import_outputs)*
             #(#provide_outputs)*
