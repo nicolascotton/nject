@@ -569,6 +569,70 @@ fn main() {
     let _other_scope_facade = other_scope.provide::<ScopeFacade>();
 }
 ```
+A scope provides itself (ex: `&'a ProviderScope<'a>`, to resolve values later), and derefs to its provider (ex: `scope.method()`).
+
+A scope also provides what its provider's `#[provide(Type, value)]` attributes give, with what the scope adds. In a scope, `self` is the scope, which derefs to its provider: `self.provide()`, `self.iter()`, the factory inputs and code taking `self` as a provider (ex: `plugin_names(self)` below) resolve with the scope, while the provider's methods stay available (ex: `self.method()`) and `self` converts to `&Provider`. Field accesses (ex: `self.field`, `self.0`) and `Self` are the provider's.
+```rust
+use nject::{Iterable, init, injectable, module, provider};
+
+trait Plugin {
+    fn name(&self) -> &str;
+}
+
+#[injectable]
+struct Audit;
+impl Plugin for Audit {
+    fn name(&self) -> &str {
+        "audit"
+    }
+}
+
+#[injectable]
+struct Metrics;
+impl Plugin for Metrics {
+    fn name(&self) -> &str {
+        "metrics"
+    }
+}
+
+#[injectable]
+#[module]
+#[export(&'prov dyn Plugin, &self.0)]
+struct AuditModule(Audit);
+
+#[injectable]
+#[module]
+#[export(&'prov dyn Plugin, &self.0)]
+struct MetricsModule(Metrics);
+
+fn plugin_names<'prov>(provider: &'prov impl Iterable<'prov, &'prov dyn Plugin>) -> String {
+    provider.iter().map(|p| p.name()).collect::<Vec<_>>().join(", ")
+}
+
+#[injectable]
+#[provider]
+#[provide(&'prov Provider, self)]
+#[provide(String, format!("{}: {}", self.app, plugin_names(self)))]
+#[scope(#[import] MetricsModule)]
+struct Provider {
+    #[inject("app")]
+    app: &'static str,
+    #[import]
+    audit: AuditModule,
+}
+
+fn main() {
+    let provider: Provider = init!();
+    let scope = provider.scope();
+    assert!(std::ptr::eq(scope.provide::<&Provider>(), &provider));
+    assert!(std::ptr::eq(scope.provide::<&ProviderScope>(), &scope));
+    assert_eq!(provider.provide::<String>(), "app: audit");
+    assert_eq!(scope.provide::<String>(), "app: audit, metrics");
+}
+```
+#### Limitations
+1. A provider's `#[provide]` must also compile for the provider: its factory inputs, and what its value uses, can't be only provided by a scope.
+1. In a scope, `self` converts to the provider only where Rust applies deref (ex: method calls, arguments typed as the provider). Where a type is inferred from `self`, it is the scope's: name the provider with `Self` if the scope doesn't fit (ex: `Self::clone(self)` rather than `self.clone()`, which clones the reference to the scope; `describe::<Self>(self)` rather than `describe(self)` if only the provider implements what `describe` requires).
 ### Inject providers for post-creation value injection
 ```rust
 use nject::{injectable, provider};
