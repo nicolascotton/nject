@@ -1,14 +1,11 @@
 [workspace]
-# Not "3": it resolves the whole workspace for the lowest `rust-version` (nject's MSRV),
-# which would hold the examples back to old releases of their dependencies.
-resolver = "2"
+resolver = "3"
 members = ["nject", "nject-macro", "nject-test-external", "examples/*"]
 default-members = ["nject", "nject-macro"]
 
 [workspace.package]
 version = "0.6.1"
 edition = "2024"
-rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nicolascotton/nject"
 

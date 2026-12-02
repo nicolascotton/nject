@@ -1,15 +1,18 @@
 #![warn(missing_docs)]
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
+// Users' crates need these features: the doctests too.
+#![doc(test(attr(
+    feature(gca_min_const_items, gca_const_items),
+    allow(incomplete_features)
+)))]
 mod core;
-mod finalize;
 mod init;
 mod inject;
 mod injectable;
 mod module;
 mod provider;
 use crate::core::item_with_error;
-use finalize::handle_finalize_imports;
 use init::handle_init;
 use inject::handle_inject;
 use injectable::handle_injectable;
@@ -308,11 +311,4 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn init(item: TokenStream) -> TokenStream {
     handle_init(item).unwrap_or_else(|e| e.to_compile_error().into())
-}
-
-/// For internal purposes only. Should not be used.
-#[doc(hidden)]
-#[proc_macro]
-pub fn __nject_finalize_imports(item: TokenStream) -> TokenStream {
-    handle_finalize_imports(item).unwrap_or_else(|e| e.to_compile_error().into())
 }

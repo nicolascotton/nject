@@ -26,10 +26,16 @@
 
 Simple zero cost dependency injection library made for rust
 ## Install
-Add the following to your `Cargo.toml`:
+`nject` needs a nightly Rust toolchain: it compares types at compile time, with features that
+aren't stable yet. Add the following to your `Cargo.toml`:
 ```toml
 [dependencies]
 nject = "0.6"
+```
+And enable these features at the root of the crates declaring providers:
+```rust,ignore
+#![feature(gca_min_const_items, gca_const_items)]
+#![allow(incomplete_features)]
 ```
 ## Why `nject`?
 - **Zero cost**: Using this library is equivalent to manually injecting your dependencies as shown in the [benchmarks](https://github.com/nicolascotton/nject/tree/main/examples/benchmark).
@@ -183,7 +189,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. A field whose type is a generic parameter can't be provided as is (`#[provide] T`): the generated implementation for `&T` overlaps with the one for injectable types, because a downstream crate could implement `Injectable` for a reference to its own type. Provide it as a trait object instead (ex: `#[provide(dyn Greeter)] &'a T` above).
+1. Generic code calling `provide` on a generic provider (ex: in `impl<T> Provider<T>`) must bound the provided type (ex: `where Self: nject::Provider<'prov, Dep>`) when the provider's `#[provide]`s or exports use its generic parameters: the provider selects them by comparing types, which it can't do with generic parameters. The bound moves the check where the types are known.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
@@ -289,8 +295,6 @@ fn main() {
 ```
 #### Limitations
 1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
-1. Modules are imported through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which the provider calls. Importing a type alias, or a struct without `#[module]`, fails with "cannot find macro `Name`".
-1. A provider imports up to about 120 modules (scopes included): each import nests a macro call. Beyond that, compilation fails with "recursion limit reached". Raise the limit at the root of the crate declaring the provider (ex: `#![recursion_limit = "256"]`).
 
 ### Use modules to export public dependencies
 ```rust
@@ -348,7 +352,7 @@ fn main() {
 ```
 #### Limitations
 1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
-1. A provider gets each type in a single way: a type exported on the struct can't also be `#[injectable]` or given by the provider's `#[provide]` attributes. Otherwise, compilation fails with conflicting implementations of `Provider`.
+1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last export of the type among its modules (in import order), otherwise the type as an `#[injectable]`.
 
 ### Use generic modules
 ```rust
@@ -365,8 +369,8 @@ mod sub {
     // Generic parameters can be used in public exports.
     #[export(Vec<T>, |x: T| vec![x; self.repeat.0])]
     pub struct Module<T: Clone> {
-        // Internal exports don't need to use the generic parameters. When they don't,
-        // the module can only be imported once per provider (scopes included).
+        // Internal exports don't need to use the generic parameters. When they don't and
+        // the module is imported with several generic args, they come from the last import.
         #[export]
         repeat: Repeat,
         #[inject(core::marker::PhantomData)]
@@ -386,7 +390,6 @@ fn main() {
 ```
 #### Limitations
 1. An internal export can't be a generic parameter (`#[export] value: T`): its implementation would cover types of other crates, which Rust doesn't allow. Export it on the struct instead (ex: `#[export(&'prov T, &self.value)]`).
-1. A generic provider importing a module with its own generic parameters (ex: `Provider<T>` importing `Module<T>`) can't get the exports that are a generic parameter or a reference to it (ex: `T` or `&'prov T`), nor two exports that are the same type for some generic args (ex: `Vec<T>` and `Vec<u8>`): their implementations of `Provider` overlap. Import the module with concrete generic args instead (ex: `Module<String>`), where exports of the same type are merged.
 
 ### Use modules to export multiple implementations for a public type
 ```rust
@@ -429,7 +432,7 @@ mod two {
 
     #[injectable]
     #[module]
-    // Exports of the same type name are merged, whatever their path (ex: `crate::Greeter`).
+    // Exports of the same type are merged, whatever the path or alias naming it.
     #[export(&'prov dyn Greeter, &self.greeter)]
     pub(crate) struct TwoModule {
         greeter: GreeterTwo,
@@ -461,11 +464,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Exports are merged by type name: paths are ignored (`&'prov dyn crate::Greeter` and `&'prov dyn Greeter` are merged), as well as the order of trait object bounds (`dyn Greeter + Send` and `dyn Send + Greeter`).
-1. Exports with the same name must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types exported with the same name". To export both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name.
-1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
-1. An associated type is a different name too: an export of `T::Item` is not merged with exports of the type it resolves to (ex: `i32`). To merge them, make it a generic parameter of the module, given where the module is imported (ex: `Module<T: Source<Item = I>, I>` exporting `I`, imported as `Module<Tag, i32>`).
-1. Exports of a type must use the same lifetimes in every module: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
+1. Iterated exports of a type must use the same lifetimes in every module: iterating exports of `&'static Config` and `&'prov Config` fails to compile with "does not live long enough" (`'prov` can be `'static`). Providing one of them works: the last one is used.
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
@@ -524,6 +523,7 @@ fn main() {
 ```
 #### Limitations
 1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
+1. Modules are listed through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which `init!` calls to know whether the module exports a reference to itself. Listing a type alias fails with "cannot find macro `Name`". Providers import type aliases.
 
 ### Use scopes to scope dependencies
 ```rust

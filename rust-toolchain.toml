@@ -1,0 +1,6 @@
+# nject needs unstable features (compile-time type comparison and generic const args), so it builds
+# with nightly. The UI tests compare compiler output, which can change between nightlies: review
+# and update them with `TRYBUILD=overwrite cargo test --test ui`.
+[toolchain]
+channel = "nightly"
+components = ["rustfmt", "clippy"]

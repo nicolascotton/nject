@@ -1,9 +1,7 @@
-//! Keys used to merge the exports of the same type.
-//!
-//! Macros can't resolve types, so exports are merged by type *name*: every path is reduced to
-//! its last segment (`crate::model::User` and `User` are merged), keeping its generic args.
-//! Different types with the same name end up merged too; this is caught by `nject::SameExport`,
-//! whose error tells to rename one of them with a type alias.
+//! Keys comparing types by *name*, where macros can't resolve types: the modules imported twice by
+//! a provider, and the modules exporting a reference to themselves (for `init!`). Every path is
+//! reduced to its last segment (`crate::model::User` and `User` are the same), keeping its
+//! generic args.
 use quote::ToTokens;
 use syn::{
     AngleBracketedGenericArguments, GenericArgument, NamedArg, Path, PathArguments, ReturnType,

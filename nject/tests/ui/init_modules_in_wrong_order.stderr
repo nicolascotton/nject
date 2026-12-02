@@ -1,35 +1,33 @@
 error[E0277]: `u16` cannot be provided by `ModulesListedBeforePoolModule`
-  --> tests/ui/init_modules_in_wrong_order.rs:26:31
+  --> tests/ui/init_modules_in_wrong_order.rs:28:31
    |
-26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
+28 |     let _provider: Provider = init!(PoolModule, ConfigModule);
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `u16` is not provided by `ModulesListedBeforePoolModule`
    |
    = help: the trait `Injectable<'_, ModulesListedBeforePoolModule>` is not implemented for `u16`
    = note: `ModulesListedBeforePoolModule` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the following other types implement trait `Injectable<'prov, Provider>`
-  --> tests/ui/init_modules_in_wrong_order.rs:3:1
+   = help: the following other types implement trait `Injectable<'prov, Provider>`:
+             `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
+             `&'prov Pool` implements `Injectable<'prov, NjectProvider>`
+             `ConfigModule` implements `Injectable<'prov, NjectProvider>`
+             `PoolModule` implements `Injectable<'prov, NjectProvider>`
+             `Provider` implements `Injectable<'prov, NjectProvider>`
+note: required for `ModulesListedBeforePoolModule` to implement `nject::ProvideAttr<'_, u16, 0>`
+  --> tests/ui/init_modules_in_wrong_order.rs:28:31
    |
- 3 | #[injectable]
-   | ^^^^^^^^^^^^^ `ConfigModule`
-...
-12 | #[injectable]
-   | ^^^^^^^^^^^^^ `PoolModule`
-13 | #[module]
-   | ^^^^^^^^^ `&'prov Pool`
-...
-20 | #[injectable]
-   | ^^^^^^^^^^^^^ `Provider`
+28 |     let _provider: Provider = init!(PoolModule, ConfigModule);
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, u16>`
-  --> tests/ui/init_modules_in_wrong_order.rs:26:31
+  --> tests/ui/init_modules_in_wrong_order.rs:28:31
    |
-26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
+28 |     let _provider: Provider = init!(PoolModule, ConfigModule);
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required for `PoolModule` to implement `Injectable<'_, ModulesListedBeforePoolModule>`
-  --> tests/ui/init_modules_in_wrong_order.rs:12:1
+  --> tests/ui/init_modules_in_wrong_order.rs:14:1
    |
-12 | #[injectable]
+14 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: 1 redundant requirement hidden
+   = note: 2 redundant requirements hidden
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, PoolModule>`
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::InitProvider<'_, PoolModule>`
    = note: this error originates in the macro `init` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

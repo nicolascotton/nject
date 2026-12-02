@@ -1,5 +1,5 @@
 error[E0597]: `name` does not live long enough
-  --> tests/ui_type_id/iterate_with_longer_lifetime.rs:28:49
+  --> tests/ui/iterate_with_longer_lifetime.rs:28:49
    |
 27 |         let name = String::from("freed");
    |             ---- binding `name` declared here
@@ -11,7 +11,7 @@ error[E0597]: `name` does not live long enough
    |     - `name` dropped here while still borrowed
 
 error[E0597]: `provider` does not live long enough
-  --> tests/ui_type_id/iterate_with_longer_lifetime.rs:29:9
+  --> tests/ui/iterate_with_longer_lifetime.rs:29:9
    |
 28 |         let provider = Provider(Module(Borrowed(&name)));
    |             -------- binding `provider` declared here
