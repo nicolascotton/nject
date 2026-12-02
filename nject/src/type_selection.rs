@@ -12,7 +12,8 @@
 //!   the provider's, and no value is cast.
 //! - `Bool<false>`: the export is skipped.
 //!
-//! A provider also implements [`crate::Provider`] once, for every type `T`, in two steps:
+//! A provider also implements [`crate::Provider`] once, for every type `T`, in two steps (only the
+//! second one without `#[provide]`):
 //! - [`LAST`] gives the number of the last `#[provide]` of type `T` among the provider's
 //!   ([`ExportTree`], `0` if none), and selects the provider's [`ProvideAttr`] impl: the
 //!   `#[provide]`'s value (exactly `T`, lifetimes included), or for `0` the next step.
@@ -29,6 +30,9 @@ use core::marker::gca;
 
 /// For internal purposes only. Should not be used.
 /// Whether `A` and `B` are the same type, at compile time, ignoring lifetimes.
+///
+/// `type_info::of` is `TypeId::of` without its `'static` bound, and is meant to be removed once
+/// `TypeId::of` drops it: this function is then the only one to update.
 #[doc(hidden)]
 pub const fn same<A: ?Sized, B: ?Sized>() -> bool {
     core::mem::type_info::of::<A>() == core::mem::type_info::of::<B>()

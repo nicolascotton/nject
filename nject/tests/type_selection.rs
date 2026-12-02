@@ -420,6 +420,94 @@ fn generic_module_with_field_exports_imported_through_a_type_alias_should_be_pro
 }
 
 #[test]
+fn module_imported_in_a_raw_identifier_field_should_be_provided() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct Module;
+    #[injectable]
+    #[module]
+    #[export(u8, 2)]
+    struct ScopeModule;
+    #[injectable]
+    #[provider]
+    #[scope(#[import] ScopeModule)]
+    struct Provider {
+        #[import]
+        r#type: Module,
+    }
+    let provider = Provider { r#type: Module };
+    // When
+    let value = provider.provide::<u8>();
+    let values = provider.scope().iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(value, 1);
+    assert_eq!(values, vec![1, 2]);
+}
+
+#[test]
+fn generic_provider_importing_a_module_of_an_associated_type_should_provide_its_exports() {
+    // Given
+    trait Backend {
+        type Db;
+    }
+    struct Postgres;
+    impl Backend for Postgres {
+        type Db = u8;
+    }
+    #[injectable]
+    #[module]
+    #[export(u16, 7)]
+    struct Module<D>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<D>);
+    #[injectable]
+    #[provider]
+    #[scope(#[arg] u32)]
+    struct Provider<B: Backend>(#[import] Module<B::Db>, core::marker::PhantomData<B>);
+    #[injectable]
+    #[provider]
+    struct WhereProvider<B>(#[import] Module<B::Db>, core::marker::PhantomData<B>)
+    where
+        B: Backend;
+    let provider =
+        Provider::<Postgres>(Module(core::marker::PhantomData), core::marker::PhantomData);
+    let where_provider =
+        WhereProvider::<Postgres>(Module(core::marker::PhantomData), core::marker::PhantomData);
+    // When
+    let value = provider.provide::<u16>();
+    let scoped = provider.scope(1).provide::<u16>();
+    let where_value = where_provider.provide::<u16>();
+    // Then
+    assert_eq!((value, scoped, where_value), (7, 7, 7));
+}
+
+#[test]
+fn provide_attr_factory_input_with_an_elided_lifetime_in_a_path_should_be_provided() {
+    // Given
+    #[injectable]
+    struct Wrapper<'a>(&'a u8);
+    struct Facade(u8);
+    // `Wrapper` without `<'_>`: the input's lifetime is elided in a path.
+    #[provider]
+    #[provide(&'prov u8, &self.0)]
+    #[provide(Facade, |wrapper: Wrapper| Facade(*wrapper.0))]
+    #[scope(#[arg] u16)]
+    struct Provider(u8);
+    #[provider]
+    #[provide(&'prov u8, self.0)]
+    #[provide(Facade, |wrapper: Wrapper| Facade(*wrapper.0))]
+    struct Borrowing<'a>(&'a u8);
+    let provider = Provider(3);
+    let borrowing = Borrowing(&4);
+    // When
+    let facade = provider.provide::<Facade>();
+    let scoped = provider.scope(1).provide::<Facade>();
+    let borrowed = borrowing.provide::<Facade>();
+    // Then
+    assert_eq!((facade.0, scoped.0, borrowed.0), (3, 3, 4));
+}
+
+#[test]
 fn provider_importing_more_than_128_modules_should_provide_and_iterate_them() {
     // Given
     macro_rules! modules {

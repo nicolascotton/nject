@@ -107,7 +107,11 @@ pub(crate) fn handle_provider(
     let fields_path_prefix = quote! {};
     let mut provide_entries =
         provide_entries_on_fields(&fields_path_prefix, &fields, &provide_attr_indexes);
-    provide_entries.extend(provide_entries_on_struct(&provide_input_attr, None));
+    provide_entries.extend(provide_entries_on_struct(
+        &provide_input_attr,
+        None,
+        has_type_params(&generic_params),
+    ));
     let import_outputs = if is_scope {
         Vec::new()
     } else {
@@ -116,7 +120,6 @@ pub(crate) fn handle_provider(
             &generic_params,
             &generic_keys,
             &where_predicates,
-            &fields_path_prefix,
             &fields,
             &import_attr_indexes,
             provide_entries.is_empty(),
@@ -230,7 +233,6 @@ fn gen_imports_for_import_attr(
     generic_params: &[&GenericParam],
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
-    fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     import_attr_indexes: &[usize],
     without_provide: bool,
@@ -264,7 +266,7 @@ fn gen_imports_for_import_attr(
         .iter()
         .zip(&aliases)
         .map(|((field_key, _field, _), alias)| {
-            let ty_output = alias.use_with(generic_params);
+            let ty_output = &alias.module;
             quote! {
 
                 impl<#(#generic_params),*> ::nject::Import<#ty_output> for #ident<#(#generic_keys),*>
@@ -272,7 +274,7 @@ fn gen_imports_for_import_attr(
                 {
                     #[inline]
                     fn reference(&self) -> & #ty_output {
-                        &self.#fields_path_prefix #field_key
+                        &self.#field_key
                     }
                 }
             }
@@ -280,10 +282,7 @@ fn gen_imports_for_import_attr(
 
     // The provider gets its modules' exports through `nject::ModuleExports`.
     outputs.push(gen_type_id_imports(
-        &aliases
-            .iter()
-            .map(|a| a.use_with(generic_params))
-            .collect::<Vec<_>>(),
+        &aliases.iter().map(|a| a.module.clone()).collect::<Vec<_>>(),
         &quote! { #(#generic_params),* },
         &quote! { #ident<#(#generic_keys),*> },
         where_predicates,
@@ -293,14 +292,17 @@ fn gen_imports_for_import_attr(
     Ok(outputs)
 }
 
-/// The module of an imported field (its type, or the type it references), as a hidden type alias
-/// that the generated impls use rather than repeating the type: when the type is invalid (ex: a
-/// generic module imported without its generic args), it is reported once for the alias, and the
-/// impls using it add no errors.
+/// The module of an imported field (its type, or the type it references), as the generated impls
+/// name it: through a hidden type alias rather than repeating the type, so that an invalid type
+/// (ex: a generic module imported without its generic args) is reported once, for the alias, and
+/// the impls using it add no errors.
+///
+/// A module type using the provider's generic params (ex: `Module<T>`) is used as written: an alias
+/// would need their bounds (ex: `B: Backend` for `Module<B::Db>`).
 struct ImportAlias {
-    ident: Ident,
-    /// The provider's generic params used by the module type, in the provider's order.
-    params: Vec<String>,
+    /// The alias, or the module type.
+    module: proc_macro2::TokenStream,
+    /// The alias's definition, if any.
     definition: proc_macro2::TokenStream,
 }
 
@@ -313,7 +315,7 @@ fn import_alias_ident(provider: &Ident, field: &proc_macro2::TokenStream) -> Ide
     format_ident!(
         "__NjectImport{}_{}",
         provider,
-        field.to_string(),
+        field.to_string().trim_start_matches("r#"),
         span = provider.span()
     )
 }
@@ -324,65 +326,27 @@ impl ImportAlias {
             Type::Reference(r) => r.elem.to_token_stream(),
             _ => field_ty.to_token_stream(),
         };
-        // An alias can't have unused type params (E0091): only the ones the type uses.
         let (mut idents, mut lifetimes) = (Vec::new(), Vec::new());
         collect_names(module.clone(), &mut idents, &mut lifetimes);
-        let used = generic_params
-            .iter()
-            .filter(|p| match p {
-                GenericParam::Lifetime(l) => lifetimes.contains(&l.lifetime.ident.to_string()),
-                GenericParam::Type(t) => idents.contains(&t.ident.to_string()),
-                GenericParam::Const(c) => idents.contains(&c.ident.to_string()),
-            })
-            .collect::<Vec<_>>();
-        // Without bounds and defaults: an alias doesn't check them (`type_alias_bounds`).
-        let alias_params = used.iter().map(|p| match p {
-            GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
-            GenericParam::Type(t) => t.ident.to_token_stream(),
-            GenericParam::Const(c) => {
-                let (ident, ty) = (&c.ident, &c.ty);
-                quote! { const #ident: #ty }
-            }
+        let generic = generic_params.iter().any(|p| match p {
+            GenericParam::Lifetime(l) => lifetimes.contains(&l.lifetime.ident.to_string()),
+            GenericParam::Type(t) => idents.contains(&t.ident.to_string()),
+            GenericParam::Const(c) => idents.contains(&c.ident.to_string()),
         });
-        // Without params, no `<>`: rustc's suggestions would point at the macro.
-        let alias_params = alias_params.collect::<Vec<_>>();
-        let generics = (!alias_params.is_empty()).then(|| quote! { <#(#alias_params),*> });
-        let definition = quote! {
-            #[doc(hidden)]
-            #[allow(non_camel_case_types)]
-            type #ident #generics = #module;
-        };
+        if generic {
+            return Self {
+                module,
+                definition: quote! {},
+            };
+        }
         Self {
-            ident: ident.clone(),
-            params: used.iter().map(|p| param_name(p)).collect(),
-            definition,
+            module: quote! { #ident },
+            definition: quote! {
+                #[doc(hidden)]
+                #[allow(non_camel_case_types)]
+                type #ident = #module;
+            },
         }
-    }
-
-    /// The alias, with the params of `generic_params` (the provider's, or a scope's) that it uses.
-    fn use_with(&self, generic_params: &[&GenericParam]) -> proc_macro2::TokenStream {
-        let ident = &self.ident;
-        let args = generic_params
-            .iter()
-            .filter(|p| self.params.contains(&param_name(p)))
-            .map(|p| match p {
-                GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
-                GenericParam::Type(t) => t.ident.to_token_stream(),
-                GenericParam::Const(c) => c.ident.to_token_stream(),
-            })
-            .collect::<Vec<_>>();
-        match args.is_empty() {
-            true => quote! { #ident },
-            false => quote! { #ident<#(#args),*> },
-        }
-    }
-}
-
-fn param_name(param: &GenericParam) -> String {
-    match param {
-        GenericParam::Lifetime(l) => format!("'{}", l.lifetime.ident),
-        GenericParam::Type(t) => t.ident.to_string(),
-        GenericParam::Const(c) => c.ident.to_string(),
     }
 }
 
@@ -702,10 +666,7 @@ fn gen_unified_scope_imports(
             &field.ty,
             scope_generic_params,
         );
-        modules.push((
-            alias.use_with(scope_generic_params),
-            quote! { #root_path.#field_key },
-        ));
+        modules.push((alias.module, quote! { #root_path.#field_key }));
     }
     for i in scope_import_field_indexes {
         let field = scope_fields[*i];
@@ -717,8 +678,8 @@ fn gen_unified_scope_imports(
             &field.ty,
             scope_generic_params,
         );
-        outputs.push(alias.definition.clone());
-        modules.push((alias.use_with(scope_generic_params), field_key));
+        outputs.push(alias.definition);
+        modules.push((alias.module, field_key));
     }
 
     // Import<Module> impls
@@ -909,6 +870,10 @@ struct ProvideScope<'a> {
 
 /// The struct-level `#[provide]`s, for the provider or, with `scope`, one of its scopes.
 ///
+/// With `bound_inputs` (a provider with type or const params), the factory inputs bound their
+/// `#[provide]`'s impl (see `ProvideEntry::inputs`). Otherwise they don't need to: a bound can't
+/// have a lifetime elided in a path (ex: `|wrapper: Wrapper|` for `Wrapper<'a>`).
+///
 /// The attributes are written for the provider. In a scope, `self` is the scope, which derefs to
 /// the provider: the factory inputs, `self.provide()`, `self.iter()` and code taking `self` as a
 /// provider resolve with the scope, so that they get what it adds (its fields, args and modules).
@@ -916,6 +881,7 @@ struct ProvideScope<'a> {
 fn provide_entries_on_struct(
     provide_input_attr: &[&syn::Attribute],
     scope: Option<&ProvideScope>,
+    bound_inputs: bool,
 ) -> Vec<ProvideEntry> {
     let input_provide_outputs = provide_input_attr
         .iter()
@@ -958,6 +924,7 @@ fn provide_entries_on_struct(
             };
             let input_types = inputs
                 .iter()
+                .filter(|_| bound_inputs)
                 .map(|i| match syn::parse2::<PatType>(i.clone()) {
                     Ok(p) => {
                         let mut ty = *p.ty;
@@ -977,6 +944,14 @@ fn provide_entries_on_struct(
             }
         });
     input_provide_outputs.collect()
+}
+
+/// Whether a provider has type or const params: in its generic impls, its `Provider` impl can't
+/// compare the types using them. Lifetimes are ignored by the comparison.
+fn has_type_params(params: &[&GenericParam]) -> bool {
+    params
+        .iter()
+        .any(|p| !matches!(p, GenericParam::Lifetime(_)))
 }
 
 /// Gives the elided lifetimes of a factory input's type (`&str`, `Wrapper<'_>`) the provider's
@@ -1190,7 +1165,7 @@ fn gen_scope_output(
                 keys => quote! { #ident::<#(#keys),*> },
             },
         };
-        provide_entries.extend(provide_entries_on_struct(provide_input_attr, Some(&provide_scope)));
+        provide_entries.extend(provide_entries_on_struct(provide_input_attr, Some(&provide_scope), has_type_params(generic_params)));
         // Its dependencies can use the scope (ex: to resolve values later). A provider's
         // `#[provide(&'prov Self, self)]` gives the provider's reference instead, in the scope too.
         let self_entry = ProvideEntry {
