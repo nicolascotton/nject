@@ -1,8 +1,5 @@
-#![cfg_attr(
-    feature = "type-id-iteration",
-    feature(gca_min_const_items, gca_const_items),
-    allow(incomplete_features)
-)]
+#![feature(gca_min_const_items, gca_const_items)]
+#![allow(incomplete_features)]
 use nject::init;
 
 mod modules {

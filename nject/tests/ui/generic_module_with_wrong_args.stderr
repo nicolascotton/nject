@@ -1,22 +1,13 @@
-error: the generic arguments of `OptionModule` don't match its generic parameters: `OptionModule<T, U = u8>`
-  --> tests/ui/generic_module_with_wrong_args.rs:4:1
-   |
- 4 | #[module]
-   | ^^^^^^^^^
-...
-11 | #[provider]
-   | ----------- in this attribute macro expansion
-
 error[E0107]: struct takes at most 2 generic arguments but 3 generic arguments were supplied
-  --> tests/ui/generic_module_with_wrong_args.rs:12:27
+  --> tests/ui/generic_module_with_wrong_args.rs:14:27
    |
-12 | struct Provider(#[import] OptionModule<u8, u16, u32>);
+14 | struct Provider(#[import] OptionModule<u8, u16, u32>);
    |                           ^^^^^^^^^^^^        ----- help: remove the unnecessary generic argument
    |                           |
    |                           expected at most 2 generic arguments
    |
 note: struct defined here, with at most 2 generic parameters: `T`, `U`
-  --> tests/ui/generic_module_with_wrong_args.rs:6:8
+  --> tests/ui/generic_module_with_wrong_args.rs:8:8
    |
- 6 | struct OptionModule<T, U = u8>(
+ 8 | struct OptionModule<T, U = u8>(
    |        ^^^^^^^^^^^^ -  ------

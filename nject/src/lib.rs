@@ -2,32 +2,31 @@
 #![warn(missing_docs)]
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
-#![cfg_attr(
-    feature = "type-id-iteration",
-    feature(
-        type_info,
-        const_trait_impl,
-        const_cmp,
-        generic_const_items,
-        gca_const_items,
-        gca_min_const_items
-    ),
-    allow(incomplete_features)
+#![feature(
+    type_info,
+    const_trait_impl,
+    const_cmp,
+    generic_const_items,
+    gca_const_items,
+    gca_min_const_items
 )]
+#![allow(incomplete_features)]
+// Users' crates need these features: the doctests too.
+#![doc(test(attr(
+    feature(gca_min_const_items, gca_const_items),
+    allow(incomplete_features)
+)))]
 
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
-#[cfg(feature = "type-id-iteration")]
-mod type_id_iteration;
-#[cfg(feature = "type-id-iteration")]
+mod type_selection;
 #[doc(hidden)]
 pub use core::marker::gca;
-#[cfg(feature = "type-id-iteration")]
 #[doc(hidden)]
-pub use type_id_iteration::{
-    ANY, Bool, Empty, ExportTree, Exported, ImportAt, Imports, IterateAt, IterateIf, IterateTree,
-    LAST, Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, ProvideAttr, SAME,
-    last_export, same,
+pub use type_selection::{
+    ANY, Bool, Empty, ExportTree, Exported, ImportAt, Imports, IterateIf, IterateTree, LAST, Leaf,
+    ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, ProvideAttr, SAME, last_export,
+    same,
 };
 
 #[cfg(feature = "macro")]
@@ -36,8 +35,7 @@ pub use nject_macro::{init, inject, injectable, module, provider};
 #[cfg(feature = "macro")]
 #[doc(hidden)]
 pub use nject_macro::{
-    __nject_finalize_imports, InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr,
-    ScopeHelperAttr,
+    InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr, ScopeHelperAttr,
 };
 
 /// Provide a value for a specified type. Implemented by `#[provider]`, for the types it can provide
@@ -388,74 +386,6 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
         f.debug_struct("Iter")
             .field("remaining", &(self.back - self.front))
             .finish_non_exhaustive()
-    }
-}
-
-/// For internal purposes only. Should not be used.
-/// The `N`-th type exported on a module struct. The type is written in the module's scope,
-/// so providers can name it through the module type, whatever the path used to import it.
-///
-/// `Provider` is the importing provider. It does not change the exported type, but makes the
-/// trait reference local to the provider's crate: without a local type, coherence cannot rely
-/// on impls from other crates and would consider the exports of imported modules as
-/// overlapping with the provider's blanket impl.
-#[doc(hidden)]
-pub trait Export<'prov, const N: usize, Provider> {
-    type Ty;
-}
-
-/// For internal purposes only. Should not be used.
-/// Implemented only when `Self` and `Other` are the same type. Exports are merged by type name
-/// (paths are ignored), so exports with the same name must be the same type.
-/// ```compile_fail,E0277
-/// use nject::{init, injectable, provider};
-///
-/// mod one {
-///     use nject::{injectable, module};
-///     pub trait Greeter {}
-///     #[injectable]
-///     struct One;
-///     impl Greeter for One {}
-///     #[injectable]
-///     #[module]
-///     #[export(&'prov dyn Greeter, &self.0)]
-///     pub struct OneModule(One);
-/// }
-///
-/// mod two {
-///     use nject::{injectable, module};
-///     pub trait Greeter {} // A different trait, with the same name.
-///     #[injectable]
-///     struct Two;
-///     impl Greeter for Two {}
-///     #[injectable]
-///     #[module]
-///     #[export(&'prov dyn Greeter, &self.0)]
-///     pub struct TwoModule(Two);
-/// }
-///
-/// #[injectable]
-/// #[provider]
-/// struct Provider(#[import] one::OneModule, #[import] two::TwoModule);
-///
-/// let provider: Provider = init!();
-/// let _ = provider.iter::<&dyn one::Greeter>().count();
-/// ```
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` and `{Other}` are different types exported with the same name",
-    label = "exports `{Self}`, a different type than `{Other}` with the same name",
-    note = "exports are merged by type name, ignoring paths (`crate::model::User` and `User` are merged), so exports with the same name must be the same type",
-    note = "give one of the types a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name"
-)]
-pub trait SameExport<Other> {
-    fn into_same(self) -> Other;
-}
-
-impl<T> SameExport<T> for T {
-    #[inline(always)]
-    fn into_same(self) -> T {
-        self
     }
 }
 

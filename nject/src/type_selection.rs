@@ -1,12 +1,12 @@
-//! Providing and iterating the exports of a type, by comparing types rather than grouping them by
-//! type name (`type-id-iteration` feature, nightly only).
+//! Providing and iterating the values of a type, by comparing types.
 //!
 //! Types are compared at compile time ([`same`], ignoring lifetimes), in const items ([`SAME`],
 //! [`LAST`], [`ANY`]) that a provider's impls use in their bounds through `gca!` ("generic const
 //! args"): a bound only names a const item, whose value selects an impl.
 //!
 //! A provider implements [`crate::Iterable`] once, for every type `T`. For each export of an
-//! imported module, [`SAME`] selects an [`IterateIf`] impl ([`Bool`]):
+//! imported module ([`ModuleExports`], [`IterateTree`]), [`SAME`] selects an [`IterateIf`] impl
+//! ([`Bool`]):
 //! - `Bool<true>`: the export's values are iterated. The impl only exists when the export's type
 //!   is exactly `T`, lifetimes included: a caller can't get a value with a longer lifetime than
 //!   the provider's, and no value is cast.
@@ -16,9 +16,9 @@
 //! - [`LAST`] gives the number of the last `#[provide]` of type `T` among the provider's
 //!   ([`ExportTree`], `0` if none), and selects the provider's [`ProvideAttr`] impl: the
 //!   `#[provide]`'s value (exactly `T`, lifetimes included), or for `0` the next step.
-//! - [`LAST`] gives the number of the last export of type `T` among the provider's exports, and
-//!   selects the provider's [`ProvideAt`] impl: the export's value (exactly `T`, lifetimes
-//!   included), or `T` as an injectable.
+//! - [`LAST`] gives the number of the last imported module exporting `T` ([`ModuleLeaf`]), and
+//!   selects the provider's [`ProvideAt`] impl: the module's last export of type `T` ([`ModuleProvide`],
+//!   exactly `T`, lifetimes included), or `T` as an injectable.
 //!
 //! A `#[provide]` thus wins over exports and injectables, and the last export or `#[provide]` of a
 //! type wins over the others.
@@ -273,22 +273,8 @@ impl<'prov, M, const N: usize, V, P, T> IterateIf<'prov, M, N, V, P, T> for Bool
 }
 
 /// For internal purposes only. Should not be used.
-/// The values of type `T` of the export number `N` (from 1) of a provider's imported modules:
-/// `COUNT` values if the export's type is `T`, none otherwise. Implemented by `#[provider]`, one
-/// impl per export: the provider's `Iterable` impl only needs one bound per export, whose `N` is a
-/// literal, rather than one bound per export comparing types, which makes the compile time grow
-/// much faster with the number of exports.
-#[doc(hidden)]
-pub trait IterateAt<'prov, T, const N: usize> {
-    /// The number of values of type `T`.
-    const COUNT: usize;
-    /// The value at `index` (`index < COUNT`).
-    fn nth_at(&'prov self, index: usize) -> Option<T>;
-}
-
-/// For internal purposes only. Should not be used.
 /// Implemented when at least one module imported by the provider `P` exports the iterated type
-/// `T`. Its messages are the ones of `Iterable` without the `type-id-iteration` feature.
+/// `T`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{P}` cannot iterate over `{T}`",
@@ -329,8 +315,8 @@ pub trait ProvideAttr<'prov, T, const N: usize> {
     fn provide_attr(&'prov self) -> T;
 }
 
-/// A provider as a `dyn Provider` of the types it provides. Without `type-id-iteration`, each
-/// provider implements it: here, it would overlap with the provider's impl for every type.
+/// A provider as a `dyn Provider` of the types it provides. An injectable rather than an impl of
+/// each provider, which would overlap with the provider's impl for every type.
 impl<'prov, P, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T>
 where
     P: Provider<'prov, T>,

@@ -1,35 +1,47 @@
 error[E0277]: `Config` cannot be provided by `Provider`
-  --> tests/ui/missing_dependency.rs:14:38
+  --> tests/ui/missing_dependency.rs:16:38
    |
-14 |     let _service: Service = Provider.provide();
+16 |     let _service: Service = Provider.provide();
    |                                      ^^^^^^^ `Config` is not provided by `Provider`
    |
 help: the trait `Injectable<'_, Provider>` is not implemented for `Config`
-  --> tests/ui/missing_dependency.rs:3:1
+  --> tests/ui/missing_dependency.rs:5:1
    |
- 3 | struct Config;
+ 5 | struct Config;
    | ^^^^^^^^^^^^^
    = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the trait `Injectable<'prov, NjectProvider>` is implemented for `Service`
-  --> tests/ui/missing_dependency.rs:5:1
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/missing_dependency.rs:7:1
    |
- 5 | #[injectable]
-   | ^^^^^^^^^^^^^
+ 7 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Service` implements `Injectable<'prov, NjectProvider>`
+   |
+  ::: src/type_selection.rs
+   |
+   | / impl<'prov, P, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T>
+   | | where
+   | |     P: Provider<'prov, T>,
+   | |__________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
+note: required for `Provider` to implement `nject::ProvideAttr<'_, Config, 0>`
+  --> tests/ui/missing_dependency.rs:12:1
+   |
+12 | #[provider]
+   | ^^^^^^^^^^^
 note: required for `Provider` to implement `nject::Provider<'_, Config>`
-  --> tests/ui/missing_dependency.rs:10:1
+  --> tests/ui/missing_dependency.rs:12:1
    |
-10 | #[provider]
+12 | #[provider]
    | ^^^^^^^^^^^
 note: required for `Service` to implement `Injectable<'_, Provider>`
-  --> tests/ui/missing_dependency.rs:5:1
+  --> tests/ui/missing_dependency.rs:7:1
    |
- 5 | #[injectable]
+ 7 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: 1 redundant requirement hidden
+   = note: 2 redundant requirements hidden
    = note: required for `Provider` to implement `nject::Provider<'_, Service>`
 note: required by a bound in `Provider::provide`
-  --> tests/ui/missing_dependency.rs:10:1
+  --> tests/ui/missing_dependency.rs:12:1
    |
-10 | #[provider]
+12 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::provide`
    = note: this error originates in the attribute macro `injectable` which comes from the expansion of the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)

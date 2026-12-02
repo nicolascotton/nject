@@ -1,5 +1,5 @@
 error: generic parameters with a default must be trailing
- --> tests/ui/module_default_before_non_default.rs:5:15
+ --> tests/ui/module_default_before_non_default.rs:7:15
   |
-5 | struct Module<T = u8, U>(core::marker::PhantomData<(T, U)>);
+7 | struct Module<T = u8, U>(core::marker::PhantomData<(T, U)>);
   |               ^

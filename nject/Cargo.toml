@@ -4,13 +4,12 @@ description = "Zero cost dependency injection module"
 keywords = ["dependency", "injection", "dependency-injection", "ioc"]
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 exclude = [
     # Needs `nject-test-external`, a workspace-only crate that can't be published.
     "tests/module_external.rs",
-    # Compares compiler output, which depends on the exact Rust version.
+    # Compares compiler output, which depends on the exact Rust nightly.
     "tests/ui.rs",
     "tests/ui/",
 ]
@@ -25,11 +24,6 @@ trybuild.workspace = true
 [features]
 default = ["macro"]
 macro = ["dep:nject-macro"]
-# Experimental, nightly only: provides and iterates the exports of a type by comparing types at
-# compile time, instead of grouping them by type name (aliases, associated types, and types with
-# the same name are handled by type). Crates whose providers import modules must enable
-# `#![feature(gca_min_const_items, gca_const_items)]`.
-type-id-iteration = ["nject-macro?/type-id-iteration"]
 
 [lints]
 workspace = true

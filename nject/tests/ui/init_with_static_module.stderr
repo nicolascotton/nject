@@ -1,5 +1,5 @@
 error: `init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'a>; }`
-  --> tests/ui/init_with_static_module.rs:18:49
+  --> tests/ui/init_with_static_module.rs:20:49
    |
-18 |     let _provider: Provider = init!(NameModule, LenModule<'static>);
+20 |     let _provider: Provider = init!(NameModule, LenModule<'static>);
    |                                                 ^^^^^^^^^^^^^^^^^^

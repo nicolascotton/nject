@@ -1,5 +1,5 @@
 error[E0277]: `Provider` cannot iterate over `u8`
-  --> tests/ui_type_id/missing_iterable_export.rs:16:29
+  --> tests/ui/missing_iterable_export_with_imports.rs:16:29
    |
 16 |     let _ = provider.iter::<u8>().count();
    |                             ^^ no module imported by `Provider` exports `u8`
@@ -7,24 +7,24 @@ error[E0277]: `Provider` cannot iterate over `u8`
    = note: iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `Provider`
 help: the trait `nject::Exported<Provider, u8>` is not implemented for `Bool<false>`
       but it is implemented for `Bool<true>`
-  --> src/type_id_iteration.rs
+  --> src/type_selection.rs
    |
    | impl<P, T> Exported<P, T> for Bool<true> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required for `Provider` to implement `Iterable<'_, u8>`
-  --> tests/ui_type_id/missing_iterable_export.rs:11:1
+  --> tests/ui/missing_iterable_export_with_imports.rs:11:1
    |
 11 | #[provider]
    | ^^^^^^^^^^^
 note: required by a bound in `Provider::iter`
-  --> tests/ui_type_id/missing_iterable_export.rs:11:1
+  --> tests/ui/missing_iterable_export_with_imports.rs:11:1
    |
 11 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::iter`
    = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
-  --> tests/ui_type_id/missing_iterable_export.rs:16:35
+  --> tests/ui/missing_iterable_export_with_imports.rs:16:35
    |
 16 |     let _ = provider.iter::<u8>().count();
    |                      ----         ^^^^^ method cannot be called on `nject::Iter<'_, Provider, u8>` due to unsatisfied trait bounds
@@ -36,13 +36,13 @@ error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8
    | pub struct Iter<'prov, P, T> {
    | ---------------------------- doesn't satisfy `nject::Iter<'_, Provider, u8>: Iterator`
    |
-  ::: src/type_id_iteration.rs
+  ::: src/type_selection.rs
    |
    | pub struct Bool<const B: bool>;
    | ------------------------------ doesn't satisfy `nject::Bool<false>: nject::Exported<Provider, u8>`
    |
 note: this returns `nject::Iter<'_, Provider, u8>`
-  --> tests/ui_type_id/missing_iterable_export.rs:11:1
+  --> tests/ui/missing_iterable_export_with_imports.rs:11:1
    |
 11 | #[provider]
    | ^^^^^^^^^^^
@@ -54,7 +54,7 @@ note: you might have meant to call `nject::Iterable::iter` instead
    |     fn iter(&'prov self) -> Self::Iter;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: trait bound `nject::Bool<false>: nject::Exported<Provider, u8>` was not satisfied
-  --> tests/ui_type_id/missing_iterable_export.rs:11:1
+  --> tests/ui/missing_iterable_export_with_imports.rs:11:1
    |
 11 | #[provider]
    | ^^^^^^^^^^^

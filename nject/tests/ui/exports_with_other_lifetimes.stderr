@@ -1,5 +1,5 @@
 error[E0597]: `provider` does not live long enough
-  --> tests/ui_type_id/exports_with_other_lifetimes.rs:21:13
+  --> tests/ui/exports_with_other_lifetimes.rs:21:13
    |
 20 |     let provider: Provider = init!();
    |         -------- binding `provider` declared here
