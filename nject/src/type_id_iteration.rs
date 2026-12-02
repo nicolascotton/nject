@@ -1,0 +1,173 @@
+//! Providing and iterating the exports of a type, by comparing types rather than grouping them by
+//! type name (`type-id-iteration` feature, nightly only).
+//!
+//! Types are compared at compile time ([`same`], ignoring lifetimes), in const items ([`SAME`],
+//! [`LAST`], [`ANY`]) that a provider's impls use in their bounds through `gca!` ("generic const
+//! args"): a bound only names a const item, whose value selects an impl.
+//!
+//! A provider implements [`crate::Iterable`] once, for every type `T`. For each export of an
+//! imported module, [`SAME`] selects an [`IterateIf`] impl ([`Bool`]):
+//! - `Bool<true>`: the export's values are iterated. The impl only exists when the export's type
+//!   is exactly `T`, lifetimes included: a caller can't get a value with a longer lifetime than
+//!   the provider's, and no value is cast.
+//! - `Bool<false>`: the export is skipped.
+//!
+//! A provider also implements [`crate::Provider`] once, for every type `T`: [`LAST`] gives the
+//! number of the last export of type `T` among the provider's exports ([`ExportTree`], `0` if
+//! none), and selects the provider's [`ProvideAt`] impl: the export's value (exactly `T`, lifetimes
+//! included), or `T` as an injectable.
+
+use crate::{Injectable, Provider, RefIterable};
+use core::marker::PhantomData;
+
+/// For internal purposes only. Should not be used.
+/// Whether `A` and `B` are the same type, at compile time, ignoring lifetimes.
+#[doc(hidden)]
+pub const fn same<A: ?Sized, B: ?Sized>() -> bool {
+    core::mem::type_info::of::<A>() == core::mem::type_info::of::<B>()
+}
+
+/// For internal purposes only. Should not be used.
+/// [`same`], as a const item usable in bounds with `gca!`.
+#[doc(hidden)]
+pub const SAME<A: ?Sized, B: ?Sized>: bool = same::<A, B>();
+
+/// For internal purposes only. Should not be used.
+/// The greater of two export numbers: with each export's number if its type matches (`0`
+/// otherwise), the maximum is the number of the last matching export.
+#[doc(hidden)]
+pub const fn last_export(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+
+/// For internal purposes only. Should not be used.
+/// The export number `N` (from 1) of a provider, of type `V`, in an [`ExportTree`].
+#[doc(hidden)]
+pub struct Leaf<V, const N: usize>(PhantomData<fn() -> V>);
+
+/// For internal purposes only. Should not be used.
+/// Two branches of an [`ExportTree`]. The tree is balanced: computing its constants takes a depth
+/// growing with the logarithm of the number of exports.
+#[doc(hidden)]
+pub struct Node<L, R>(PhantomData<(L, R)>);
+
+/// For internal purposes only. Should not be used.
+/// The exports of a provider, compared with the type `T`.
+#[doc(hidden)]
+pub trait ExportTree<T> {
+    /// The number of the last export of type `T`, or `0` if none.
+    const LAST: usize;
+    /// Whether an export is of type `T`.
+    const ANY: bool;
+}
+
+impl<T, V, const N: usize> ExportTree<T> for Leaf<V, N> {
+    const LAST: usize = if same::<T, V>() { N } else { 0 };
+    const ANY: bool = same::<T, V>();
+}
+
+impl<T, L: ExportTree<T>, R: ExportTree<T>> ExportTree<T> for Node<L, R> {
+    const LAST: usize = last_export(L::LAST, R::LAST);
+    const ANY: bool = L::ANY | R::ANY;
+}
+
+/// For internal purposes only. Should not be used.
+/// [`ExportTree::LAST`], as a const item usable in bounds with `gca!`.
+#[doc(hidden)]
+pub const LAST<T, E: ExportTree<T>>: usize = E::LAST;
+
+/// For internal purposes only. Should not be used.
+/// [`ExportTree::ANY`], as a const item usable in bounds with `gca!`.
+#[doc(hidden)]
+pub const ANY<T, E: ExportTree<T>>: bool = E::ANY;
+
+/// For internal purposes only. Should not be used.
+/// A const bool as a type, to select impls with a compile-time comparison.
+#[doc(hidden)]
+pub struct Bool<const B: bool>;
+
+/// For internal purposes only. Should not be used.
+/// Creates the `index`-th value of the `N`-th group of exports of the module `M`, if the group's
+/// type `V` is `T` (`Bool<true>`).
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{V}` is exported with other lifetimes than `{T}`",
+    label = "the exports of a type must use the same lifetimes in every module",
+    note = "`'prov` can be `'static`, but `&'static Config` and `&'prov Config` are different types"
+)]
+pub trait IterateIf<'prov, M, const N: usize, V, P, T> {
+    /// The value, or `None` if the group isn't iterated.
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+}
+
+impl<'prov, M, const N: usize, V, P> IterateIf<'prov, M, N, V, P, V> for Bool<true>
+where
+    M: RefIterable<'prov, N, V, P>,
+{
+    #[inline]
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<V> {
+        Some(<M as RefIterable<'prov, N, V, P>>::inject(
+            module, provider, index,
+        ))
+    }
+}
+
+impl<'prov, M, const N: usize, V, P, T> IterateIf<'prov, M, N, V, P, T> for Bool<false> {
+    #[inline]
+    fn nth(_: &'prov M, _: &'prov P, _: usize) -> Option<T> {
+        None
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// The values of type `T` of the export number `N` (from 1) of a provider's imported modules:
+/// `COUNT` values if the export's type is `T`, none otherwise. Implemented by `#[provider]`, one
+/// impl per export: the provider's `Iterable` impl only needs one bound per export, whose `N` is a
+/// literal, rather than one bound per export comparing types, which makes the compile time grow
+/// much faster with the number of exports.
+#[doc(hidden)]
+pub trait IterateAt<'prov, T, const N: usize> {
+    /// The number of values of type `T`.
+    const COUNT: usize;
+    /// The value at `index` (`index < COUNT`).
+    fn nth_at(&'prov self, index: usize) -> Option<T>;
+}
+
+/// For internal purposes only. Should not be used.
+/// Implemented when at least one module imported by the provider `P` exports the iterated type
+/// `T`. Its messages are the ones of `Iterable` without the `type-id-iteration` feature.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{P}` cannot iterate over `{T}`",
+    label = "no module imported by `{P}` exports `{T}`",
+    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{P}`"
+)]
+pub trait Exported<P, T> {}
+
+impl<P, T> Exported<P, T> for Bool<true> {}
+
+/// For internal purposes only. Should not be used.
+/// Provides `T` from the export number `N` (from 1) of a provider's imported modules, or as an
+/// injectable for `0` (no module exports `T`). Implemented by `#[provider]`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide `{T}`",
+    label = "`{T}` is not provided by `{Self}`",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
+)]
+pub trait ProvideAt<'prov, T, const N: usize> {
+    /// The value.
+    fn provide_at(&'prov self) -> T;
+}
+
+/// A provider as a `dyn Provider` of the types it provides. Without `type-id-iteration`, each
+/// provider implements it: here, it would overlap with the provider's impl for every type.
+impl<'prov, P, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T>
+where
+    P: Provider<'prov, T>,
+{
+    #[inline]
+    fn inject(provider: &'prov P) -> Self {
+        provider
+    }
+}

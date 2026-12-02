@@ -2,8 +2,32 @@
 #![warn(missing_docs)]
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
+#![cfg_attr(
+    feature = "type-id-iteration",
+    feature(
+        type_info,
+        const_trait_impl,
+        const_cmp,
+        generic_const_items,
+        gca_const_items,
+        gca_min_const_items
+    ),
+    allow(incomplete_features)
+)]
 
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
+
+#[cfg(feature = "type-id-iteration")]
+mod type_id_iteration;
+#[cfg(feature = "type-id-iteration")]
+#[doc(hidden)]
+pub use core::marker::gca;
+#[cfg(feature = "type-id-iteration")]
+#[doc(hidden)]
+pub use type_id_iteration::{
+    ANY, Bool, ExportTree, Exported, IterateAt, IterateIf, LAST, Leaf, Node, ProvideAt, SAME,
+    last_export, same,
+};
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};

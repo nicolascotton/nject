@@ -25,6 +25,11 @@ trybuild.workspace = true
 [features]
 default = ["macro"]
 macro = ["dep:nject-macro"]
+# Experimental, nightly only: provides and iterates the exports of a type by comparing types at
+# compile time, instead of grouping them by type name (aliases, associated types, and types with
+# the same name are handled by type). Crates whose providers import modules must enable
+# `#![feature(gca_min_const_items, gca_const_items)]`.
+type-id-iteration = ["nject-macro?/type-id-iteration"]
 
 [lints]
 workspace = true

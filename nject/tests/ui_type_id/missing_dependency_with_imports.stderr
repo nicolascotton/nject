@@ -1,0 +1,59 @@
+error[E0277]: `NotInjectable` cannot be provided by `Provider`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:21:32
+   |
+21 |     let _ = provider.provide::<Facade>();
+   |                                ^^^^^^ `NotInjectable` is not provided by `Provider`
+   |
+help: the trait `Injectable<'_, Provider>` is not implemented for `NotInjectable`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:5:1
+   |
+ 5 | struct NotInjectable;
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:7:1
+   |
+ 7 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Facade` implements `Injectable<'prov, NjectProvider>`
+...
+10 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Module` implements `Injectable<'prov, NjectProvider>`
+...
+15 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
+   |
+  ::: src/type_id_iteration.rs
+   |
+   | / impl<'prov, P, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T>
+   | | where
+   | |     P: Provider<'prov, T>,
+   | |__________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
+note: required for `Provider` to implement `nject::ProvideAt<'_, NotInjectable, 0>`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:11:1
+   |
+11 | #[module]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+...
+16 | #[provider]
+   | ^^^^^^^^^^^ in this attribute macro expansion
+note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:11:1
+   |
+11 | #[module]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+...
+16 | #[provider]
+   | ^^^^^^^^^^^ in this attribute macro expansion
+note: required for `Facade` to implement `Injectable<'_, Provider>`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:7:1
+   |
+ 7 | #[injectable]
+   | ^^^^^^^^^^^^^
+   = note: 2 redundant requirements hidden
+   = note: required for `Provider` to implement `nject::Provider<'_, Facade>`
+note: required by a bound in `Provider::provide`
+  --> tests/ui_type_id/missing_dependency_with_imports.rs:16:1
+   |
+16 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Provider::provide`
+   = note: this error originates in the attribute macro `injectable` which comes from the expansion of the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
