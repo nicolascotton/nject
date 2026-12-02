@@ -12,11 +12,6 @@ error[E0277]: `u16` cannot be provided by `ModulesListedBeforePoolModule`
              `ConfigModule` implements `Injectable<'prov, NjectProvider>`
              `PoolModule` implements `Injectable<'prov, NjectProvider>`
              `Provider` implements `Injectable<'prov, NjectProvider>`
-note: required for `ModulesListedBeforePoolModule` to implement `nject::ProvideAttr<'_, u16, 0>`
-  --> tests/ui/init_modules_in_wrong_order.rs:28:31
-   |
-28 |     let _provider: Provider = init!(PoolModule, ConfigModule);
-   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, u16>`
   --> tests/ui/init_modules_in_wrong_order.rs:28:31
    |
@@ -27,7 +22,7 @@ note: required for `PoolModule` to implement `Injectable<'_, ModulesListedBefore
    |
 14 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: 2 redundant requirements hidden
+   = note: 1 redundant requirement hidden
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, PoolModule>`
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::InitProvider<'_, PoolModule>`
    = note: this error originates in the macro `init` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

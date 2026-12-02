@@ -105,6 +105,9 @@ pub(crate) fn handle_provider(
                 .contains("ScopeHelperAttr")
     });
     let fields_path_prefix = quote! {};
+    let mut provide_entries =
+        provide_entries_on_fields(&fields_path_prefix, &fields, &provide_attr_indexes);
+    provide_entries.extend(provide_entries_on_struct(&provide_input_attr, None));
     let import_outputs = if is_scope {
         Vec::new()
     } else {
@@ -116,11 +119,9 @@ pub(crate) fn handle_provider(
             &fields_path_prefix,
             &fields,
             &import_attr_indexes,
+            provide_entries.is_empty(),
         )?
     };
-    let mut provide_entries =
-        provide_entries_on_fields(&fields_path_prefix, &fields, &provide_attr_indexes);
-    provide_entries.extend(provide_entries_on_struct(&provide_input_attr, None));
     let provide_outputs = if is_scope {
         quote! {}
     } else {
@@ -232,6 +233,7 @@ fn gen_imports_for_import_attr(
     fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     import_attr_indexes: &[usize],
+    without_provide: bool,
 ) -> syn::Result<Vec<proc_macro2::TokenStream>> {
     let imported_modules: Vec<_> = import_attr_indexes
         .iter()
@@ -285,6 +287,7 @@ fn gen_imports_for_import_attr(
         &quote! { #(#generic_params),* },
         &quote! { #ident<#(#generic_keys),*> },
         where_predicates,
+        without_provide,
     ));
 
     Ok(outputs)
@@ -405,6 +408,10 @@ fn collect_names(
 /// (`nject::ProvideAttr<'prov, Njecty, 0>`), and its `Iterable` impl for every type, from the
 /// struct exports of its imported `modules` (`nject::ModuleExports`).
 ///
+/// `without_provide`: the provider has no `#[provide]`, so this is its `Provider` impl for every
+/// type. Without the `ProvideAttr` level, compile errors show the bound that fails more often
+/// (ex: a module that `init!` must list before another).
+///
 /// - Providing: `nject::LAST` gives the number of the last module exporting `Njecty` (from 1, in
 ///   import order), or `0` if none, which selects the provider's `nject::ProvideAt` impl: the
 ///   module's last export of type `Njecty` (`nject::ModuleProvide`), or `Njecty` as an injectable.
@@ -416,9 +423,20 @@ fn gen_type_id_imports(
     provider_generics: &proc_macro2::TokenStream,
     provider_type: &proc_macro2::TokenStream,
     where_predicates: &proc_macro2::TokenStream,
+    without_provide: bool,
 ) -> proc_macro2::TokenStream {
     let where_predicates = with_trailing_comma(where_predicates);
     let impl_generics = with_trailing_comma(provider_generics);
+    let (provide_trait, provide_method) = match without_provide {
+        true => (
+            quote! { ::nject::Provider<'prov, Njecty> },
+            quote! { provide },
+        ),
+        false => (
+            quote! { ::nject::ProvideAttr<'prov, Njecty, 0> },
+            quote! { provide_attr },
+        ),
+    };
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
                            method: proc_macro2::TokenStream| {
         quote! {
@@ -434,10 +452,7 @@ fn gen_type_id_imports(
     };
     // Without modules, nothing to compare: the impl doesn't need the `gca` features.
     if modules.is_empty() {
-        return injectable_impl(
-            quote! { ::nject::ProvideAttr<'prov, Njecty, 0> },
-            quote! { provide_attr },
-        );
+        return injectable_impl(provide_trait, provide_method);
     }
     let numbers = (1..=modules.len())
         .map(proc_macro2::Literal::usize_unsuffixed)
@@ -522,14 +537,14 @@ fn gen_type_id_imports(
             type Families = #families;
         }
 
-        impl<'prov, #impl_generics Njecty> ::nject::ProvideAttr<'prov, Njecty, 0> for #provider_type
+        impl<'prov, #impl_generics Njecty> #provide_trait for #provider_type
             where
                 Self: 'prov,
                 #where_predicates
                 Self: ::nject::ProvideAt<'prov, Njecty, #last>,
         {
             #[inline]
-            fn provide_attr(&'prov self) -> Njecty {
+            fn #provide_method(&'prov self) -> Njecty {
                 <Self as ::nject::ProvideAt<'prov, Njecty, #last>>::provide_at(self)
             }
         }
@@ -728,6 +743,7 @@ fn gen_unified_scope_imports(
         &quote! { #(#scope_generic_params),* },
         &quote! { #scope_ident<#(#scope_generic_keys),*> },
         where_predicates,
+        false,
     ));
 
     Ok(outputs)
@@ -748,7 +764,8 @@ struct ProvideEntry {
 /// every type `Njecty`: `nject::LAST` gives the number of the last `#[provide]` whose type is
 /// `Njecty` (compared at compile time), or `0` if none, which selects the `ProvideAttr` impl. The
 /// impl of `0` (the exports of the imported modules, or an injectable) comes from the provider's
-/// imports (`gen_type_id_imports`). Without `#[provide]`, the number is `0`.
+/// imports (`gen_type_id_imports`). Without `#[provide]`, nothing: the imports give the `Provider`
+/// impl.
 fn gen_provide_impls(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -756,6 +773,9 @@ fn gen_provide_impls(
     where_predicates: &proc_macro2::TokenStream,
     entries: &[ProvideEntry],
 ) -> proc_macro2::TokenStream {
+    if entries.is_empty() {
+        return quote! {};
+    }
     let impls = entries.iter().enumerate().map(|(i, ProvideEntry { ty, body, inputs })| {
         let number = proc_macro2::Literal::usize_unsuffixed(i + 1);
         let where_predicates = with_trailing_comma(where_predicates);
@@ -770,9 +790,7 @@ fn gen_provide_impls(
             }
         }
     });
-    let number = if entries.is_empty() {
-        quote! { 0 }
-    } else {
+    let number = {
         let tree = crate::module::export_tree(
             &entries
                 .iter()
