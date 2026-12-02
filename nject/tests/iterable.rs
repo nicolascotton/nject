@@ -228,3 +228,29 @@ fn iterable_implemented_by_hand_should_work_with_generic_code() {
     // Then
     assert_eq!(sum, 3);
 }
+
+#[test]
+fn iterable_and_provider_implemented_by_hand_for_a_type_of_another_crate_should_work() {
+    // Given
+    struct Byte(u8);
+    // `String` rather than `Vec<u8>`: other tests call `iter` on vectors.
+    impl<'prov> Iterable<'prov, Byte> for String {
+        type Iter = core::iter::Map<core::str::Bytes<'prov>, fn(u8) -> Byte>;
+        fn iter(&'prov self) -> Self::Iter {
+            self.bytes().map(Byte as fn(u8) -> Byte)
+        }
+    }
+    impl<'prov> nject::Provider<'prov, Byte> for String {
+        fn provide(&'prov self) -> Byte {
+            Byte(self.len() as u8)
+        }
+    }
+    let text = "ab".to_owned();
+    // When
+    let bytes = Iterable::<Byte>::iter(&text)
+        .map(|b| b.0)
+        .collect::<Vec<_>>();
+    let len = nject::Provider::<Byte>::provide(&text);
+    // Then
+    assert_eq!((bytes, len.0), (vec![b'a', b'b'], 2));
+}

@@ -287,7 +287,12 @@ impl<P, T> Exported<P, T> for Bool<true> {}
 /// For internal purposes only. Should not be used.
 /// The modules and `#[provide]`s of a provider, which give its values. Implemented by `#[provider]`
 /// when it has some.
+///
+/// `#[fundamental]`: nject won't implement it for other types, so that crates can implement
+/// [`crate::Provider`] and [`crate::Iterable`] for types of other crates (ex: `String`) without
+/// conflicting with the impls below.
 #[doc(hidden)]
+#[fundamental]
 pub trait Sources<'prov> {
     /// An [`ExportTree`] of a [`ModuleLeaf`] per imported module, numbered from 1 in import order
     /// like its [`ImportAt`] impls, or [`Empty`].
@@ -310,7 +315,9 @@ pub trait ProvideAt<'prov, T, const N: usize> {
     fn provide_at(&'prov self) -> T;
 }
 
-/// A provider's value of type `T`: from its last source of type `T`.
+/// A provider's value of type `T`: from its last source of type `T`. Hidden: its bounds are
+/// internal.
+#[doc(hidden)]
 impl<'prov, P, T> Provider<'prov, T> for P
 where
     P: Sources<'prov>,
@@ -390,7 +397,8 @@ where
 }
 
 /// A provider's values of type `T`, exported by its modules in import order. Requires a module
-/// to export `T` ([`Exported`]).
+/// to export `T` ([`Exported`]). Hidden: its bounds are internal.
+#[doc(hidden)]
 impl<'prov, P, T> Iterable<'prov, T> for P
 where
     P: Sources<'prov> + 'prov,

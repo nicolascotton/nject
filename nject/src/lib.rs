@@ -8,7 +8,8 @@
     const_cmp,
     generic_const_items,
     gca_const_items,
-    gca_min_const_items
+    gca_min_const_items,
+    fundamental
 )]
 #![allow(incomplete_features)]
 
