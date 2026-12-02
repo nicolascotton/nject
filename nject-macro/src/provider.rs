@@ -341,9 +341,10 @@ impl ImportAlias {
         }
         Self {
             module: quote! { #ident },
+            // The lints of the module type are reported for the struct field: not twice.
             definition: quote! {
                 #[doc(hidden)]
-                #[allow(non_camel_case_types)]
+                #[allow(non_camel_case_types, unused_qualifications)]
                 type #ident = #module;
             },
         }
@@ -563,61 +564,19 @@ fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::
     Ok(())
 }
 
-/// (macro path, module type, module generic args)
-type ModuleMacroInfo = (
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-);
-
-/// Extract the macro path, the module type and its generic args from an import type.
-///
-/// The `#[module]` macro re-imports its `macro_rules!` under the struct's own name (in the
-/// macro namespace), so the macro path is simply the type path without generic args:
-/// `crate::sub::Module<T>` → `crate::sub::Module!`. This follows `use` re-exports and
-/// renames, in this crate or in external ones. References are stripped: `&'a Module`
-/// yields the module type `Module`.
-pub(crate) fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInfo> {
-    let path = match ty {
-        Type::Path(p) => &p.path,
-        Type::Reference(r) => match &*r.elem {
-            Type::Path(p) => &p.path,
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    ty,
-                    "Unsupported import type: expected a path type",
-                ));
-            }
-        },
-        _ => {
-            return Err(syn::Error::new_spanned(
-                ty,
-                "Unsupported import type: expected a path type",
-            ));
-        }
-    };
-
-    let Some(last_segment) = path.segments.last() else {
-        return Err(syn::Error::new_spanned(ty, "Empty path for import type"));
-    };
-    let module_args = match &last_segment.arguments {
-        syn::PathArguments::AngleBracketed(args) => {
-            let args_iter = &args.args;
-            quote! { #args_iter }
-        }
-        _ => quote! {},
-    };
-    // The macro lives in the macro namespace under the same path as the struct.
-    let mut macro_path = path.clone();
-    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
-    let macro_path = quote! { #macro_path };
-    let module_ty = quote! { #path };
-    Ok((macro_path, module_ty, module_args))
-}
-
 /// Fails if an imported field isn't a module path, or a reference to one.
 fn ensure_path_import(ty: &Type) -> syn::Result<()> {
-    extract_module_macro_path(ty).map(|_| ())
+    let module = match ty {
+        Type::Reference(r) => &*r.elem,
+        _ => ty,
+    };
+    match module {
+        Type::Path(p) if !p.path.segments.is_empty() => Ok(()),
+        _ => Err(syn::Error::new_spanned(
+            ty,
+            "Unsupported import type: expected a path type",
+        )),
+    }
 }
 
 struct GenUnifiedScopeImportsInput<'a> {

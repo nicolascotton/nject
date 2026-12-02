@@ -7,8 +7,11 @@ error[E0277]: `u16` cannot be provided by `ModulesListedBeforePoolModule`
    = help: the trait `Injectable<'_, ModulesListedBeforePoolModule>` is not implemented for `u16`
    = note: `ModulesListedBeforePoolModule` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
    = help: the following other types implement trait `Injectable<'prov, Provider>`:
+             `&'nject_init PoolModule` implements `Injectable<'prov, ModulesListedInInit<'nject_init>>`
              `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
+             `&'prov ConfigModule` implements `Injectable<'prov, ModulesListedInInit<'nject_init>>`
              `&'prov Pool` implements `Injectable<'prov, NjectProvider>`
+             `&'prov PoolModule` implements `Injectable<'prov, ModulesListedBeforeConfigModule>`
              `ConfigModule` implements `Injectable<'prov, NjectProvider>`
              `PoolModule` implements `Injectable<'prov, NjectProvider>`
              `Provider` implements `Injectable<'prov, NjectProvider>`

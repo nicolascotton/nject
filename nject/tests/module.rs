@@ -538,8 +538,8 @@ mod http {
     pub struct Module;
 }
 
-/// Expands to the same tokens, with the same source locations, at each use. The module macro
-/// names must still be unique (they are derived from the span, including its expansion).
+/// Expands to the same tokens, with the same source locations, at each use: the modules' generated
+/// items must not collide.
 macro_rules! define_identical_module {
     () => {
         #[nject::injectable]

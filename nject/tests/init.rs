@@ -802,3 +802,46 @@ fn init_block_with_higher_ranked_lifetime_before_free_lifetime_should_work() {
     }
     assert_eq!(provider.provide::<u8>(), 42);
 }
+
+#[test]
+fn init_should_list_modules_through_type_aliases_and_from_other_crates() {
+    use core::marker::PhantomData;
+    use nject_test_external::api::{ConfigModule as ExternalModule, Token};
+
+    #[injectable]
+    #[module]
+    #[export(u16, 5432)]
+    struct ConfigModule<T>(#[inject(PhantomData)] PhantomData<T>);
+    type Config = ConfigModule<u8>;
+    type External = ExternalModule;
+
+    struct Pool {
+        port: u16,
+        token: u8,
+    }
+
+    #[injectable]
+    #[module]
+    struct PoolModule<'a> {
+        // Listed modules are provided by reference, aliases included.
+        config: &'a Config,
+        external: &'a External,
+        #[inject(|port: u16, token: Token| Pool { port, token: token.0 })]
+        #[export]
+        pool: Pool,
+    }
+
+    #[injectable]
+    #[provider]
+    struct Provider<'a>(#[import] PoolModule<'a>);
+
+    init! {
+        let provider: Provider = Config, External, PoolModule<'a>;
+    }
+    let pool = provider.provide::<&Pool>();
+    let module = &provider.0;
+    // The `u16` of the last listed module wins.
+    assert_eq!((pool.port, pool.token), (2, 3));
+    assert_eq!(module.config.0, PhantomData);
+    let _: &External = module.external;
+}

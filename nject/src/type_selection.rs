@@ -24,7 +24,7 @@
 //! A `#[provide]` thus wins over exports and injectables, and the last export or `#[provide]` of a
 //! type wins over the others.
 
-use crate::{Injectable, Provider, RefInjectable, RefIterable};
+use crate::{Injectable, Provider, RefInjectable};
 use core::marker::PhantomData;
 use core::marker::gca;
 
@@ -106,9 +106,8 @@ impl<T, E: ExportTree<T>, const N: usize> ExportTree<T> for ModuleLeaf<E, N> {
 
 /// For internal purposes only. Should not be used.
 /// The exports (`#[export]` on the struct) of a module imported by the provider `P`: an
-/// [`ExportTree`] of [`Leaf`]s whose number is the export's index in [`crate::RefInjectable`] and
-/// [`crate::RefIterable`] (from 1), or [`Empty`]. Implemented by `#[module]`: a provider gets the
-/// exports of its modules through it, without the modules' macros.
+/// [`ExportTree`] of [`Leaf`]s whose number is the export's index in [`crate::RefInjectable`]
+/// (from 1), or [`Empty`]. Implemented by `#[module]`.
 #[doc(hidden)]
 pub trait ModuleExports<'prov, P> {
     /// The tree of exports.
@@ -205,9 +204,9 @@ where
 
     #[inline]
     fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
-        <Bool<{ gca!(SAME::<T, V>) }> as IterateIf<'prov, M, N, V, P, T>>::nth(
-            module, provider, index,
-        )
+        // A leaf has one value: `index` is `0`.
+        let _ = index;
+        <Bool<{ gca!(SAME::<T, V>) }> as IterateIf<'prov, M, N, V, P, T>>::get(module, provider)
     }
 }
 
@@ -244,8 +243,7 @@ pub const ANY<T, E: ExportTree<T>>: bool = E::ANY;
 pub struct Bool<const B: bool>;
 
 /// For internal purposes only. Should not be used.
-/// Creates the `index`-th value of the `N`-th group of exports of the module `M`, if the group's
-/// type `V` is `T` (`Bool<true>`).
+/// Creates the value of the `N`-th export of the module `M`, if its type `V` is `T` (`Bool<true>`).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{V}` is exported with other lifetimes than `{T}`",
@@ -253,25 +251,25 @@ pub struct Bool<const B: bool>;
     note = "`'prov` can be `'static`, but `&'static Config` and `&'prov Config` are different types"
 )]
 pub trait IterateIf<'prov, M, const N: usize, V, P, T> {
-    /// The value, or `None` if the group isn't iterated.
-    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+    /// The value, or `None` if the export isn't iterated.
+    fn get(module: &'prov M, provider: &'prov P) -> Option<T>;
 }
 
 impl<'prov, M, const N: usize, V, P> IterateIf<'prov, M, N, V, P, V> for Bool<true>
 where
-    M: RefIterable<'prov, N, V, P>,
+    M: RefInjectable<'prov, N, V, P>,
 {
     #[inline]
-    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<V> {
-        Some(<M as RefIterable<'prov, N, V, P>>::inject(
-            module, provider, index,
+    fn get(module: &'prov M, provider: &'prov P) -> Option<V> {
+        Some(<M as RefInjectable<'prov, N, V, P>>::inject(
+            module, provider,
         ))
     }
 }
 
 impl<'prov, M, const N: usize, V, P, T> IterateIf<'prov, M, N, V, P, T> for Bool<false> {
     #[inline]
-    fn nth(_: &'prov M, _: &'prov P, _: usize) -> Option<T> {
+    fn get(_: &'prov M, _: &'prov P) -> Option<T> {
         None
     }
 }

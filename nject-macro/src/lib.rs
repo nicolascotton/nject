@@ -181,7 +181,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
             item,
             e,
             quote!(::nject::ModuleHelperAttr),
-            module::gen_fallback_macro,
+            module::gen_fallback_impls,
         )
     })
 }

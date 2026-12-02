@@ -218,10 +218,7 @@ fn provider_name(modules: &[Type], index: usize) -> Ident {
 ///
 /// Each provider type is declared in the block initializing its variable, so that the names
 /// never collide (ex: two `init!` blocks declaring a variable of the same name in one scope).
-fn gen_chain(
-    modules: &[Type],
-    name_prefix: &str,
-) -> syn::Result<(Vec<TokenStream2>, TokenStream2)> {
+fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenStream2) {
     let init_ident = provider_name(modules, 0);
     let init_var = format_ident!("__nject_init_{}", name_prefix);
 
@@ -268,28 +265,27 @@ fn gen_chain(
             quote! { #[import] #ty }
         });
 
-        let mut implicit_refs = Vec::new();
-        for (j, m) in step_modules.iter().enumerate() {
-            let (module_macro, _, _) = crate::provider::extract_module_macro_path(m)?;
+        // Each listed module is provided by reference, unless it exports a reference to itself:
+        // the step provider gets it as an injectable, which the modules' exports win over.
+        let implicit_refs = step_modules.iter().enumerate().map(|(j, m)| {
             let field = syn::Index::from(j);
             let (lt, value) = if j < i {
-                (chain_lifetime.clone(), quote!(self.#field))
+                (chain_lifetime.clone(), quote!(provider.#field))
             } else {
                 (
                     Lifetime::new("'prov", Span::call_site()),
-                    quote!(&self.#field),
+                    quote!(&provider.#field),
                 )
             };
-            implicit_refs.push(quote! {
-                #module_macro! {
-                    @nject_implicit_ref
-                    impl<'prov, #(#lifetimes),*> ::nject::Provider<'prov, &#lt #m> for #step_ident #generic_params {
-                        #[inline]
-                        fn provide(&'prov self) -> &#lt #m { #value }
+            quote! {
+                impl<'prov, #(#lifetimes),*> ::nject::Injectable<'prov, #step_ident #generic_params> for &#lt #m {
+                    #[inline]
+                    fn inject(provider: &'prov #step_ident #generic_params) -> Self {
+                        #value
                     }
                 }
-            });
-        }
+            }
+        });
 
         let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i);
 
@@ -309,7 +305,7 @@ fn gen_chain(
         last_ref = quote! { &#var_ident };
     }
 
-    Ok((let_bindings, last_ref))
+    (let_bindings, last_ref)
 }
 
 pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
@@ -380,7 +376,7 @@ fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
         }
     }
 
-    let (let_bindings, last_ref) = gen_chain(modules, "expr")?;
+    let (let_bindings, last_ref) = gen_chain(modules, "expr");
 
     let output = quote! {
         {
@@ -412,7 +408,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string())?;
+        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string());
         all_tokens.push(quote! {
             #(#let_bindings)*
             let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);

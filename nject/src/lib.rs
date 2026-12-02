@@ -185,26 +185,6 @@ where
     }
 }
 
-/// For internal purposes only. Should not be used.
-/// Creates the `index`-th value exported for the `N`-th type exported on a module struct
-/// (see [`RefInjectable`]).
-#[doc(hidden)]
-pub trait RefIterable<'prov, const N: usize, Value, Provider> {
-    fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value;
-}
-
-impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
-    for &'module Module
-where
-    'module: 'prov,
-    Module: RefIterable<'prov, N, Value, Provider>,
-{
-    #[inline]
-    fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value {
-        (**self).inject(provider, index)
-    }
-}
-
 /// Iterate over all the values of a type exported by the modules imported by a provider
 /// (`#[export(...)]` on the module struct), in import order.
 /// Providers expose it through their `iter` method; use the trait to write code generic over providers.
