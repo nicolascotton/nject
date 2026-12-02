@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, error};
+use crate::core::{DeriveInput, FactoryExpr, error, provided_type};
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{
@@ -31,7 +31,11 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         false => quote! { 'prov: #(#lifetime_keys)+*, },
         true => quote! {},
     };
-    let prov_types = attributes.1.iter().map(|x| &x.ty).collect::<Vec<_>>();
+    let prov_types = attributes
+        .1
+        .iter()
+        .map(|x| provided_type(&x.ty))
+        .collect::<Vec<_>>();
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
             let predicates = &w.predicates;

@@ -506,6 +506,27 @@ fn provide_attr_factory_input_with_an_elided_lifetime_in_a_path_should_be_provid
 }
 
 #[test]
+fn generic_provider_factory_input_with_a_higher_ranked_lifetime_should_be_provided() {
+    // Given
+    fn length(value: &str) -> usize {
+        value.len()
+    }
+    struct Length(usize);
+    // The factories bound their inputs (generic provider): `&str` stays higher-ranked in
+    // `fn(&str)`, as in the `#[provide]`, while `&u8` gets the provider's lifetime.
+    #[provider]
+    #[provide(fn(&str) -> usize, length)]
+    #[provide(&'prov u8, &1)]
+    #[provide(Length, |f: fn(&str) -> usize, one: &u8| Length(f("abc") + usize::from(*one)))]
+    struct Provider<T>(core::marker::PhantomData<T>);
+    let provider = Provider::<u8>(core::marker::PhantomData);
+    // When
+    let length = provider.provide::<Length>();
+    // Then
+    assert_eq!(length.0, 4);
+}
+
+#[test]
 fn provider_importing_more_than_128_modules_should_provide_and_iterate_them() {
     // Given
     macro_rules! modules {

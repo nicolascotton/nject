@@ -6,9 +6,10 @@ use quote::{ToTokens, quote};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Pat, PatType, Type,
+    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Lifetime, Pat, PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
+    visit_mut::{self, VisitMut},
 };
 
 pub struct DeriveInput {
@@ -144,6 +145,39 @@ impl Parse for FactoryExpr {
             body: expr.body,
         })
     }
+}
+
+/// The type of a factory input (ex: `|config: &Config| ...`), for the bound requiring the provider
+/// to provide it: a bound can't elide lifetimes. Its elided lifetimes (`&Config`, `Wrapper<'_>`)
+/// become `'prov`, the lifetime of the values that the provider gives. Higher-ranked ones are
+/// kept: `&str` in `fn(&str)` or `Fn(&str)` is part of the type.
+pub fn provided_type(ty: &Type) -> Type {
+    struct ElidedLifetimes;
+    impl VisitMut for ElidedLifetimes {
+        fn visit_type_reference_mut(&mut self, reference: &mut syn::TypeReference) {
+            if reference.lifetime.is_none() {
+                reference.lifetime = Some(Lifetime::new("'prov", reference.and_token.span));
+            }
+            visit_mut::visit_type_reference_mut(self, reference);
+        }
+
+        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+            if lifetime.ident == "_" {
+                *lifetime = Lifetime::new("'prov", lifetime.apostrophe);
+            }
+        }
+
+        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+
+        fn visit_parenthesized_generic_arguments_mut(
+            &mut self,
+            _: &mut syn::ParenthesizedGenericArguments,
+        ) {
+        }
+    }
+    let mut ty = ty.clone();
+    ElidedLifetimes.visit_type_mut(&mut ty);
+    ty
 }
 
 pub enum FieldFactoryExpr {

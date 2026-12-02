@@ -230,6 +230,9 @@ fn main() {
     let _facade = Provider.provide::<Facade>();
 }
 ```
+#### Limitations
+1. A factory input can elide its lifetimes where they are written (ex: `|config: &Config|`, `|wrapper: Wrapper<'_>|`), but not a lifetime hidden in a path (ex: `|wrapper: Wrapper|` for `Wrapper<'a>`): write it (`Wrapper<'_>`). The factories of `#[inject]` and `#[export]`, and the `#[provide]`s of providers with type parameters, require the provider to provide their inputs, and Rust can't infer a hidden lifetime there.
+
 ### Use modules to export internal shared dependencies
 ```rust
 use nject::{init, injectable, provider};
