@@ -524,7 +524,6 @@ fn main() {
 ```
 #### Limitations
 1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
-1. Modules are listed through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which `init!` calls to know whether the module exports a reference to itself. Listing a type alias fails with "cannot find macro `Name`". Providers import type aliases.
 
 ### Use scopes to scope dependencies
 ```rust

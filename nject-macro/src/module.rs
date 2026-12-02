@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::tokens_key};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -77,13 +77,8 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     };
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
-    // Exports aren't merged in the module: providers compare their types. The position `N` (from
-    // 1) of an export is the index of the module's `nject::RefInjectable<'prov, N, ..>` impl.
-    let struct_export_groups = struct_exports
-        .iter()
-        .map(|export| ((), vec![export]))
-        .collect::<Vec<_>>();
-    // (export index, written type) for each struct export, in declaration order.
+    // (export index, written type) for each struct export, in declaration order. Exports aren't
+    // merged in the module: providers compare their types.
     let struct_type_exports = struct_exports
         .iter()
         .enumerate()
@@ -99,72 +94,36 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         }
         None => quote! {},
     };
-    let export_type_params = generic_params
+    let type_param_idents = generic_params
         .iter()
         .filter_map(|p| match p {
             GenericParam::Type(t) => Some(&t.ident),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let struct_export_outputs = struct_export_groups
-        .iter()
-        .enumerate()
-        .map(|(export_index, (_, exports))| {
-            // `Self` in export types is the module: they are only used in impls on the module.
-            let group_ty = export_type(exports[0]);
-            let values = exports.iter().map(|e| {
-                let (ty, inputs, value) = match e.to_owned().to_owned() {
-                    ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
-                    ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
-                };
-                (ty, inputs, value)
-            }).collect::<Vec<_>>();
-            let iter_match_outputs = values.iter().enumerate().map(|(index,(_, inputs, value))| {
-                quote! {
-                    #index => {
-                        #(let #inputs = provider.provide();)*
-                        #value
-                    },
+    // `Self` in export types is the module: they are only used in impls on the module. The impls
+    // are keyed by the export index `N` (from 1): their types alone could overlap for some generic
+    // args (ex: `T` and `u8` exported by a `Module<T>`).
+    let struct_export_outputs = struct_exports.iter().zip(&struct_type_exports).map(|(export, (index, ty))| {
+        let (inputs, value) = match export {
+            ExportStructInput::TypeExpr(_, v) => (&[][..], v),
+            ExportStructInput::TypeExprFact(_, i, v) => (&i[..], v),
+        };
+        let prov_types = inputs.iter().map(|i| &i.ty);
+        let index = proc_macro2::Literal::usize_unsuffixed(*index);
+        quote! {
+            impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                where
+                    NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+            {
+                #[inline]
+                fn inject(&'prov self, provider: &'prov NjectProvider) -> #ty {
+                    #(let #inputs = provider.provide();)*
+                    #value
                 }
-            });
-            let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &i.ty));
-            let ty = &group_ty;
-            // The impls are keyed by the export index: their types alone could overlap for some
-            // generic args (ex: `T` and `u8` exported by a `Module<T>`).
-            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index + EXPORT_INDEX_START);
-            let iter_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
-                    where
-                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
-                {
-                    #[inline]
-                    fn inject(&'prov self, provider: &'prov NjectProvider, index: usize) -> #ty {
-                        match index {
-                            #( #iter_match_outputs )*
-                            _ => ::core::unreachable!("Invalid index {index}"),
-                        }
-                    }
-                }
-            };
-
-            let (_, inputs, value) = values.last().unwrap();
-            let ty = &group_ty;
-            let prov_types = inputs.iter().map(|i| &i.ty);
-            quote!{
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
-                    where
-                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
-                {
-                    #[inline]
-                    fn inject(&'prov self, provider: &'prov NjectProvider) -> #ty {
-                        #(let #inputs = provider.provide();)*
-                        #value
-                    }
-                }
-
-                #iter_output
             }
-        });
+        }
+    });
 
     // Type and const params must appear in an impl's trait ref or self type (E0207).
     // A field export whose type does not constrain all of them is resolved through
@@ -177,13 +136,6 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             GenericParam::Lifetime(_) => None,
         })
         .collect::<HashSet<_>>();
-    let type_param_idents = generic_params
-        .iter()
-        .filter_map(|p| match p {
-            GenericParam::Type(t) => Some(&t.ident),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
     let family_ident = format_ident!("__NjectModuleFamily{}", ident);
     let mut needs_family = false;
 
@@ -325,16 +277,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
                 where
                     #(#lifetime_keys: 'prov,)*
-                    #(#export_type_params: 'prov,)*
+                    #(#type_param_idents: 'prov,)*
                     #where_predicates
             {
                 type Tree = #tree;
             }
         }
     };
-
-    // Generate the macro_rules! for this module
-    let module_macro_output = gen_module_macro(&input, ident, &struct_type_exports);
 
     let output = quote! {
         #[derive(::nject::ModuleHelperAttr)]
@@ -344,13 +293,12 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         #exports_tree_output
         #(#export_outputs)*
         #family_output
-        #module_macro_output
     };
     Ok(output.into())
 }
 
-/// The index of the first struct export, in `nject::RefInjectable` and `nject::RefIterable`: from 1, the number of an `nject::Leaf` of the module's
-/// `nject::ModuleExports` tree, where `0` means "no export".
+/// The index of the first struct export, in `nject::RefInjectable`: from 1, the number of an
+/// `nject::Leaf` of the module's `nject::ModuleExports` tree, where `0` means "no export".
 const EXPORT_INDEX_START: usize = 1;
 
 /// Balanced `nject::Node`s of the leaves (not empty): the depth of the type comparisons grows with
@@ -411,70 +359,13 @@ impl<'ast> Visit<'ast> for ConstrainingParams<'_> {
     }
 }
 
-/// Generate the module's `macro_rules!`, which `init!` calls to know whether the module exports
-/// a reference to itself: `init!` gives one for each module that doesn't.
-///
-/// The `#[macro_export]` name is unique per definition (hash of the struct tokens and its
-/// location) so modules sharing a name never collide at the crate root. The macro is then
-/// re-imported under the struct's own name: types and macros live in different namespaces,
-/// so the macro is reachable through any path (including re-exports) that names the struct.
-fn gen_module_macro(
-    input: &DeriveInput,
-    ident: &syn::Ident,
-    struct_type_exports: &[(usize, Type)],
-) -> TokenStream2 {
-    let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-    // An explicit self-reference export already provides it (also through `use` aliases, since
-    // this check happens in the module's own scope).
-    let args = input.generic_keys();
-    let module_key = if args.is_empty() {
-        tokens_key(&quote!(#ident))
-    } else {
-        tokens_key(&quote!(#ident<#(#args),*>))
-    };
-    let exports_self_ref = struct_type_exports.iter().any(|(_, ty)| {
-        let Type::Reference(r) = ty else { return false };
-        let inner = &r.elem;
-        let key = tokens_key(&quote!(#inner));
-        r.mutability.is_none() && (key == "Self" || key == module_key)
-    });
-    let implicit_ref = (!exports_self_ref).then(|| quote!(#d(#d item)*));
-    gen_macro(input, ident, implicit_ref)
-}
-
-/// The `macro_rules!` of a module, and its import under the struct's name, giving `implicit_ref`
-/// to `init!`.
-fn gen_macro(
-    input: &DeriveInput,
-    ident: &syn::Ident,
-    implicit_ref: Option<TokenStream2>,
-) -> TokenStream2 {
-    let macro_name = unique_macro_name(input, ident);
-    let vis = &input.vis;
-    let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-    quote! {
-        #[allow(non_local_definitions)]
-        #[doc(hidden)]
-        #[macro_export]
-        macro_rules! #macro_name {
-            (@nject_implicit_ref #d(#d item:tt)*) => { #implicit_ref };
-        }
-        #[allow(non_local_definitions)]
-        #[allow(unused_imports)]
-        #[doc(hidden)]
-        #vis use #macro_name as #ident;
-    }
-}
-
-/// What a module whose attributes are invalid gets: no exports, and a macro for `init!`. Without
-/// them, the providers importing the module would add misleading errors.
-pub(crate) fn gen_fallback_macro(input: &DeriveInput) -> TokenStream2 {
+/// What a module whose attributes are invalid gets: no exports. Without them, the providers
+/// importing the module would add misleading errors.
+pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
     let ident = &input.ident;
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     let where_predicates = input.generics.where_clause.as_ref().map(|w| &w.predicates);
-    let d = proc_macro2::Punct::new('$', proc_macro2::Spacing::Alone);
-    let macro_output = gen_macro(input, ident, Some(quote!(#d(#d item)*)));
     quote! {
         impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
             where #where_predicates
@@ -487,41 +378,5 @@ pub(crate) fn gen_fallback_macro(input: &DeriveInput) -> TokenStream2 {
         {
             type Family = Self;
         }
-
-        #macro_output
-    }
-}
-
-/// The name of the module's `#[macro_export]` macro, unique in the crate.
-///
-/// It hashes the struct tokens and the span's debug output, which includes the macro expansion it
-/// comes from, unlike `Span::file/line/column`: identical modules generated by a declarative macro
-/// share their source location (see the `define_identical_module` test).
-///
-/// Identical modules generated in the same expansion (ex: in a `$(...)*` repetition) share their
-/// span too. They are told apart by their order: a crate's macros are expanded in order, by a
-/// single process. The count of each name is kept for the life of the process: one entry per
-/// distinct module, even in a long-lived process expanding the same module again (ex:
-/// rust-analyzer), where the suffix only grows.
-fn unique_macro_name(input: &DeriveInput, ident: &syn::Ident) -> syn::Ident {
-    use std::collections::HashMap;
-    use std::hash::{Hash, Hasher};
-    use std::sync::{LazyLock, Mutex};
-    static GENERATED: LazyLock<Mutex<HashMap<u64, usize>>> = LazyLock::new(Default::default);
-    let hash = {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        quote!(#input).to_string().hash(&mut h);
-        format!("{:?}", ident.span().unwrap()).hash(&mut h);
-        h.finish()
-    };
-    let previous = {
-        let mut generated = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
-        let count = generated.entry(hash).or_insert(0);
-        *count += 1;
-        *count - 1
-    };
-    match previous {
-        0 => format_ident!("__nject_module_{}_{:016x}", ident, hash),
-        n => format_ident!("__nject_module_{}_{:016x}_{}", ident, hash, n),
     }
 }

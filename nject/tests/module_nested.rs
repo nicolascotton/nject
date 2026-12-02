@@ -65,7 +65,8 @@ mod providers {
 }
 
 // Provider and module declared in the same module – tests the bare/`self`
-// resolution paths.
+// resolution paths. The generated impls repeat `self::LocalModule`, the path under test.
+#[allow(unused_qualifications)]
 mod same_scope {
     use nject::{injectable, module, provider};
 
@@ -83,15 +84,15 @@ mod same_scope {
     #[injectable]
     pub struct LocalFacade<'a>(pub &'a LocalDep);
 
-    // Single-segment path – resolved via the textually in-scope macro.
+    // Single-segment path.
     #[injectable]
     #[provider]
     pub struct BareProvider(#[import] pub LocalModule);
 
-    // `self::…` path – resolved via the local-alias `pub(crate) use`.
+    // `self::…` path.
     #[injectable]
     #[provider]
-    pub struct SelfProvider(#[import] pub LocalModule);
+    pub struct SelfProvider(#[import] pub self::LocalModule);
 }
 
 #[test]
