@@ -1,5 +1,3 @@
-#![feature(gca_min_const_items, gca_const_items)]
-#![allow(incomplete_features)]
 use nject::{Iterable, init, injectable, module, provider};
 use std::vec;
 

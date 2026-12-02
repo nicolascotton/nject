@@ -1,7 +1,5 @@
 //! Exports and `#[provide]`s are selected by type, not by type name: aliases, associated types,
 //! different types with the same name, generic exports, and modules imported through aliases.
-#![feature(gca_min_const_items, gca_const_items)]
-#![allow(incomplete_features)]
 
 use nject::{init, injectable, module, provider};
 

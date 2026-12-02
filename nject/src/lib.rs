@@ -11,22 +11,15 @@
     gca_min_const_items
 )]
 #![allow(incomplete_features)]
-// Users' crates need these features: the doctests too.
-#![doc(test(attr(
-    feature(gca_min_const_items, gca_const_items),
-    allow(incomplete_features)
-)))]
 
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
 mod type_selection;
 #[doc(hidden)]
-pub use core::marker::gca;
-#[doc(hidden)]
 pub use type_selection::{
-    ANY, Bool, Empty, ExportTree, Exported, ImportAt, Imports, IterateIf, IterateTree, LAST, Leaf,
-    ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, ProvideAttr, SAME, last_export,
-    same,
+    ANY, Bool, Empty, ExportTree, Exported, ImportAt, Imports, IterateIf, IterateModules,
+    IterateTree, LAST, Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, SAME,
+    Sources, last_export, same,
 };
 
 #[cfg(feature = "macro")]

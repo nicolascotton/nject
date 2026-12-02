@@ -1,11 +1,11 @@
 error: Unable to parse provide attribute.
- --> tests/ui/invalid_provide_attr_on_struct.rs:6:1
+ --> tests/ui/invalid_provide_attr_on_struct.rs:4:1
   |
-6 | #[provide(i32)]
+4 | #[provide(i32)]
   | ^^^^^^^^^^^^^^^
 
 error: expected `,`
- --> tests/ui/invalid_provide_attr_on_struct.rs:6:14
+ --> tests/ui/invalid_provide_attr_on_struct.rs:4:14
   |
-6 | #[provide(i32)]
+4 | #[provide(i32)]
   |              ^

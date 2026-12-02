@@ -1,5 +1,5 @@
 error: expected `;` after the declaration
-  --> tests/ui/init_block_without_semicolon.rs:12:9
+  --> tests/ui/init_block_without_semicolon.rs:10:9
    |
-12 |         let second: Provider;
+10 |         let second: Provider;
    |         ^^^

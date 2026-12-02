@@ -1,11 +1,11 @@
 error: Unable to parse provide attribute.
- --> tests/ui/invalid_provide_attr_on_field.rs:7:5
+ --> tests/ui/invalid_provide_attr_on_field.rs:5:5
   |
-7 |     #[provide(i32, 123)]
+5 |     #[provide(i32, 123)]
   |     ^^^^^^^^^^^^^^^^^^^^
 
 error: expected `|`
- --> tests/ui/invalid_provide_attr_on_field.rs:7:20
+ --> tests/ui/invalid_provide_attr_on_field.rs:5:20
   |
-7 |     #[provide(i32, 123)]
+5 |     #[provide(i32, 123)]
   |                    ^^^

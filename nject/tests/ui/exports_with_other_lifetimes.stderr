@@ -1,12 +1,12 @@
 error[E0597]: `provider` does not live long enough
-  --> tests/ui/exports_with_other_lifetimes.rs:21:13
+  --> tests/ui/exports_with_other_lifetimes.rs:19:13
    |
-20 |     let provider: Provider = init!();
+18 |     let provider: Provider = init!();
    |         -------- binding `provider` declared here
-21 |     let _ = provider.iter::<&str>().count();
+19 |     let _ = provider.iter::<&str>().count();
    |             ^^^^^^^^---------------
    |             |
    |             borrowed value does not live long enough
    |             argument requires that `provider` is borrowed for `'static`
-22 | }
+20 | }
    | - `provider` dropped here while still borrowed

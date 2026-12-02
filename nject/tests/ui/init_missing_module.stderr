@@ -1,7 +1,7 @@
 error[E0277]: `u16` cannot be provided by `ModulesListedInInit`
-  --> tests/ui/init_missing_module.rs:28:31
+  --> tests/ui/init_missing_module.rs:26:31
    |
-28 |     let _provider: Provider = init!();
+26 |     let _provider: Provider = init!();
    |                               ^^^^^^^ `u16` is not provided by `ModulesListedInInit`
    |
    = help: the trait `Injectable<'_, ModulesListedInInit>` is not implemented for `u16`
@@ -13,14 +13,14 @@ error[E0277]: `u16` cannot be provided by `ModulesListedInInit`
              `PoolModule` implements `Injectable<'prov, NjectProvider>`
              `Provider` implements `Injectable<'prov, NjectProvider>`
 note: required for `ModulesListedInInit` to implement `nject::Provider<'_, u16>`
-  --> tests/ui/init_missing_module.rs:28:31
+  --> tests/ui/init_missing_module.rs:26:31
    |
-28 |     let _provider: Provider = init!();
+26 |     let _provider: Provider = init!();
    |                               ^^^^^^^
 note: required for `PoolModule` to implement `Injectable<'_, ModulesListedInInit>`
-  --> tests/ui/init_missing_module.rs:14:1
+  --> tests/ui/init_missing_module.rs:12:1
    |
-14 | #[injectable]
+12 | #[injectable]
    | ^^^^^^^^^^^^^
    = note: 3 redundant requirements hidden
    = note: required for `ModulesListedInInit` to implement `nject::Provider<'_, Provider>`
