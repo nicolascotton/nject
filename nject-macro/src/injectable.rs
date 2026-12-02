@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, error, provided_type};
+use crate::core::{DeriveInput, FactoryExpr, error, provided_type, with_lint_attrs};
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{
@@ -114,10 +114,7 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
         }
     }
     prov_types.dedup_by(|a, b| a.to_string() == b.to_string());
-    let output = quote! {
-        #[derive(::nject::InjectableHelperAttr)]
-        #input
-
+    let impl_output = quote! {
         impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
@@ -128,6 +125,13 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
                 #creation_output
             }
         }
+    };
+    let impl_output = with_lint_attrs(&input, impl_output);
+    let output = quote! {
+        #[derive(::nject::InjectableHelperAttr)]
+        #input
+
+        #impl_output
     };
     Ok(output.into())
 }
