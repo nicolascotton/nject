@@ -1,5 +1,6 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, type_key::import_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, provided_type,
+    type_key::import_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -771,11 +772,7 @@ fn provide_entries_on_struct(
                 .iter()
                 .filter(|_| bound_inputs)
                 .map(|i| match syn::parse2::<PatType>(i.clone()) {
-                    Ok(p) => {
-                        let mut ty = *p.ty;
-                        syn::visit_mut::VisitMut::visit_type_mut(&mut ElidedLifetimes, &mut ty);
-                        ty.to_token_stream()
-                    }
+                    Ok(p) => provided_type(&p.ty).to_token_stream(),
                     Err(_) => quote! { _ },
                 })
                 .collect();
@@ -797,25 +794,6 @@ fn has_type_params(params: &[&GenericParam]) -> bool {
     params
         .iter()
         .any(|p| !matches!(p, GenericParam::Lifetime(_)))
-}
-
-/// Gives the elided lifetimes of a factory input's type (`&str`, `Wrapper<'_>`) the provider's
-/// lifetime `'prov`, the lifetime of the values it gets from the provider, for the input's bound.
-struct ElidedLifetimes;
-
-impl syn::visit_mut::VisitMut for ElidedLifetimes {
-    fn visit_type_reference_mut(&mut self, reference: &mut syn::TypeReference) {
-        if reference.lifetime.is_none() {
-            reference.lifetime = Some(Lifetime::new("'prov", reference.and_token.span));
-        }
-        syn::visit_mut::visit_type_reference_mut(self, reference);
-    }
-
-    fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
-        if lifetime.ident == "_" {
-            *lifetime = Lifetime::new("'prov", lifetime.apostrophe);
-        }
-    }
 }
 
 /// The variable holding the provider in its scopes' struct-level `#[provide]`s, for their field

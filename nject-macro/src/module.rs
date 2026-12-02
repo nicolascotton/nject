@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error};
+use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, provided_type};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -109,7 +109,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             ExportStructInput::TypeExpr(_, v) => (&[][..], v),
             ExportStructInput::TypeExprFact(_, i, v) => (&i[..], v),
         };
-        let prov_types = inputs.iter().map(|i| &i.ty);
+        let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
         let index = proc_macro2::Literal::usize_unsuffixed(*index);
         quote! {
             impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #index, #ty, NjectProvider> for #ident<#(#generic_keys),*>

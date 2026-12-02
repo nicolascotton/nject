@@ -157,6 +157,41 @@ fn provide_with_module_with_factory_internal_export_should_provide_its_members_c
 }
 
 #[test]
+fn export_factory_with_elided_lifetimes_should_get_values_from_the_provider() {
+    // Given
+    #[injectable]
+    struct Config(#[inject(5)] u16);
+    #[injectable]
+    struct Wrapper<'a>(&'a Config);
+    fn length(value: &str) -> usize {
+        value.len()
+    }
+    #[injectable]
+    #[module]
+    #[export(String, |config: &Config| config.0.to_string())]
+    #[export(u32, |wrapper: Wrapper<'_>| u32::from(wrapper.0.0))]
+    // `&str` is higher-ranked in `fn(&str)`: the input is the same type as the export.
+    #[export(fn(&str) -> usize, length)]
+    #[export(usize, |f: fn(&str) -> usize| f("abc"))]
+    struct Module {
+        #[export]
+        config: Config,
+    }
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] Module);
+    let provider: Provider = init!();
+    // When
+    let values = (
+        provider.provide::<String>(),
+        provider.provide::<u32>(),
+        provider.provide::<usize>(),
+    );
+    // Then
+    assert_eq!(values, ("5".to_owned(), 5, 3));
+}
+
+#[test]
 fn provide_with_modules_sharing_the_same_name_should_export_their_members_correctly() {
     // Given
     #[injectable]

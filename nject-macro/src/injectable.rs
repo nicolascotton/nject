@@ -1,4 +1,4 @@
-use crate::core::{DeriveInput, FactoryExpr, error};
+use crate::core::{DeriveInput, FactoryExpr, error, provided_type};
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{
@@ -106,7 +106,7 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
     let mut prov_types = Vec::<_>::with_capacity(types.len());
     for (t, a) in types.iter().zip(&attributes) {
         if let Some(attr) = a {
-            for attr_type in attr.1.iter().map(|x| &x.ty) {
+            for attr_type in attr.1.iter().map(|x| provided_type(&x.ty)) {
                 prov_types.push(quote! {#attr_type});
             }
         } else {

@@ -225,3 +225,36 @@ fn provide_enum_with_inject_attr_should_provide_the_injected_value() {
     // Then
     assert_eq!(mode, Mode::Safe);
 }
+
+#[test]
+fn inject_factories_with_elided_lifetimes_should_get_values_from_the_provider() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    #[injectable]
+    struct Config(#[inject(5)] u16);
+    #[injectable]
+    struct Wrapper<'a>(&'a Config);
+    fn length(value: &str) -> usize {
+        value.len()
+    }
+    #[injectable]
+    struct Field(#[inject(|config: &Config| config.0)] u16);
+    #[inject(|wrapper: Wrapper<'_>, config: &Config| Self(wrapper.0.0 + config.0))]
+    struct Struct(u16);
+    // `&str` is higher-ranked in `fn(&str)`: the input is the same type as the `#[provide]`.
+    #[injectable]
+    struct FnPointer(#[inject(|f: fn(&str) -> usize| f("abc"))] usize);
+    #[provider]
+    #[provide(&'prov Config, &self.0)]
+    #[provide(fn(&str) -> usize, length)]
+    struct Provider(Config);
+    let provider = Provider(Config(5));
+    // When
+    let values = (
+        provider.provide::<Field>().0,
+        provider.provide::<Struct>().0,
+        provider.provide::<FnPointer>().0,
+    );
+    // Then
+    assert_eq!(values, (5, 10, 3));
+}
