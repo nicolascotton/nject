@@ -296,10 +296,14 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             #family_output
         },
     );
+    // The struct without its exports, which are read: rustc would otherwise resolve each one as a
+    // helper attribute, one level of macro recursion each (the limit is 128 by default).
+    let mut emitted: syn::DeriveInput = (*input).clone();
+    emitted.attrs.retain(|a| !a.path().is_ident("export"));
     let output = quote! {
         #[derive(::nject::ModuleHelperAttr)]
         #[allow(clippy::duplicated_attributes)]
-        #input
+        #emitted
         #generated
     };
     Ok(output.into())

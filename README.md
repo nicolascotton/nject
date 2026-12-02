@@ -352,7 +352,6 @@ fn main() {
 #### Limitations
 1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
 1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last export of the type among its modules (in import order), otherwise the type as an `#[injectable]`.
-1. A module struct takes up to about 120 `#[export(...)]` attributes: beyond that, compilation fails with "recursion limit reached". Raise the limit at the root of the crate declaring the module (ex: `#![recursion_limit = "256"]`).
 
 ### Use generic modules
 ```rust
