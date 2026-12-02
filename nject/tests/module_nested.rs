@@ -63,8 +63,7 @@ mod providers {
 }
 
 // Provider and module declared in the same module – tests the bare/`self`
-// resolution paths. The generated impls repeat `self::LocalModule`, the path under test.
-#[allow(unused_qualifications)]
+// resolution paths.
 mod same_scope {
     use nject::{injectable, module, provider};
 
@@ -88,6 +87,7 @@ mod same_scope {
     pub struct BareProvider(#[import] pub LocalModule);
 
     // `self::…` path.
+    #[allow(unused_qualifications)]
     #[injectable]
     #[provider]
     pub struct SelfProvider(#[import] pub self::LocalModule);

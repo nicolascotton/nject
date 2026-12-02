@@ -1,4 +1,6 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, provided_type};
+use crate::core::{
+    DeriveInput, FactoryExpr, FieldFactoryExpr, error, provided_type, with_lint_attrs,
+};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
@@ -285,14 +287,20 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         }
     };
 
+    let generated = with_lint_attrs(
+        &input,
+        quote! {
+            #(#struct_export_outputs)*
+            #exports_tree_output
+            #(#export_outputs)*
+            #family_output
+        },
+    );
     let output = quote! {
         #[derive(::nject::ModuleHelperAttr)]
         #[allow(clippy::duplicated_attributes)]
         #input
-        #(#struct_export_outputs)*
-        #exports_tree_output
-        #(#export_outputs)*
-        #family_output
+        #generated
     };
     Ok(output.into())
 }

@@ -231,7 +231,7 @@ pub fn item_with_error(
     let error = error.to_compile_error();
     match syn::parse::<DeriveInput>(item) {
         Ok(input) => {
-            let extra = extra(&input);
+            let extra = with_lint_attrs(&input, extra(&input));
             let derive = (!helper.is_empty()).then(|| quote! { #[derive(#helper)] });
             quote! {
                 #derive
@@ -243,6 +243,55 @@ pub fn item_with_error(
         }
         Err(_) => error.into(),
     }
+}
+
+/// The generated `items` of a struct, with its lint attributes: the items repeat its types and
+/// contain the expressions of its attributes, which the struct's lint attributes should cover.
+///
+/// Only `allow`s are added, and `expect`s as `allow`s: the struct's own code fulfills them, where
+/// copies could be left unfulfilled. `warn`, `deny` and `forbid` aren't: they would apply to code
+/// that the user can't change.
+pub fn with_lint_attrs(input: &syn::DeriveInput, items: TokenStream) -> TokenStream {
+    let lint_attrs = input
+        .attrs
+        .iter()
+        .filter_map(|attr| match &attr.meta {
+            syn::Meta::List(list) if list.path.is_ident("allow") => Some(attr.clone()),
+            syn::Meta::List(list) if list.path.is_ident("expect") => {
+                let mut attr = attr.clone();
+                if let syn::Meta::List(list) = &mut attr.meta {
+                    list.path = Ident::new("allow", list.path.span()).into();
+                }
+                Some(attr)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if lint_attrs.is_empty() {
+        return items;
+    }
+    let Ok(mut file) = syn::parse2::<syn::File>(items.clone()) else {
+        return items;
+    };
+    for item in &mut file.items {
+        let attrs = match item {
+            syn::Item::Const(i) => &mut i.attrs,
+            syn::Item::Enum(i) => &mut i.attrs,
+            syn::Item::Fn(i) => &mut i.attrs,
+            syn::Item::Impl(i) => &mut i.attrs,
+            syn::Item::Macro(i) => &mut i.attrs,
+            syn::Item::Mod(i) => &mut i.attrs,
+            syn::Item::Static(i) => &mut i.attrs,
+            syn::Item::Struct(i) => &mut i.attrs,
+            syn::Item::Trait(i) => &mut i.attrs,
+            syn::Item::Type(i) => &mut i.attrs,
+            syn::Item::Union(i) => &mut i.attrs,
+            syn::Item::Use(i) => &mut i.attrs,
+            _ => continue,
+        };
+        attrs.splice(0..0, lint_attrs.iter().cloned());
+    }
+    file.into_token_stream()
 }
 
 /// Parses the arguments of each attribute as `T`, so that invalid attributes are reported as

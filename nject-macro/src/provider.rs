@@ -1,6 +1,6 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, provided_type,
-    type_key::import_key,
+    type_key::import_key, with_lint_attrs,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -148,15 +148,20 @@ pub(crate) fn handle_provider(
 
     // The provider's impl of `Provider` for every type comes with its sources.
     let core_output = gen_provider_core_with(&input, false);
+    let generated = with_lint_attrs(
+        &input,
+        quote! {
+            #core_output
+            #(#import_outputs)*
+            #sources_output
+            #scope_output
+        },
+    );
     let output = quote! {
         #[derive(::nject::ProviderHelperAttr)]
         #input
 
-        #core_output
-        #(#import_outputs)*
-        #sources_output
-
-        #scope_output
+        #generated
     };
     Ok(output.into())
 }
