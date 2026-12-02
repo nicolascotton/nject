@@ -164,7 +164,7 @@ pub trait Import<Module> {
 }
 
 /// For internal purposes only. Should not be used.
-/// Creates the value of the `N`-th type exported on a module struct (see [`Export`]).
+/// Creates the value of the `N`-th type exported on a module struct (from 1).
 ///
 /// `N` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
 /// `u8` exported by a `Module<T>`).
@@ -422,9 +422,9 @@ pub trait ModuleFamily {
 }
 
 /// For internal purposes only. Should not be used.
-/// Like [`Import`], but keyed by the module family: a provider imports at most one module
-/// of a given family, which lets the associated `Module` type determine the module's
-/// generic args.
+/// Like [`Import`], but keyed by the module family: the associated `Module` type determines the
+/// module's generic args. If a provider imports several modules of a family (ex: `Module<u8>` and
+/// `Module<u16>`), it is the last one.
 #[doc(hidden)]
 pub trait ImportFamily<Family> {
     type Module;

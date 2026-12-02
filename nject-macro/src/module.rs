@@ -78,7 +78,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     // Exports aren't merged in the module: providers compare their types. The position `N` (from
-    // 1) of an export is the index of the module's `nject::Export<'prov, N, Provider>` impl.
+    // 1) of an export is the index of the module's `nject::RefInjectable<'prov, N, ..>` impl.
     let struct_export_groups = struct_exports
         .iter()
         .map(|export| ((), vec![export]))
@@ -403,10 +403,10 @@ impl<'ast> Visit<'ast> for ConstrainingParams<'_> {
     }
 
     fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
-        if expr.qself.is_none() {
-            if let Some(ident) = expr.path.get_ident() {
-                self.missing.remove(&ident.to_string());
-            }
+        if expr.qself.is_none()
+            && let Some(ident) = expr.path.get_ident()
+        {
+            self.missing.remove(&ident.to_string());
         }
     }
 }
