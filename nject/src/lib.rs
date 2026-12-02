@@ -25,8 +25,8 @@ pub use core::marker::gca;
 #[cfg(feature = "type-id-iteration")]
 #[doc(hidden)]
 pub use type_id_iteration::{
-    ANY, Bool, ExportTree, Exported, IterateAt, IterateIf, LAST, Leaf, Node, ProvideAt, SAME,
-    last_export, same,
+    ANY, Bool, ExportTree, Exported, IterateAt, IterateIf, LAST, Leaf, Node, ProvideAt,
+    ProvideAttr, SAME, last_export, same,
 };
 
 #[cfg(feature = "macro")]

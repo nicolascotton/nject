@@ -419,6 +419,18 @@ fn export_groups(exports: &[ExportEntry]) -> Vec<(&ExportEntry, usize)> {
 /// logarithm of the number of exports.
 #[cfg(feature = "type-id-iteration")]
 fn export_tree(groups: &[(&ExportEntry, usize)], provider_type: &TokenStream2) -> TokenStream2 {
+    type_tree(
+        &groups
+            .iter()
+            .map(|(entry, _)| entry.ty(provider_type))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The types as an `nject::ExportTree`: balanced `nject::Node`s of `nject::Leaf<Type, Number>`,
+/// numbered from 1 in order. `types` isn't empty.
+#[cfg(feature = "type-id-iteration")]
+pub(crate) fn type_tree(types: &[TokenStream2]) -> TokenStream2 {
     fn tree(leaves: &[TokenStream2]) -> TokenStream2 {
         match leaves {
             [leaf] => leaf.clone(),
@@ -429,11 +441,10 @@ fn export_tree(groups: &[(&ExportEntry, usize)], provider_type: &TokenStream2) -
             }
         }
     }
-    let leaves = groups
+    let leaves = types
         .iter()
         .enumerate()
-        .map(|(i, (entry, _))| {
-            let ty = entry.ty(provider_type);
+        .map(|(i, ty)| {
             let number = proc_macro2::Literal::usize_unsuffixed(i + 1);
             quote! { ::nject::Leaf<#ty, #number> }
         })
@@ -441,8 +452,9 @@ fn export_tree(groups: &[(&ExportEntry, usize)], provider_type: &TokenStream2) -
     tree(&leaves)
 }
 
-/// The `Provider` impl of the `type-id-iteration` feature: one impl for every type `Njecty`,
-/// injectables included, rather than one per type name exported by the modules.
+/// With the `type-id-iteration` feature, how a provider gets the types that none of its
+/// `#[provide]`s give (`nject::ProvideAttr<'prov, Njecty, 0>`, used by its `Provider` impl for
+/// every type): from the exports of its modules, or as injectables.
 ///
 /// `nject::LAST` gives the number of the last export whose type is `Njecty` (compared at compile
 /// time), or `0` if none. It selects the provider's `nject::ProvideAt` impl: the export's value,
@@ -473,8 +485,8 @@ fn gen_type_id_provider_impl(
     // Without exports, nothing to compare: the impl doesn't need the `gca` features.
     if groups.is_empty() {
         return injectable_impl(
-            quote! { ::nject::Provider<'prov, Njecty> },
-            quote! { provide },
+            quote! { ::nject::ProvideAttr<'prov, Njecty, 0> },
+            quote! { provide_attr },
         );
     }
     let export_impls = groups.iter().enumerate().map(|(i, (entry, _))| {
@@ -504,14 +516,14 @@ fn gen_type_id_provider_impl(
         #fallback
         #(#export_impls)*
 
-        impl<'prov, #impl_generics Njecty> ::nject::Provider<'prov, Njecty> for #provider_type
+        impl<'prov, #impl_generics Njecty> ::nject::ProvideAttr<'prov, Njecty, 0> for #provider_type
             where
                 Self: 'prov,
                 #where_clause
                 Self: ::nject::ProvideAt<'prov, Njecty, #last>,
         {
             #[inline]
-            fn provide(&'prov self) -> Njecty {
+            fn provide_attr(&'prov self) -> Njecty {
                 <Self as ::nject::ProvideAt<'prov, Njecty, #last>>::provide_at(self)
             }
         }
