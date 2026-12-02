@@ -256,6 +256,7 @@ pub trait Iterable<'prov, T> {
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
 /// created.
+#[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Iter<'prov, P, T> {
     provider: &'prov P,
     front: usize,
