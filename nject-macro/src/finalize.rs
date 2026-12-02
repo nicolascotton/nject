@@ -183,6 +183,7 @@ impl Parse for FinalizeInput {
     }
 }
 
+#[cfg_attr(feature = "type-id-iteration", allow(dead_code))]
 fn gen_provider_impl(
     entry: &ExportEntry,
     provider_generics: &TokenStream2,
@@ -210,6 +211,7 @@ fn gen_provider_impl(
     }
 }
 
+#[cfg_attr(feature = "type-id-iteration", allow(dead_code))]
 fn gen_iter_match_arms(
     entries: &[&(usize, &ExportEntry)],
     ty: &TokenStream2,
@@ -254,6 +256,7 @@ fn gen_iter_match_arms(
         .collect()
 }
 
+#[cfg_attr(feature = "type-id-iteration", allow(dead_code))]
 fn gen_iterable_impl(
     entries: &[&(usize, &ExportEntry)],
     ty: &TokenStream2,
@@ -297,6 +300,219 @@ fn gen_iterable_impl(
                     #(#iter_match_arms_with_subindex)*
                     _ => return ::core::option::Option::None,
                 })
+            }
+        }
+    }
+}
+
+/// The `Iterable` impl of the `type-id-iteration` feature: one impl for every type `NjectT`, rather
+/// than one per group of exports with the same type name (see `nject::IterateIf`).
+///
+/// Each export (the `nject::Export` index `N` of a module) is compared with `NjectT` at compile
+/// time (`nject::SAME`), in its own `nject::IterateAt` impl: its bound selects whether it is
+/// iterated, and requires its type to be exactly `NjectT` if it is. The `Iterable` impl only
+/// requires the `IterateAt` impl of each export, by number: bounds comparing types, one per export
+/// on the same impl, make the compile time grow much faster with the number of exports.
+#[cfg(feature = "type-id-iteration")]
+fn gen_type_id_iterable_impl(
+    exports: &[ExportEntry],
+    provider_generics: &TokenStream2,
+    provider_type: &TokenStream2,
+    where_clause: &TokenStream2,
+    fields_prefix: &TokenStream2,
+) -> TokenStream2 {
+    let groups = export_groups(exports);
+    if groups.is_empty() {
+        return quote! {};
+    }
+    let where_clause = with_trailing_comma(where_clause);
+    let impl_generics = with_trailing_comma(provider_generics);
+    let numbers = (1..=groups.len())
+        .map(proc_macro2::Literal::usize_unsuffixed)
+        .collect::<Vec<_>>();
+    let tree = export_tree(&groups, provider_type);
+    let iterate_at_impls = groups.iter().zip(&numbers).map(|((entry, count), number)| {
+        let ty = entry.ty(provider_type);
+        let module = &entry.module;
+        let index = &entry.index;
+        let field = &entry.field;
+        let bool_ty = quote! { ::nject::Bool<::nject::gca!(::nject::SAME::<NjectT, #ty>)> };
+        let iterate_if = quote! {
+            ::nject::IterateIf<'prov, #module, #index, #ty, #provider_type, NjectT>
+        };
+        quote! {
+            impl<'prov, #impl_generics NjectT> ::nject::IterateAt<'prov, NjectT, #number> for #provider_type
+                where
+                    Self: 'prov,
+                    #where_clause
+                    #bool_ty: #iterate_if,
+            {
+                const COUNT: usize = ::nject::same::<NjectT, #ty>() as usize * #count;
+
+                #[inline]
+                fn nth_at(&'prov self, index: usize) -> ::core::option::Option<NjectT> {
+                    <#bool_ty as #iterate_if>::nth(&self.#fields_prefix #field, self, index)
+                }
+            }
+        }
+    });
+    let nth_arms = numbers.iter().map(|number| {
+        quote! {
+            let count = <Self as ::nject::IterateAt<'prov, NjectT, #number>>::COUNT;
+            if index < count {
+                return <Self as ::nject::IterateAt<'prov, NjectT, #number>>::nth_at(self, index);
+            }
+            index -= count;
+        }
+    });
+
+    quote! {
+        #(#iterate_at_impls)*
+
+        impl<'prov, #impl_generics NjectT> ::nject::Iterable<'prov, NjectT> for #provider_type
+            where
+                Self: 'prov,
+                #where_clause
+                #(Self: ::nject::IterateAt<'prov, NjectT, #numbers>,)*
+                ::nject::Bool<::nject::gca!(::nject::ANY::<NjectT, #tree>)>: ::nject::Exported<#provider_type, NjectT>,
+        {
+            type Iter = ::nject::Iter<'prov, Self, NjectT>;
+
+            #[inline]
+            fn iter(&'prov self) -> Self::Iter {
+                ::nject::Iter::new(self)
+            }
+
+            const LEN: usize = 0 #(+ <Self as ::nject::IterateAt<'prov, NjectT, #numbers>>::COUNT)*;
+
+            #[inline]
+            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<NjectT> {
+                let mut index = index;
+                #(#nth_arms)*
+                let _ = index;
+                ::core::option::Option::None
+            }
+        }
+    }
+}
+
+/// (entry, number of values) of each group of exports of the modules (an `nject::Export` index of
+/// a module), in import order. With `type-id-iteration`, each export is its own group.
+#[cfg(feature = "type-id-iteration")]
+fn export_groups(exports: &[ExportEntry]) -> Vec<(&ExportEntry, usize)> {
+    let mut groups: Vec<(&ExportEntry, usize)> = Vec::new();
+    for entry in exports {
+        let key = (entry.field.to_string(), entry.index.to_string());
+        match groups
+            .iter_mut()
+            .find(|(e, _)| (e.field.to_string(), e.index.to_string()) == key)
+        {
+            Some((_, count)) => *count += 1,
+            None => groups.push((entry, 1)),
+        }
+    }
+    groups
+}
+
+/// The exports of a provider as an `nject::ExportTree`: balanced `nject::Node`s of
+/// `nject::Leaf<Type, Number>`, numbered from 1 in import order. Its depth grows with the
+/// logarithm of the number of exports.
+#[cfg(feature = "type-id-iteration")]
+fn export_tree(groups: &[(&ExportEntry, usize)], provider_type: &TokenStream2) -> TokenStream2 {
+    fn tree(leaves: &[TokenStream2]) -> TokenStream2 {
+        match leaves {
+            [leaf] => leaf.clone(),
+            _ => {
+                let (left, right) = leaves.split_at(leaves.len() / 2);
+                let (left, right) = (tree(left), tree(right));
+                quote! { ::nject::Node<#left, #right> }
+            }
+        }
+    }
+    let leaves = groups
+        .iter()
+        .enumerate()
+        .map(|(i, (entry, _))| {
+            let ty = entry.ty(provider_type);
+            let number = proc_macro2::Literal::usize_unsuffixed(i + 1);
+            quote! { ::nject::Leaf<#ty, #number> }
+        })
+        .collect::<Vec<_>>();
+    tree(&leaves)
+}
+
+/// The `Provider` impl of the `type-id-iteration` feature: one impl for every type `Njecty`,
+/// injectables included, rather than one per type name exported by the modules.
+///
+/// `nject::LAST` gives the number of the last export whose type is `Njecty` (compared at compile
+/// time), or `0` if none. It selects the provider's `nject::ProvideAt` impl: the export's value,
+/// only implemented for its exact type (lifetimes included), or `Njecty` as an injectable.
+#[cfg(feature = "type-id-iteration")]
+fn gen_type_id_provider_impl(
+    exports: &[ExportEntry],
+    provider_generics: &TokenStream2,
+    provider_type: &TokenStream2,
+    where_clause: &TokenStream2,
+    fields_prefix: &TokenStream2,
+) -> TokenStream2 {
+    let groups = export_groups(exports);
+    let where_clause = with_trailing_comma(where_clause);
+    let impl_generics = with_trailing_comma(provider_generics);
+    let injectable_impl = |trait_ref: TokenStream2, method: TokenStream2| {
+        quote! {
+            impl<'prov, #impl_generics Njecty> #trait_ref for #provider_type
+                where Njecty: ::nject::Injectable<'prov, #provider_type>, #where_clause
+            {
+                #[inline]
+                fn #method(&'prov self) -> Njecty {
+                    <Njecty as ::nject::Injectable<'prov, #provider_type>>::inject(self)
+                }
+            }
+        }
+    };
+    // Without exports, nothing to compare: the impl doesn't need the `gca` features.
+    if groups.is_empty() {
+        return injectable_impl(
+            quote! { ::nject::Provider<'prov, Njecty> },
+            quote! { provide },
+        );
+    }
+    let export_impls = groups.iter().enumerate().map(|(i, (entry, _))| {
+        let number = proc_macro2::Literal::usize_unsuffixed(i + 1);
+        let ty = entry.ty(provider_type);
+        let module = &entry.module;
+        let index = &entry.index;
+        let field = &entry.field;
+        quote! {
+            impl<'prov, #impl_generics> ::nject::ProvideAt<'prov, #ty, #number> for #provider_type
+                where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #index, #ty, #provider_type>
+            {
+                #[inline]
+                fn provide_at(&'prov self) -> #ty {
+                    ::nject::RefInjectable::<#index, #ty, Self>::inject(&self.#fields_prefix #field, self)
+                }
+            }
+        }
+    });
+    let tree = export_tree(&groups, provider_type);
+    let last = quote! { ::nject::gca!(::nject::LAST::<Njecty, #tree>) };
+    let fallback = injectable_impl(
+        quote! { ::nject::ProvideAt<'prov, Njecty, 0> },
+        quote! { provide_at },
+    );
+    quote! {
+        #fallback
+        #(#export_impls)*
+
+        impl<'prov, #impl_generics Njecty> ::nject::Provider<'prov, Njecty> for #provider_type
+            where
+                Self: 'prov,
+                #where_clause
+                Self: ::nject::ProvideAt<'prov, Njecty, #last>,
+        {
+            #[inline]
+            fn provide(&'prov self) -> Njecty {
+                <Self as ::nject::ProvideAt<'prov, Njecty, #last>>::provide_at(self)
             }
         }
     }
@@ -391,6 +607,28 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
         fields_prefix,
     )];
 
+    // With `type-id-iteration`, the exports aren't grouped by name: the provider compares their
+    // types (one `Provider` and one `Iterable` impl for every type).
+    #[cfg(feature = "type-id-iteration")]
+    {
+        let _ = &grouped;
+        outputs.push(gen_type_id_provider_impl(
+            &input.exports,
+            provider_generics,
+            provider_type,
+            where_clause,
+            fields_prefix,
+        ));
+        outputs.push(gen_type_id_iterable_impl(
+            &input.exports,
+            provider_generics,
+            provider_type,
+            where_clause,
+            fields_prefix,
+        ));
+    }
+
+    #[cfg(not(feature = "type-id-iteration"))]
     for (_, entries) in &grouped {
         let (_, first_entry) = entries.first().unwrap();
         let (_, last_entry) = entries.last().unwrap();

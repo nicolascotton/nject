@@ -1,3 +1,8 @@
+#![cfg_attr(
+    feature = "type-id-iteration",
+    feature(gca_min_const_items, gca_const_items),
+    allow(incomplete_features)
+)]
 use nject::{inject, injectable, provider};
 mod common;
 pub use common::*;

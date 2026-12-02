@@ -85,26 +85,32 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     } else {
         quote! { #ident<#(#generic_keys),*> }
     };
+    // With `type-id-iteration`, exports aren't grouped by name: the provider compares their types.
+    // Each export is its own group.
+    let group_keys = struct_exports
+        .iter()
+        .enumerate()
+        .map(|(i, export)| match cfg!(feature = "type-id-iteration") {
+            true => i.to_string(),
+            false => module_type_key(&export_type(export), &generic_params, &self_ty),
+        })
+        .collect::<Vec<_>>();
     let mut struct_export_groups: Vec<(String, Vec<&ExportStructInput>)> = Vec::new();
-    for export in &struct_exports {
-        let ty = export_type(export);
-        let key = module_type_key(&ty, &generic_params, &self_ty);
-        match struct_export_groups.iter_mut().find(|(k, _)| *k == key) {
+    for (export, key) in struct_exports.iter().zip(&group_keys) {
+        match struct_export_groups.iter_mut().find(|(k, _)| k == key) {
             Some((_, group)) => group.push(export),
-            None => struct_export_groups.push((key, vec![export])),
+            None => struct_export_groups.push((key.clone(), vec![export])),
         }
     }
     // (export index, group's first written type) for each struct export, in declaration order.
     // Using the group's first type guarantees exports already merged in this module keep identical
     // keys at the provider (ex: `&'prov Self` and `&'prov Module` imported through a `use` alias).
-    let struct_type_exports = struct_exports
+    let struct_type_exports = group_keys
         .iter()
-        .map(|e| {
-            let ty = export_type(e);
-            let key = module_type_key(&ty, &generic_params, &self_ty);
+        .map(|key| {
             let index = struct_export_groups
                 .iter()
-                .position(|(k, _)| *k == key)
+                .position(|(k, _)| k == key)
                 .unwrap();
             let group_ty = export_type(struct_export_groups[index].1[0]);
             (index, group_ty)
