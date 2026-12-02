@@ -252,3 +252,124 @@ fn scope_of_a_provider_with_lifetimes_and_type_params_should_provide_and_iterate
     assert_eq!(provided, 9);
     assert_eq!(iterated, vec![5, 9]);
 }
+
+#[test]
+fn provide_attr_should_win_over_an_export_of_the_same_type() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct Module;
+    #[injectable]
+    #[provider]
+    #[provide(u8, 2)]
+    struct Provider(#[import] Module);
+    let provider: Provider = init!();
+    // When
+    let provided = provider.provide::<u8>();
+    let iterated = provider.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(provided, 2);
+    assert_eq!(iterated, vec![1]);
+}
+
+#[test]
+fn provide_attr_should_win_over_an_injectable_type() {
+    // Given
+    #[injectable]
+    #[derive(Debug, PartialEq)]
+    struct Value(#[inject(1)] u8);
+    #[provider]
+    #[provide(Value, Value(2))]
+    struct Provider;
+    // When
+    let provided = Provider.provide::<Value>();
+    // Then
+    assert_eq!(provided, Value(2));
+}
+
+#[test]
+fn last_provide_attr_of_a_type_should_win() {
+    // Given
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(u8, 2)]
+    struct Provider;
+    // When
+    let provided = Provider.provide::<u8>();
+    // Then
+    assert_eq!(provided, 2);
+}
+
+#[test]
+fn generic_field_should_be_provided_as_is() {
+    // Given
+    trait Greeter {
+        fn greet(&self) -> &'static str;
+    }
+    struct Hello;
+    impl Greeter for Hello {
+        fn greet(&self) -> &'static str {
+            "hello"
+        }
+    }
+    #[injectable]
+    #[module]
+    #[export(u8, 3)]
+    struct Module;
+    #[provider]
+    struct Provider<T>(#[provide] T, #[import] Module);
+    let provider = Provider(Hello, Module);
+    // When
+    let greeter = provider.provide::<&Hello>();
+    let exported = provider.provide::<u8>();
+    let numbers = Provider(7u8, Module);
+    // Then
+    assert_eq!(greeter.greet(), "hello");
+    assert_eq!(exported, 3);
+    assert_eq!(*numbers.provide::<&u8>(), 7);
+    assert_eq!(numbers.provide::<u8>(), 3);
+}
+
+#[test]
+fn scope_field_should_win_over_its_provider_provide_attr() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    struct Value(u8);
+    #[provider]
+    #[provide(u8, 1)]
+    #[scope(#[arg] u8)]
+    struct Provider(#[provide] Value);
+    let provider = Provider(Value(5));
+    let scope = provider.scope(2);
+    // When
+    let from_provider = provider.provide::<u8>();
+    let from_scope = scope.provide::<&u8>();
+    let value = scope.provide::<&Value>();
+    let scope_itself = scope.provide::<&ProviderScope>();
+    // Then
+    assert_eq!(from_provider, 1);
+    assert_eq!(*from_scope, 2);
+    assert_eq!(value, &Value(5));
+    assert_eq!(*scope_itself.provide::<&u8>(), 2);
+}
+
+#[test]
+fn generic_provider_with_generic_provide_attr_should_use_factories_and_scopes() {
+    // Given
+    #[injectable]
+    struct Dep;
+    struct Built(u8);
+    #[provider]
+    #[provide(Built, |dep: Dep| { let _ = dep; Built(4) })]
+    #[scope(Dep)]
+    struct Provider<T>(#[provide] core::marker::PhantomData<T>);
+    let provider = Provider::<u8>(core::marker::PhantomData);
+    // When
+    let built = provider.provide::<Built>();
+    let scope = provider.scope();
+    let _: &Dep = scope.provide();
+    let _: &core::marker::PhantomData<u8> = scope.provide();
+    // Then
+    assert_eq!(built.0, 4);
+}

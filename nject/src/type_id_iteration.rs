@@ -12,10 +12,16 @@
 //!   the provider's, and no value is cast.
 //! - `Bool<false>`: the export is skipped.
 //!
-//! A provider also implements [`crate::Provider`] once, for every type `T`: [`LAST`] gives the
-//! number of the last export of type `T` among the provider's exports ([`ExportTree`], `0` if
-//! none), and selects the provider's [`ProvideAt`] impl: the export's value (exactly `T`, lifetimes
-//! included), or `T` as an injectable.
+//! A provider also implements [`crate::Provider`] once, for every type `T`, in two steps:
+//! - [`LAST`] gives the number of the last `#[provide]` of type `T` among the provider's
+//!   ([`ExportTree`], `0` if none), and selects the provider's [`ProvideAttr`] impl: the
+//!   `#[provide]`'s value (exactly `T`, lifetimes included), or for `0` the next step.
+//! - [`LAST`] gives the number of the last export of type `T` among the provider's exports, and
+//!   selects the provider's [`ProvideAt`] impl: the export's value (exactly `T`, lifetimes
+//!   included), or `T` as an injectable.
+//!
+//! A `#[provide]` thus wins over exports and injectables, and the last export or `#[provide]` of a
+//! type wins over the others.
 
 use crate::{Injectable, Provider, RefIterable};
 use core::marker::PhantomData;
@@ -158,6 +164,22 @@ impl<P, T> Exported<P, T> for Bool<true> {}
 pub trait ProvideAt<'prov, T, const N: usize> {
     /// The value.
     fn provide_at(&'prov self) -> T;
+}
+
+/// For internal purposes only. Should not be used.
+/// Provides `T` from the `#[provide]` number `N` (from 1) of a provider, or for `0` (no
+/// `#[provide]` gives `T`) from the exports of its imported modules or as an injectable.
+/// Implemented by `#[provider]` (`N > 0`) and its imports (`0`): its `Provider` impl selects the
+/// last `#[provide]` of type `T` with [`LAST`].
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide `{T}`",
+    label = "`{T}` is not provided by `{Self}`",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
+)]
+pub trait ProvideAttr<'prov, T, const N: usize> {
+    /// The value.
+    fn provide_attr(&'prov self) -> T;
 }
 
 /// A provider as a `dyn Provider` of the types it provides. Without `type-id-iteration`, each
