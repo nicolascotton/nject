@@ -23,8 +23,9 @@
 //! A `#[provide]` thus wins over exports and injectables, and the last export or `#[provide]` of a
 //! type wins over the others.
 
-use crate::{Injectable, Provider, RefIterable};
+use crate::{Injectable, Provider, RefInjectable, RefIterable};
 use core::marker::PhantomData;
+use core::marker::gca;
 
 /// For internal purposes only. Should not be used.
 /// Whether `A` and `B` are the same type, at compile time, ignoring lifetimes.
@@ -75,6 +76,152 @@ impl<T, V, const N: usize> ExportTree<T> for Leaf<V, N> {
 impl<T, L: ExportTree<T>, R: ExportTree<T>> ExportTree<T> for Node<L, R> {
     const LAST: usize = last_export(L::LAST, R::LAST);
     const ANY: bool = L::ANY | R::ANY;
+}
+
+/// For internal purposes only. Should not be used.
+/// An [`ExportTree`] without exports.
+#[doc(hidden)]
+pub struct Empty;
+
+impl<T> ExportTree<T> for Empty {
+    const LAST: usize = 0;
+    const ANY: bool = false;
+}
+
+/// For internal purposes only. Should not be used.
+/// The imported module number `N` (from 1) of a provider, whose exports are the tree `E`, in the
+/// provider's [`ExportTree`] of modules: [`ExportTree::LAST`] is `N` if one of its exports is of
+/// type `T`.
+#[doc(hidden)]
+pub struct ModuleLeaf<E, const N: usize>(PhantomData<fn() -> E>);
+
+impl<T, E: ExportTree<T>, const N: usize> ExportTree<T> for ModuleLeaf<E, N> {
+    const LAST: usize = if E::ANY { N } else { 0 };
+    const ANY: bool = E::ANY;
+}
+
+/// For internal purposes only. Should not be used.
+/// The exports (`#[export]` on the struct) of a module imported by the provider `P`: an
+/// [`ExportTree`] of [`Leaf`]s whose number is the export's index in [`crate::RefInjectable`] and
+/// [`crate::RefIterable`] (from 1), or [`Empty`]. Implemented by `#[module]`: a provider gets the
+/// exports of its modules through it, without the modules' macros.
+#[doc(hidden)]
+pub trait ModuleExports<'prov, P> {
+    /// The tree of exports.
+    type Tree;
+}
+
+/// For internal purposes only. Should not be used.
+/// The families ([`crate::ModuleFamily`]) of the modules imported by a provider: an
+/// [`ExportTree`] of [`Leaf`]s numbered like its [`ImportAt`] impls. Implemented by `#[provider]`.
+#[doc(hidden)]
+pub trait Imports {
+    /// The tree of families.
+    type Families;
+}
+
+/// For internal purposes only. Should not be used.
+/// The imported module number `N` (from 1) of a provider. Implemented by `#[provider]`.
+#[doc(hidden)]
+pub trait ImportAt<const N: usize> {
+    /// The module.
+    type Module;
+    /// The provider's module.
+    fn reference(&self) -> &Self::Module;
+}
+
+/// A provider's module of the family `F`: the last one it imports. One impl for every provider,
+/// rather than one per imported module: impls keyed by the family of a module defined in another
+/// crate (`ImportFamily<<Module as ModuleFamily>::Family>`) would conflict.
+impl<P, F> crate::ImportFamily<F> for P
+where
+    P: Imports,
+    <P as Imports>::Families: ExportTree<F>,
+    P: ImportAt<{ gca!(LAST::<F, <P as Imports>::Families>) }>,
+{
+    type Module = <P as ImportAt<{ gca!(LAST::<F, <P as Imports>::Families>) }>>::Module;
+
+    #[inline]
+    fn reference(&self) -> &Self::Module {
+        <P as ImportAt<{ gca!(LAST::<F, <P as Imports>::Families>) }>>::reference(self)
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// The value of the last export of type `T` of a module imported by `P`.
+#[doc(hidden)]
+pub trait ModuleProvide<'prov, T, P> {
+    /// The value.
+    fn module_provide(&'prov self, provider: &'prov P) -> T;
+}
+
+impl<'prov, M, P, T> ModuleProvide<'prov, T, P> for M
+where
+    M: ModuleExports<'prov, P>,
+    <M as ModuleExports<'prov, P>>::Tree: ExportTree<T>,
+    M: RefInjectable<'prov, { gca!(LAST::<T, <M as ModuleExports<'prov, P>>::Tree>) }, T, P>,
+{
+    #[inline]
+    fn module_provide(&'prov self, provider: &'prov P) -> T {
+        <M as RefInjectable<
+            'prov,
+            { gca!(LAST::<T, <M as ModuleExports<'prov, P>>::Tree>) },
+            T,
+            P,
+        >>::inject(self, provider)
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// The values of type `T` among the exports of a module `M` imported by `P`, implemented by the
+/// module's [`ModuleExports::Tree`]: each [`Leaf`] compares its type with `T` ([`SAME`]) and
+/// selects an [`IterateIf`] impl.
+#[doc(hidden)]
+pub trait IterateTree<'prov, T, M, P> {
+    /// The number of values of type `T`.
+    const COUNT: usize;
+    /// The value at `index` (`index < COUNT`).
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+}
+
+impl<'prov, T, M, P> IterateTree<'prov, T, M, P> for Empty {
+    const COUNT: usize = 0;
+
+    #[inline]
+    fn nth(_: &'prov M, _: &'prov P, _: usize) -> Option<T> {
+        None
+    }
+}
+
+impl<'prov, T, M, P, V, const N: usize> IterateTree<'prov, T, M, P> for Leaf<V, N>
+where
+    Bool<{ gca!(SAME::<T, V>) }>: IterateIf<'prov, M, N, V, P, T>,
+{
+    const COUNT: usize = same::<T, V>() as usize;
+
+    #[inline]
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
+        <Bool<{ gca!(SAME::<T, V>) }> as IterateIf<'prov, M, N, V, P, T>>::nth(
+            module, provider, index,
+        )
+    }
+}
+
+impl<'prov, T, M, P, L, R> IterateTree<'prov, T, M, P> for Node<L, R>
+where
+    L: IterateTree<'prov, T, M, P>,
+    R: IterateTree<'prov, T, M, P>,
+{
+    const COUNT: usize = L::COUNT + R::COUNT;
+
+    #[inline]
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
+        if index < L::COUNT {
+            L::nth(module, provider, index)
+        } else {
+            R::nth(module, provider, index - L::COUNT)
+        }
+    }
 }
 
 /// For internal purposes only. Should not be used.

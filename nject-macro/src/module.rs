@@ -113,7 +113,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 .position(|(k, _)| k == key)
                 .unwrap();
             let group_ty = export_type(struct_export_groups[index].1[0]);
-            (index, group_ty)
+            (index + EXPORT_INDEX_START, group_ty)
         })
         .collect::<Vec<_>>();
 
@@ -159,7 +159,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).
-            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
+            let export_index = proc_macro2::Literal::usize_unsuffixed(export_index + EXPORT_INDEX_START);
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
                     where
@@ -338,6 +338,44 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                 type Family = #family_ident;
             }
         }
+    } else if cfg!(feature = "type-id-iteration") {
+        // Each module is a family: providers implement `nject::ImportFamily` for every module they
+        // import, without knowing whether it needs a family.
+        quote! {
+            impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>
+                where #where_predicates
+            {
+                type Family = Self;
+            }
+        }
+    } else {
+        quote! {}
+    };
+
+    // With `type-id-iteration`, the provider gets the struct exports through their tree.
+    let exports_tree_output = if cfg!(feature = "type-id-iteration") {
+        let tree = match struct_type_exports.is_empty() {
+            true => quote! { ::nject::Empty },
+            false => export_tree(
+                &struct_type_exports
+                    .iter()
+                    .map(|(index, ty)| {
+                        let index = proc_macro2::Literal::usize_unsuffixed(*index);
+                        quote! { ::nject::Leaf<#ty, #index> }
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        quote! {
+            impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+                where
+                    #(#lifetime_keys: 'prov,)*
+                    #(#export_type_params: 'prov,)*
+                    #where_predicates
+            {
+                type Tree = #tree;
+            }
+        }
     } else {
         quote! {}
     };
@@ -350,11 +388,30 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         #[allow(clippy::duplicated_attributes)]
         #input
         #(#struct_export_outputs)*
+        #exports_tree_output
         #(#export_outputs)*
         #family_output
         #module_macro_output
     };
     Ok(output.into())
+}
+
+/// The index of the first group of struct exports, in `nject::Export`, `nject::RefInjectable` and
+/// `nject::RefIterable`. With `type-id-iteration`, from 1: the number of an `nject::Leaf` of the
+/// module's `nject::ModuleExports` tree, where `0` means "no export".
+const EXPORT_INDEX_START: usize = cfg!(feature = "type-id-iteration") as usize;
+
+/// Balanced `nject::Node`s of the leaves (not empty): the depth of the type comparisons grows with
+/// the logarithm of the number of exports.
+pub(crate) fn export_tree(leaves: &[TokenStream2]) -> TokenStream2 {
+    match leaves {
+        [leaf] => leaf.clone(),
+        _ => {
+            let (left, right) = leaves.split_at(leaves.len() / 2);
+            let (left, right) = (export_tree(left), export_tree(right));
+            quote! { ::nject::Node<#left, #right> }
+        }
+    }
 }
 
 /// The value of an export, as the type of its group. Exports spelled differently than their
