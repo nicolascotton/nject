@@ -373,3 +373,276 @@ fn generic_provider_with_generic_provide_attr_should_use_factories_and_scopes() 
     // Then
     assert_eq!(built.0, 4);
 }
+
+#[test]
+fn module_imported_through_a_type_alias_should_be_provided_and_iterated() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    #[export(u8, 2)]
+    struct Module;
+    type Alias = Module;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] Alias);
+    let provider = Provider(Module);
+    // When
+    let provided = provider.provide::<u8>();
+    let iterated = provider.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(provided, 2);
+    assert_eq!(iterated, vec![1, 2]);
+}
+
+#[test]
+fn generic_module_with_field_exports_imported_through_a_type_alias_should_be_provided() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    struct Dep(u8);
+    #[module]
+    struct Module<T> {
+        #[export]
+        dep: Dep,
+        _value: T,
+    }
+    type Alias = Module<String>;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] Alias);
+    let provider = Provider(Module {
+        dep: Dep(3),
+        _value: String::new(),
+    });
+    // When
+    let dep = provider.provide::<&Dep>();
+    // Then
+    assert_eq!(dep, &Dep(3));
+}
+
+#[test]
+fn provider_importing_more_than_128_modules_should_provide_and_iterate_them() {
+    // Given
+    macro_rules! modules {
+        ($($name:ident = $value:literal),*) => {
+            $(
+                #[injectable]
+                #[module]
+                #[export(u16, $value)]
+                struct $name;
+            )*
+            #[injectable]
+            #[provider]
+            struct Provider($(#[import] $name),*);
+            let provider = Provider($($name),*);
+            // When
+            let provided = provider.provide::<u16>();
+            let iterated = provider.iter::<u16>().collect::<Vec<_>>();
+            // Then
+            assert_eq!(provided, 199);
+            assert_eq!(iterated, (0..200).collect::<Vec<u16>>());
+        };
+    }
+    modules!(
+        M0 = 0,
+        M1 = 1,
+        M2 = 2,
+        M3 = 3,
+        M4 = 4,
+        M5 = 5,
+        M6 = 6,
+        M7 = 7,
+        M8 = 8,
+        M9 = 9,
+        M10 = 10,
+        M11 = 11,
+        M12 = 12,
+        M13 = 13,
+        M14 = 14,
+        M15 = 15,
+        M16 = 16,
+        M17 = 17,
+        M18 = 18,
+        M19 = 19,
+        M20 = 20,
+        M21 = 21,
+        M22 = 22,
+        M23 = 23,
+        M24 = 24,
+        M25 = 25,
+        M26 = 26,
+        M27 = 27,
+        M28 = 28,
+        M29 = 29,
+        M30 = 30,
+        M31 = 31,
+        M32 = 32,
+        M33 = 33,
+        M34 = 34,
+        M35 = 35,
+        M36 = 36,
+        M37 = 37,
+        M38 = 38,
+        M39 = 39,
+        M40 = 40,
+        M41 = 41,
+        M42 = 42,
+        M43 = 43,
+        M44 = 44,
+        M45 = 45,
+        M46 = 46,
+        M47 = 47,
+        M48 = 48,
+        M49 = 49,
+        M50 = 50,
+        M51 = 51,
+        M52 = 52,
+        M53 = 53,
+        M54 = 54,
+        M55 = 55,
+        M56 = 56,
+        M57 = 57,
+        M58 = 58,
+        M59 = 59,
+        M60 = 60,
+        M61 = 61,
+        M62 = 62,
+        M63 = 63,
+        M64 = 64,
+        M65 = 65,
+        M66 = 66,
+        M67 = 67,
+        M68 = 68,
+        M69 = 69,
+        M70 = 70,
+        M71 = 71,
+        M72 = 72,
+        M73 = 73,
+        M74 = 74,
+        M75 = 75,
+        M76 = 76,
+        M77 = 77,
+        M78 = 78,
+        M79 = 79,
+        M80 = 80,
+        M81 = 81,
+        M82 = 82,
+        M83 = 83,
+        M84 = 84,
+        M85 = 85,
+        M86 = 86,
+        M87 = 87,
+        M88 = 88,
+        M89 = 89,
+        M90 = 90,
+        M91 = 91,
+        M92 = 92,
+        M93 = 93,
+        M94 = 94,
+        M95 = 95,
+        M96 = 96,
+        M97 = 97,
+        M98 = 98,
+        M99 = 99,
+        M100 = 100,
+        M101 = 101,
+        M102 = 102,
+        M103 = 103,
+        M104 = 104,
+        M105 = 105,
+        M106 = 106,
+        M107 = 107,
+        M108 = 108,
+        M109 = 109,
+        M110 = 110,
+        M111 = 111,
+        M112 = 112,
+        M113 = 113,
+        M114 = 114,
+        M115 = 115,
+        M116 = 116,
+        M117 = 117,
+        M118 = 118,
+        M119 = 119,
+        M120 = 120,
+        M121 = 121,
+        M122 = 122,
+        M123 = 123,
+        M124 = 124,
+        M125 = 125,
+        M126 = 126,
+        M127 = 127,
+        M128 = 128,
+        M129 = 129,
+        M130 = 130,
+        M131 = 131,
+        M132 = 132,
+        M133 = 133,
+        M134 = 134,
+        M135 = 135,
+        M136 = 136,
+        M137 = 137,
+        M138 = 138,
+        M139 = 139,
+        M140 = 140,
+        M141 = 141,
+        M142 = 142,
+        M143 = 143,
+        M144 = 144,
+        M145 = 145,
+        M146 = 146,
+        M147 = 147,
+        M148 = 148,
+        M149 = 149,
+        M150 = 150,
+        M151 = 151,
+        M152 = 152,
+        M153 = 153,
+        M154 = 154,
+        M155 = 155,
+        M156 = 156,
+        M157 = 157,
+        M158 = 158,
+        M159 = 159,
+        M160 = 160,
+        M161 = 161,
+        M162 = 162,
+        M163 = 163,
+        M164 = 164,
+        M165 = 165,
+        M166 = 166,
+        M167 = 167,
+        M168 = 168,
+        M169 = 169,
+        M170 = 170,
+        M171 = 171,
+        M172 = 172,
+        M173 = 173,
+        M174 = 174,
+        M175 = 175,
+        M176 = 176,
+        M177 = 177,
+        M178 = 178,
+        M179 = 179,
+        M180 = 180,
+        M181 = 181,
+        M182 = 182,
+        M183 = 183,
+        M184 = 184,
+        M185 = 185,
+        M186 = 186,
+        M187 = 187,
+        M188 = 188,
+        M189 = 189,
+        M190 = 190,
+        M191 = 191,
+        M192 = 192,
+        M193 = 193,
+        M194 = 194,
+        M195 = 195,
+        M196 = 196,
+        M197 = 197,
+        M198 = 198,
+        M199 = 199
+    );
+}

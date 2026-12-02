@@ -267,7 +267,8 @@ fn gen_imports_for_import_attr(
         .collect();
 
     // Generate Import<Module> impls
-    let import_impl_outputs: Vec<proc_macro2::TokenStream> = imported_modules
+    #[cfg_attr(not(feature = "type-id-iteration"), allow(unused_mut))]
+    let mut import_impl_outputs: Vec<proc_macro2::TokenStream> = imported_modules
         .iter()
         .map(|(field_key, _field, ty)| {
             let ty_output = match ty {
@@ -291,7 +292,22 @@ fn gen_imports_for_import_attr(
         })
         .collect();
 
+    // With `type-id-iteration`, the provider gets its modules' exports through `nject::ModuleExports`.
+    #[cfg(feature = "type-id-iteration")]
+    import_impl_outputs.push(gen_type_id_imports(
+        &imported_modules
+            .iter()
+            .map(|(_, _, ty)| module_type(ty))
+            .collect::<Vec<_>>(),
+        &quote! { #(#generic_params),* },
+        &quote! { #ident<#(#generic_keys),*> },
+        where_predicates,
+    ));
+
     // Generate chain invocation for the macro-based system
+    #[cfg(feature = "type-id-iteration")]
+    let chain_output = None;
+    #[cfg(not(feature = "type-id-iteration"))]
     let chain_output = gen_chain_invocation(
         ident,
         generic_params,
@@ -307,6 +323,176 @@ fn gen_imports_for_import_attr(
         outputs.push(chain);
     }
     Ok(outputs)
+}
+
+/// The module of an imported field: its type, or the type it references.
+#[cfg(feature = "type-id-iteration")]
+fn module_type(ty: &Type) -> proc_macro2::TokenStream {
+    match ty {
+        Type::Reference(r) => r.elem.to_token_stream(),
+        _ => ty.to_token_stream(),
+    }
+}
+
+/// With `type-id-iteration`, how a provider gets the types that none of its `#[provide]`s give
+/// (`nject::ProvideAttr<'prov, Njecty, 0>`), and its `Iterable` impl for every type, from the
+/// struct exports of its imported `modules` (`nject::ModuleExports`), without their macros.
+///
+/// - Providing: `nject::LAST` gives the number of the last module exporting `Njecty` (from 1, in
+///   import order), or `0` if none, which selects the provider's `nject::ProvideAt` impl: the
+///   module's last export of type `Njecty` (`nject::ModuleProvide`), or `Njecty` as an injectable.
+/// - Iterating: each module's tree of exports gives its values of type `Njecty`
+///   (`nject::IterateTree`), in import order. It requires a module to export `Njecty`
+///   (`nject::Exported`).
+#[cfg(feature = "type-id-iteration")]
+fn gen_type_id_imports(
+    modules: &[proc_macro2::TokenStream],
+    provider_generics: &proc_macro2::TokenStream,
+    provider_type: &proc_macro2::TokenStream,
+    where_predicates: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    let where_predicates = with_trailing_comma(where_predicates);
+    let impl_generics = with_trailing_comma(provider_generics);
+    let injectable_impl = |trait_ref: proc_macro2::TokenStream,
+                           method: proc_macro2::TokenStream| {
+        quote! {
+            impl<'prov, #impl_generics Njecty> #trait_ref for #provider_type
+                where Njecty: ::nject::Injectable<'prov, #provider_type>, #where_predicates
+            {
+                #[inline]
+                fn #method(&'prov self) -> Njecty {
+                    <Njecty as ::nject::Injectable<'prov, #provider_type>>::inject(self)
+                }
+            }
+        }
+    };
+    // Without modules, nothing to compare: the impl doesn't need the `gca` features.
+    if modules.is_empty() {
+        return injectable_impl(
+            quote! { ::nject::ProvideAttr<'prov, Njecty, 0> },
+            quote! { provide_attr },
+        );
+    }
+    let numbers = (1..=modules.len())
+        .map(proc_macro2::Literal::usize_unsuffixed)
+        .collect::<Vec<_>>();
+    let trees = modules
+        .iter()
+        .map(|m| quote! { <#m as ::nject::ModuleExports<'prov, #provider_type>>::Tree })
+        .collect::<Vec<_>>();
+    let tree = crate::module::export_tree(
+        &trees
+            .iter()
+            .zip(&numbers)
+            .map(|(tree, number)| quote! { ::nject::ModuleLeaf<#tree, #number> })
+            .collect::<Vec<_>>(),
+    );
+    let fallback = injectable_impl(
+        quote! { ::nject::ProvideAt<'prov, Njecty, 0> },
+        quote! { provide_at },
+    );
+    // Lets the modules' field exports find them by family (see `nject::ImportFamily`).
+    let families = crate::module::export_tree(
+        &modules
+            .iter()
+            .zip(&numbers)
+            .map(|(module, number)| {
+                quote! { ::nject::Leaf<<#module as ::nject::ModuleFamily>::Family, #number> }
+            })
+            .collect::<Vec<_>>(),
+    );
+    let module_impls = modules.iter().zip(&numbers).map(|(module, number)| {
+        quote! {
+            impl<#impl_generics> ::nject::ImportAt<#number> for #provider_type
+                where #where_predicates
+            {
+                type Module = #module;
+                #[inline]
+                fn reference(&self) -> &Self::Module {
+                    ::nject::Import::<#module>::reference(self)
+                }
+            }
+
+            impl<'prov, #impl_generics Njecty> ::nject::ProvideAt<'prov, Njecty, #number> for #provider_type
+                where
+                    Self: 'prov,
+                    #where_predicates
+                    #module: ::nject::ModuleProvide<'prov, Njecty, #provider_type>,
+            {
+                #[inline]
+                fn provide_at(&'prov self) -> Njecty {
+                    <#module as ::nject::ModuleProvide<'prov, Njecty, #provider_type>>::module_provide(
+                        ::nject::Import::<#module>::reference(self),
+                        self,
+                    )
+                }
+            }
+        }
+    });
+    let last = quote! { ::nject::gca!(::nject::LAST::<Njecty, #tree>) };
+    let iterate_trees = modules
+        .iter()
+        .zip(&trees)
+        .map(|(module, tree)| {
+            quote! { <#tree as ::nject::IterateTree<'prov, Njecty, #module, #provider_type>> }
+        })
+        .collect::<Vec<_>>();
+    let nth_arms = modules.iter().zip(&iterate_trees).map(|(module, iterate_tree)| {
+        quote! {
+            let count = #iterate_tree::COUNT;
+            if index < count {
+                return #iterate_tree::nth(::nject::Import::<#module>::reference(self), self, index);
+            }
+            index -= count;
+        }
+    });
+    quote! {
+        #fallback
+        #(#module_impls)*
+
+        impl<#impl_generics> ::nject::Imports for #provider_type
+            where #where_predicates
+        {
+            type Families = #families;
+        }
+
+        impl<'prov, #impl_generics Njecty> ::nject::ProvideAttr<'prov, Njecty, 0> for #provider_type
+            where
+                Self: 'prov,
+                #where_predicates
+                Self: ::nject::ProvideAt<'prov, Njecty, #last>,
+        {
+            #[inline]
+            fn provide_attr(&'prov self) -> Njecty {
+                <Self as ::nject::ProvideAt<'prov, Njecty, #last>>::provide_at(self)
+            }
+        }
+
+        impl<'prov, #impl_generics Njecty> ::nject::Iterable<'prov, Njecty> for #provider_type
+            where
+                Self: 'prov,
+                #where_predicates
+                #(#trees: ::nject::IterateTree<'prov, Njecty, #modules, #provider_type>,)*
+                ::nject::Bool<::nject::gca!(::nject::ANY::<Njecty, #tree>)>: ::nject::Exported<#provider_type, Njecty>,
+        {
+            type Iter = ::nject::Iter<'prov, Self, Njecty>;
+
+            #[inline]
+            fn iter(&'prov self) -> Self::Iter {
+                ::nject::Iter::new(self)
+            }
+
+            const LEN: usize = 0 #(+ #iterate_trees::COUNT)*;
+
+            #[inline]
+            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<Njecty> {
+                let mut index = index;
+                #(#nth_arms)*
+                let _ = index;
+                ::core::option::Option::None
+            }
+        }
+    }
 }
 
 /// Fails if a module is imported twice (ex: `#[import] A` and `#[import] &'a A`), which would
@@ -334,6 +520,8 @@ fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::
 
 /// Generate the chain invocation that starts the module macro chain.
 /// This replaces the disk-based lookup system.
+// With `type-id-iteration`, providers get their modules' exports through traits, without the chain.
+#[cfg_attr(feature = "type-id-iteration", allow(dead_code))]
 fn gen_chain_invocation(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -343,9 +531,7 @@ fn gen_chain_invocation(
     fields: &[&Field],
     import_attr_indexes: &[usize],
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
-    // With `type-id-iteration`, the chain also generates the `Provider` impl of providers without
-    // imports.
-    if import_attr_indexes.is_empty() && !cfg!(feature = "type-id-iteration") {
+    if import_attr_indexes.is_empty() {
         return Ok(None);
     }
 
@@ -390,6 +576,8 @@ type ChainModuleInfo = (
 /// Calls the macro of the first imported module, which collects its exports and calls the
 /// macro of the next one, and so on. `nject::__nject_finalize_imports`, last in the `next` list,
 /// then generates the provider's impls for all the exports.
+// With `type-id-iteration`, providers get their modules' exports through traits, without the chain.
+#[cfg_attr(feature = "type-id-iteration", allow(dead_code))]
 fn gen_chain_start(
     module_infos: &[ChainModuleInfo],
     provider_generics: &proc_macro2::TokenStream,
@@ -397,27 +585,8 @@ fn gen_chain_start(
     where_predicates: &proc_macro2::TokenStream,
     fields_prefix: &proc_macro2::TokenStream,
 ) -> Option<proc_macro2::TokenStream> {
-    let Some(((first_macro_path, first_field_key, first_module_ty, first_module_args), rest)) =
-        module_infos.split_first()
-    else {
-        // With `type-id-iteration`, the provider's `Provider` impl comes from the chain.
-        return cfg!(feature = "type-id-iteration").then(|| {
-            quote! {
-                ::nject::__nject_finalize_imports! {
-                    @nject_collect
-                    next = [],
-                    field = [],
-                    module_ty = [],
-                    module_args = [],
-                    exports = [],
-                    provider_generics = [#provider_generics],
-                    provider_type = [#provider_type],
-                    where_clause = [#where_predicates],
-                    fields_prefix = [#fields_prefix],
-                }
-            }
-        });
-    };
+    let ((first_macro_path, first_field_key, first_module_ty, first_module_args), rest) =
+        module_infos.split_first()?;
     let next_entries = rest
         .iter()
         .map(|(macro_path, field_key, module_ty, module_args)| {
@@ -609,10 +778,30 @@ fn gen_unified_scope_imports(
     outputs.extend(root_import_impls);
     outputs.extend(scope_import_impls);
 
+    #[cfg(feature = "type-id-iteration")]
+    outputs.push(gen_type_id_imports(
+        &root_import_attr_indexes
+            .iter()
+            .map(|i| &root_fields[*i].ty)
+            .chain(
+                scope_import_field_indexes
+                    .iter()
+                    .map(|i| &scope_fields[*i].ty),
+            )
+            .map(module_type)
+            .collect::<Vec<_>>(),
+        &quote! { #(#scope_generic_params),* },
+        &quote! { #scope_ident<#(#scope_generic_keys),*> },
+        where_predicates,
+    ));
+
     // Generate the unified chain invocation if there are any imports. Empty fields prefix: each
     // field key holds its full path.
+    #[cfg(not(feature = "type-id-iteration"))]
     let provider_generics = quote! { #(#scope_generic_params),* };
+    #[cfg(not(feature = "type-id-iteration"))]
     let provider_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+    #[cfg(not(feature = "type-id-iteration"))]
     outputs.extend(gen_chain_start(
         &all_module_infos,
         &provider_generics,
@@ -682,11 +871,16 @@ fn gen_provide_impls(
     let number = if entries.is_empty() {
         quote! { 0 }
     } else {
-        #[cfg(feature = "type-id-iteration")]
-        let tree =
-            crate::finalize::type_tree(&entries.iter().map(|e| e.ty.clone()).collect::<Vec<_>>());
-        #[cfg(not(feature = "type-id-iteration"))]
-        let tree = quote! {};
+        let tree = crate::module::export_tree(
+            &entries
+                .iter()
+                .enumerate()
+                .map(|(i, ProvideEntry { ty, .. })| {
+                    let number = proc_macro2::Literal::usize_unsuffixed(i + 1);
+                    quote! { ::nject::Leaf<#ty, #number> }
+                })
+                .collect::<Vec<_>>(),
+        );
         quote! { ::nject::gca!(::nject::LAST::<Njecty, #tree>) }
     };
     let where_predicates = with_trailing_comma(where_predicates);
