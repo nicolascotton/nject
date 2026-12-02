@@ -1,11 +1,6 @@
 #![warn(missing_docs)]
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
-// Users' crates need these features: the doctests too.
-#![doc(test(attr(
-    feature(gca_min_const_items, gca_const_items),
-    allow(incomplete_features)
-)))]
 mod core;
 mod init;
 mod inject;

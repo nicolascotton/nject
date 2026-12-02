@@ -1,11 +1,11 @@
 error: this module is already imported: a provider imports each module once, including in its scopes
-  --> tests/ui/module_imported_twice.rs:12:55
+  --> tests/ui/module_imported_twice.rs:10:55
    |
-12 | struct Provider<'a>(#[import] NumberModule, #[import] &'a NumberModule);
+10 | struct Provider<'a>(#[import] NumberModule, #[import] &'a NumberModule);
    |                                                       ^^^^^^^^^^^^^^^^
 
 error: this module is already imported: a provider imports each module once, including in its scopes
-  --> tests/ui/module_imported_twice.rs:16:19
+  --> tests/ui/module_imported_twice.rs:14:19
    |
-16 | #[scope(#[import] NumberModule)]
+14 | #[scope(#[import] NumberModule)]
    |                   ^^^^^^^^^^^^

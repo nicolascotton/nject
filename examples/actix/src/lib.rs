@@ -1,5 +1,3 @@
-#![feature(gca_min_const_items, gca_const_items)]
-#![allow(incomplete_features)]
 mod user;
 use actix_web::{
     App, Error,

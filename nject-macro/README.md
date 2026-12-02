@@ -26,16 +26,12 @@
 
 Simple zero cost dependency injection library made for rust
 ## Install
-`nject` needs a nightly Rust toolchain: it compares types at compile time, with features that
-aren't stable yet. Add the following to your `Cargo.toml`:
+`nject` needs a nightly Rust toolchain (ex: `channel = "nightly"` in a `rust-toolchain.toml`): it
+compares types at compile time, with features that aren't stable yet. Your crates don't need to
+enable them. Add the following to your `Cargo.toml`:
 ```toml
 [dependencies]
 nject = "0.6"
-```
-And enable these features at the root of the crates declaring providers:
-```rust,ignore
-#![feature(gca_min_const_items, gca_const_items)]
-#![allow(incomplete_features)]
 ```
 ## Why `nject`?
 - **Zero cost**: Using this library is equivalent to manually injecting your dependencies as shown in the [benchmarks](https://github.com/nicolascotton/nject/tree/main/examples/benchmark).

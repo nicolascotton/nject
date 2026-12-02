@@ -1,5 +1,3 @@
-#![feature(gca_min_const_items, gca_const_items)]
-#![allow(incomplete_features)]
 use nject::{Iterable, init, injectable, provider};
 use pubsub::first::FirstModule;
 use pubsub::second::SecondModule;

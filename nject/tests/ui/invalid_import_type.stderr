@@ -1,5 +1,5 @@
 error: Unsupported import type: expected a path type
-  --> tests/ui/invalid_import_type.rs:12:27
+  --> tests/ui/invalid_import_type.rs:10:27
    |
-12 | struct Provider(#[import] (First, Second));
+10 | struct Provider(#[import] (First, Second));
    |                           ^^^^^^^^^^^^^^^
