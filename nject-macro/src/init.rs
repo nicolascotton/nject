@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
-use proc_macro2::{Span, TokenStream as TokenStream2, TokenTree};
-use quote::{ToTokens, format_ident, quote};
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use quote::{format_ident, quote};
 use syn::{
     Ident, Lifetime, Token, Type,
     ext::IdentExt,
@@ -193,23 +193,13 @@ fn provider_name(modules: &[Type], index: usize) -> Ident {
             .map_or_else(|| format!("Module{index}"), |s| s.ident.unraw().to_string()),
         _ => format!("Module{index}"),
     });
-    let mut name = match module_name {
+    let name = match module_name {
         Some(name) => format_ident!("ModulesListedBefore{}", name),
         None => format_ident!("ModulesListedInInit"),
     };
     // A module path (including any generic arguments) in the generated
     // struct must still resolve to the user's type, not to the struct itself.
-    fn contains(tokens: TokenStream2, name: &Ident) -> bool {
-        tokens.into_iter().any(|t| match t {
-            TokenTree::Ident(i) => i.unraw() == *name,
-            TokenTree::Group(g) => contains(g.stream(), name),
-            _ => false,
-        })
-    }
-    while modules.iter().any(|m| contains(m.to_token_stream(), &name)) {
-        name = format_ident!("{name}_");
-    }
-    name
+    crate::core::fresh_ident(name, &quote! { #(#modules)* })
 }
 
 /// Generates the let-bindings of the intermediate providers, each creating the next module from

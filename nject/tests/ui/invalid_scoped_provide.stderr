@@ -1,0 +1,11 @@
+error: Unable to parse provide attribute.
+ --> tests/ui/invalid_scoped_provide.rs:4:16
+  |
+4 | #[scope(#[arg] #[provide(u8, |a, b| a + b)] u8)]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: More than one input found
+ --> tests/ui/invalid_scoped_provide.rs:4:30
+  |
+4 | #[scope(#[arg] #[provide(u8, |a, b| a + b)] u8)]
+  |                              ^^^^^^^^^^^^

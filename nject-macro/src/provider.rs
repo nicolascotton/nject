@@ -1,11 +1,11 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, collection::group_by, error, member,
+    DeriveInput, FieldFactoryExpr, TypedFactory, collection::group_by, error, fresh_ident, member,
     provided_type, type_key::import_key, with_lint_attrs,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Field, GenericParam, Ident, Lifetime, LifetimeParam, Member, PatType, Token, Type,
+    Field, GenericParam, Ident, Lifetime, LifetimeParam, Member, Token, Type,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
     spanned::Spanned,
@@ -71,11 +71,7 @@ pub(crate) fn handle_provider(
     let fields_path_prefix = quote! {};
     let mut provide_entries =
         provide_entries_on_fields(&fields_path_prefix, &fields, &provide_attr_indexes);
-    provide_entries.extend(provide_entries_on_struct(
-        &provide_input_attr,
-        None,
-        has_type_params(&generic_params),
-    ));
+    provide_entries.extend(provide_entries_on_struct(&provide_input_attr, None));
     let (import_outputs, modules) = gen_imports_for_import_attr(
         ident,
         &generic_params,
@@ -115,9 +111,15 @@ pub(crate) fn handle_provider(
             #scope_output
         },
     );
+    // As for module exports, resolving already-consumed helper attributes on the struct would
+    // use one level of macro recursion per attribute.
+    let mut emitted: syn::DeriveInput = (*input).clone();
+    emitted
+        .attrs
+        .retain(|a| !a.path().is_ident("provide") && !a.path().is_ident("scope"));
     let output = quote! {
         #[derive(::nject::ProviderHelperAttr)]
-        #input
+        #emitted
 
         #generated
     };
@@ -148,30 +150,31 @@ fn gen_methods(
     generic_keys: &[proc_macro2::TokenStream],
     where_predicates: &proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
+    let requested = fresh_ident(format_ident!("Njecty"), &quote! { #(#generic_params)* });
     quote! {
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
-            /// Provides a value of type `Njecty`.
+            /// Provides a value of the requested type.
             #[inline]
-            pub fn provide<'prov, Njecty>(&'prov self) -> Njecty
-            where Self: ::nject::Provider<'prov, Njecty>
+            pub fn provide<'prov, #requested>(&'prov self) -> #requested
+            where Self: ::nject::Provider<'prov, #requested>
             {
-                <Self as ::nject::Provider<'prov, Njecty>>::provide(self)
+                <Self as ::nject::Provider<'prov, #requested>>::provide(self)
             }
         }
 
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
-            /// Iterates over the values of type `Njecty` exported by the imported modules, in import order.
+            /// Iterates over the values of the requested type exported by the imported modules, in import order.
             // Returns the concrete iterator of providers, rather than `<Self as Iterable>::Iter`:
             // a missing export is then reported with its type, instead of `iter` not being found.
             // It only requires `Iterable`, without its `Iter` type: generic code bounded by
             // `Self: Iterable<'prov, T>` can call it.
             #[inline]
-            pub fn iter<'prov, Njecty>(&'prov self) -> ::nject::Iter<'prov, Self, Njecty>
-            where Self: ::nject::Iterable<'prov, Njecty>
+            pub fn iter<'prov, #requested>(&'prov self) -> ::nject::Iter<'prov, Self, #requested>
+            where Self: ::nject::Iterable<'prov, #requested>
             {
                 ::nject::Iter::new(self)
             }
@@ -295,6 +298,13 @@ impl ImportAlias {
                 #[doc(hidden)]
                 #[allow(non_camel_case_types, unused_qualifications)]
                 type #ident = #module;
+
+                // Reject a concrete non-module at its declaration even if nothing is requested.
+                // A parameterized import is checked when its exports are selected.
+                const _: () = {
+                    fn check<M: ::nject::ModuleFamily>() {}
+                    let _ = check::<#ident>;
+                };
             },
         }
     }
@@ -318,11 +328,8 @@ fn collect_names(
     }
 }
 
-/// The sources of a provider's values (`nject::Sources`): its imported `modules` (the module
-/// types), then its `#[provide]`s (`entries`), numbered from 1 in this order, each with its
-/// `nject::ProvideAt` impl. From them, nject implements `Provider` and `Iterable` (see
-/// `nject::Sources`): the generated code doesn't compare types, which would need nightly features
-/// in the crate declaring the provider.
+/// A provider's sources: imports, then `#[provide]`s, numbered from 1. The source trees can
+/// name private types: use them in bounds and bodies only, not as public associated types.
 ///
 /// Without modules and `#[provide]`s, nothing to select: the provider implements `Provider`
 /// directly, for its injectable types. Its compile errors then show the bound that fails more
@@ -334,27 +341,31 @@ fn gen_sources(
     modules: &[proc_macro2::TokenStream],
     entries: &[ProvideEntry],
 ) -> proc_macro2::TokenStream {
+    let types = entries.iter().map(|e| &e.ty);
+    let names =
+        quote! { #provider_type #(#provider_generics)* #where_predicates #(#modules)* #(#types)* };
+    let requested = fresh_ident(format_ident!("Njecty"), &names);
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
                            method: proc_macro2::TokenStream| {
         quote! {
-            impl<'prov, #(#provider_generics,)* Njecty> #trait_ref for #provider_type
-                where Njecty: ::nject::Injectable<'prov, #provider_type>, #where_predicates
+            impl<'prov, #(#provider_generics,)* #requested> #trait_ref for #provider_type
+                where #requested: ::nject::Injectable<'prov, #provider_type>, #where_predicates
             {
                 #[inline]
-                fn #method(&'prov self) -> Njecty {
-                    <Njecty as ::nject::Injectable<'prov, #provider_type>>::inject(self)
+                fn #method(&'prov self) -> #requested {
+                    <#requested as ::nject::Injectable<'prov, #provider_type>>::inject(self)
                 }
             }
         }
     };
     if modules.is_empty() && entries.is_empty() {
         return injectable_impl(
-            quote! { ::nject::Provider<'prov, Njecty> },
+            quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
         );
     }
     let fallback = injectable_impl(
-        quote! { ::nject::ProvideAt<'prov, Njecty, 0> },
+        quote! { ::nject::ProvideAt<'prov, #requested, ::nject::At<0>> },
         quote! { provide_at },
     );
     let numbers = (1..=modules.len() + entries.len())
@@ -363,25 +374,15 @@ fn gen_sources(
     let (module_numbers, provide_numbers) = numbers.split_at(modules.len());
     let module_impls = modules.iter().zip(module_numbers).map(|(module, number)| {
         quote! {
-            impl<#(#provider_generics),*> ::nject::ImportAt<#number> for #provider_type
-                where #where_predicates
-            {
-                type Module = #module;
-                #[inline]
-                fn reference(&self) -> &Self::Module {
-                    ::nject::Import::<#module>::reference(self)
-                }
-            }
-
-            impl<'prov, #(#provider_generics,)* Njecty> ::nject::ProvideAt<'prov, Njecty, #number> for #provider_type
+            impl<'prov, #(#provider_generics,)* #requested> ::nject::ProvideAt<'prov, #requested, ::nject::At<#number>> for #provider_type
                 where
                     Self: 'prov,
                     #where_predicates
-                    #module: ::nject::ModuleProvide<'prov, Njecty, #provider_type>,
+                    #module: ::nject::ModuleProvide<'prov, #requested, #provider_type>,
             {
                 #[inline]
-                fn provide_at(&'prov self) -> Njecty {
-                    <#module as ::nject::ModuleProvide<'prov, Njecty, #provider_type>>::module_provide(
+                fn provide_at(&'prov self) -> #requested {
+                    <#module as ::nject::ModuleProvide<'prov, #requested, #provider_type>>::module_provide(
                         ::nject::Import::<#module>::reference(self),
                         self,
                     )
@@ -392,7 +393,7 @@ fn gen_sources(
     let provide_impls = entries.iter().zip(provide_numbers).map(
         |(ProvideEntry { ty, body, inputs }, number)| {
             quote! {
-                impl<'prov, #(#provider_generics),*> ::nject::ProvideAt<'prov, #ty, #number> for #provider_type
+                impl<'prov, #(#provider_generics),*> ::nject::ProvideAt<'prov, #ty, ::nject::At<#number>> for #provider_type
                     where #where_predicates #(Self: ::nject::Provider<'prov, #inputs>,)*
                 {
                     #[inline]
@@ -403,42 +404,40 @@ fn gen_sources(
             }
         },
     );
-    let tree = |leaves: Vec<proc_macro2::TokenStream>| match leaves.is_empty() {
-        true => quote! { ::nject::Empty },
-        false => crate::module::export_tree(&leaves),
-    };
-    let modules_tree = tree(
-        modules
+    let modules_tree = crate::module::export_tree(
+        &modules
             .iter()
             .zip(module_numbers)
             .map(|(module, number)| {
-                quote! { ::nject::ModuleLeaf<<#module as ::nject::ModuleExports<'prov, #provider_type>>::Tree, #number> }
+                quote! { ::nject::ModuleLeaf<#module, #number> }
             })
-            .collect(),
+            .collect::<Vec<_>>(),
     );
-    let provides_tree = tree(
-        entries
+    let provides_tree = crate::module::export_tree(
+        &entries
             .iter()
             .zip(provide_numbers)
             .map(|(ProvideEntry { ty, .. }, number)| quote! { ::nject::Leaf<#ty, #number> })
-            .collect(),
+            .collect::<Vec<_>>(),
     );
-    // Lets the modules' field exports find them by family (see `nject::ImportFamily`).
+    let sources = quote! { ::nject::Node<#modules_tree, #provides_tree> };
+    let select = quote! { ::nject::Select<#requested, &'prov Self> };
+    let selected = quote! { ::nject::ProvideAt<'prov, #requested, <#sources as #select>::Key> };
+    // Let the bound determine the module. Publishing the provider's import tree as an
+    // associated type would leak private modules (E0446), even those with no public exports.
     let imports = (!modules.is_empty()).then(|| {
-        let families = crate::module::export_tree(
-            &modules
-                .iter()
-                .zip(module_numbers)
-                .map(|(module, number)| {
-                    quote! { ::nject::Leaf<<#module as ::nject::ModuleFamily>::Family, #number> }
-                })
-                .collect::<Vec<_>>(),
-        );
+        let family = fresh_ident(format_ident!("NjectFamily"), &names);
+        let member = fresh_ident(format_ident!("NjectModule"), &names);
         quote! {
-            impl<#(#provider_generics),*> ::nject::Imports for #provider_type
-                where #where_predicates
+            impl<#(#provider_generics,)* #family, #member> ::nject::ImportFamily<#family> for #provider_type
+                where #modules_tree: ::nject::FindFamily<#family, Module = #member>,
+                      Self: ::nject::Import<#member>, #where_predicates
             {
-                type Families = #families;
+                type Module = #member;
+                #[inline]
+                fn reference(&self) -> &#member {
+                    ::nject::Import::<#member>::reference(self)
+                }
             }
         }
     });
@@ -448,46 +447,36 @@ fn gen_sources(
         #(#provide_impls)*
         #imports
 
-        impl<'prov, #(#provider_generics),*> ::nject::Sources<'prov> for #provider_type
+        impl<'prov, #(#provider_generics,)* #requested> ::nject::Provider<'prov, #requested> for #provider_type
             where
-                Self: 'prov,
-                #where_predicates
-        {
-            type Modules = #modules_tree;
-            type Provides = #provides_tree;
-        }
-
-        // Through nject's traits for providers, rather than blanket impls of `Provider` and
-        // `Iterable`: crates can implement them for types of other crates (see
-        // `nject::ProvideSource`).
-        impl<'prov, #(#provider_generics,)* Njecty> ::nject::Provider<'prov, Njecty> for #provider_type
-            where
-                Self: ::nject::ProvideSource<'prov, Njecty>,
+                Self: 'prov + #selected,
+                #sources: #select,
                 #where_predicates
         {
             #[inline]
-            fn provide(&'prov self) -> Njecty {
-                <Self as ::nject::ProvideSource<'prov, Njecty>>::provide_source(self)
+            fn provide(&'prov self) -> #requested {
+                <Self as #selected>::provide_at(self)
             }
         }
 
-        impl<'prov, #(#provider_generics,)* Njecty> ::nject::Iterable<'prov, Njecty> for #provider_type
+        impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov, #requested> for #provider_type
             where
-                Self: ::nject::IterateSources<'prov, Njecty> + 'prov,
+                Self: 'prov,
+                #modules_tree: ::nject::IterateSources<'prov, Self, #requested>,
                 #where_predicates
         {
-            type Iter = ::nject::Iter<'prov, Self, Njecty>;
+            type Iter = ::nject::Iter<'prov, Self, #requested>;
 
             #[inline]
             fn iter(&'prov self) -> Self::Iter {
                 ::nject::Iter::new(self)
             }
 
-            const LEN: usize = <Self as ::nject::IterateSources<'prov, Njecty>>::LEN;
+            const LEN: usize = <#modules_tree as ::nject::IterateSources<'prov, Self, #requested>>::LEN;
 
             #[inline]
-            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<Njecty> {
-                <Self as ::nject::IterateSources<'prov, Njecty>>::nth_export(self, index)
+            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <#modules_tree as ::nject::IterateSources<'prov, Self, #requested>>::nth_export(self, index)
             }
         }
     }
@@ -605,8 +594,8 @@ fn gen_unified_scope_imports(
 struct ProvideEntry {
     ty: proc_macro2::TokenStream,
     body: proc_macro2::TokenStream,
-    /// The types the body gets from the provider (a factory's inputs). They bound the impl: in a generic provider's impl, its `Provider` impl can't compare types
-    /// using its generic params, which the impl's users can.
+    /// Bounds for declared factory inputs. Even concrete providers need these: otherwise a
+    /// factory which selects itself compiles into unbounded runtime recursion.
     inputs: Vec<proc_macro2::TokenStream>,
 }
 
@@ -645,10 +634,6 @@ struct ProvideScope<'a> {
 
 /// The struct-level `#[provide]`s, for the provider or, with `scope`, one of its scopes.
 ///
-/// With `bound_inputs` (a provider with type or const params), the factory inputs bound their
-/// `#[provide]`'s impl (see `ProvideEntry::inputs`). Otherwise they don't need to: a bound can't
-/// have a lifetime elided in a path (ex: `|wrapper: Wrapper|` for `Wrapper<'a>`).
-///
 /// The attributes are written for the provider. In a scope, `self` is the scope, which derefs to
 /// the provider: the factory inputs, `self.provide()`, `self.iter()` and code taking `self` as a
 /// provider resolve with the scope, so that they get what it adds (its fields, args and modules).
@@ -656,7 +641,6 @@ struct ProvideScope<'a> {
 fn provide_entries_on_struct(
     provide_input_attr: &[&syn::Attribute],
     scope: Option<&ProvideScope>,
-    bound_inputs: bool,
 ) -> Vec<ProvideEntry> {
     let input_provide_outputs = provide_input_attr
         .iter()
@@ -664,6 +648,16 @@ fn provide_entries_on_struct(
         .map(|a| a.parse_args::<TypedFactory>().unwrap())
         .map(|t| {
             let (ty, inputs, value) = (t.ty, t.factory.inputs, t.factory.body);
+            let input_types = inputs
+                .iter()
+                .map(|i| {
+                    let ty = provided_type(&i.ty);
+                    match scope {
+                        Some(s) => replace_self(ty, &s.provider_type, None),
+                        None => ty,
+                    }
+                })
+                .collect();
             let (ty, inputs, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -694,14 +688,6 @@ fn provide_entries_on_struct(
                     )
                 }
             };
-            let input_types = inputs
-                .iter()
-                .filter(|_| bound_inputs)
-                .map(|i| match syn::parse2::<PatType>(i.clone()) {
-                    Ok(p) => provided_type(&p.ty).to_token_stream(),
-                    Err(_) => quote! { _ },
-                })
-                .collect();
             ProvideEntry {
                 ty,
                 body: quote! {
@@ -712,14 +698,6 @@ fn provide_entries_on_struct(
             }
         });
     input_provide_outputs.collect()
-}
-
-/// Whether a provider has type or const params: in its generic impls, its `Provider` impl can't
-/// compare the types using them. Lifetimes are ignored by the comparison.
-fn has_type_params(params: &[&GenericParam]) -> bool {
-    params
-        .iter()
-        .any(|p| !matches!(p, GenericParam::Lifetime(_)))
 }
 
 /// The variable holding the provider in its scopes' struct-level `#[provide]`s, for their field
@@ -852,6 +830,13 @@ fn gen_scope_output(
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    crate::core::validate_attrs::<FieldFactoryExpr>(
+        scope_fields
+            .iter()
+            .flat_map(|f| &f.attrs)
+            .filter(|a| a.path().is_ident("provide") && !matches!(a.meta, syn::Meta::Path(_))),
+        "provide",
+    )?;
     let grouped_fields = group_by(scope_fields.iter(), |k| {
         k.ident.as_ref().map(|i| i.to_string())
     });
@@ -877,8 +862,7 @@ fn gen_scope_output(
                 syn::Meta::Path(p) => p.is_ident("arg"),
                 _ => false,
             }).is_some()).collect::<Vec<_>>();
-        // Strip `#[import]` and `#[provide]` from scope field outputs so `#[provider]` on the scope
-        // struct doesn't process them: the scope's imports and `#[provide]`s are generated below.
+        // The scope's imports and provides are generated below.
         let scope_field_outputs = scope_fields.iter().map(|f| {
             let mut f = f.to_owned().to_owned();
             f.ident = None;
@@ -914,7 +898,7 @@ fn gen_scope_output(
                 keys => quote! { #ident::<#(#keys),*> },
             },
         };
-        provide_entries.extend(provide_entries_on_struct(provide_input_attr, Some(&provide_scope), has_type_params(generic_params)));
+        provide_entries.extend(provide_entries_on_struct(provide_input_attr, Some(&provide_scope)));
         // Its dependencies can use the scope (ex: to resolve values later). A provider's
         // `#[provide(&'prov Self, self)]` gives the provider's reference instead, in the scope too.
         let self_entry = ProvideEntry {
@@ -930,9 +914,11 @@ fn gen_scope_output(
         let scope_fields_without_names = scope_fields_without_names.iter().collect::<Vec<_>>();
         let provide_attr: syn::Attribute = syn::parse_quote! { #[provide] };
         let scope_provide_indexes = scope_fields_without_names.iter().enumerate()
-            .filter(|(_, f)| !f.attrs.iter().any(|a| a.path().is_ident("import")))
             .map(|(i, f)| {
-                let mut attrs = vec![&provide_attr];
+                let mut attrs = Vec::new();
+                if !f.attrs.iter().any(|a| a.path().is_ident("import")) {
+                    attrs.push(&provide_attr);
+                }
                 attrs.extend(f.attrs.iter().filter(|a| a.path().is_ident("provide")));
                 (i, attrs)
             })

@@ -169,7 +169,7 @@ fn export_factory_with_elided_lifetimes_should_get_values_from_the_provider() {
     #[injectable]
     #[module]
     #[export(String, |config: &Config| config.0.to_string())]
-    #[export(u32, |wrapper: Wrapper<'_>| u32::from(wrapper.0.0))]
+    #[export(u32, |wrapper: Wrapper| u32::from(wrapper.0.0))]
     // `&str` is higher-ranked in `fn(&str)`: the input is the same type as the export.
     #[export(fn(&str) -> usize, length)]
     #[export(usize, |f: fn(&str) -> usize| f("abc"))]
@@ -192,7 +192,7 @@ fn export_factory_with_elided_lifetimes_should_get_values_from_the_provider() {
 }
 
 #[test]
-fn module_with_more_than_128_struct_exports_should_export_them_all() {
+fn more_than_128_struct_exports_and_provides_work_at_the_default_recursion_limit() {
     // Given
     macro_rules! module_exporting {
         ($($value:literal)*) => {
@@ -200,6 +200,9 @@ fn module_with_more_than_128_struct_exports_should_export_them_all() {
             #[module]
             $(#[export(usize, $value)])*
             struct Module;
+            #[provider]
+            $(#[provide(u16, $value)])*
+            struct ManyProvides;
         };
     }
     module_exporting!(
@@ -220,6 +223,7 @@ fn module_with_more_than_128_struct_exports_should_export_them_all() {
     // Then
     assert_eq!(values, (0..150).collect::<Vec<_>>());
     assert_eq!(last, 149);
+    assert_eq!(ManyProvides.provide::<u16>(), 149);
 }
 
 #[test]

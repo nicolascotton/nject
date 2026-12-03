@@ -1,12 +1,13 @@
 error[E0597]: `provider` does not live long enough
-  --> tests/ui/exports_with_other_lifetimes.rs:19:13
+  --> tests/ui/exports_with_other_lifetimes.rs:18:13
    |
-18 |     let provider: Provider = init!();
+16 |     let provider = Provider(StaticModule, ProvModule(String::new()));
    |         -------- binding `provider` declared here
-19 |     let _ = provider.iter::<&str>().count();
-   |             ^^^^^^^^---------------
+17 |     // Unlike a shared reference, Cell is invariant in its argument.
+18 |     let _ = provider.iter::<Cell<&str>>().count();
+   |             ^^^^^^^^---------------------
    |             |
    |             borrowed value does not live long enough
    |             argument requires that `provider` is borrowed for `'static`
-20 | }
+19 | }
    | - `provider` dropped here while still borrowed

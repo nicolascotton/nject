@@ -1,20 +1,19 @@
-use nject::{init, injectable, module, provider};
+use nject::{module, provider};
+use std::cell::Cell;
 
-#[injectable]
 #[module]
-#[export(&'static str, "static")]
+#[export(Cell<&'static str>, Cell::new("static"))]
 struct StaticModule;
 
-#[injectable]
 #[module]
-#[export(&'prov str, "prov")]
-struct ProvModule;
+#[export(Cell<&'prov str>, Cell::new(&self.0))]
+struct ProvModule(String);
 
-#[injectable]
 #[provider]
 struct Provider(#[import] StaticModule, #[import] ProvModule);
 
 fn main() {
-    let provider: Provider = init!();
-    let _ = provider.iter::<&str>().count();
+    let provider = Provider(StaticModule, ProvModule(String::new()));
+    // Unlike a shared reference, Cell is invariant in its argument.
+    let _ = provider.iter::<Cell<&str>>().count();
 }

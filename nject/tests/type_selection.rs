@@ -4,6 +4,68 @@
 use nject::{init, injectable, module, provider};
 
 #[test]
+fn selection_preserves_user_names_in_its_bounds() {
+    struct Njecty(u8);
+    #[module]
+    #[export(&'prov str, self.0)]
+    struct M<'nject_out>(&'nject_out str);
+    #[provider]
+    #[provide(Njecty, Njecty(3))]
+    struct P<NjectModule>(#[import] NjectModule);
+    let p = P(M("value"));
+    assert_eq!(p.provide::<Njecty>().0, 3);
+    assert_eq!(p.iter::<&str>().next(), Some("value"));
+}
+
+#[test]
+fn shared_exports_with_different_lifetimes_iterate_at_the_common_borrow() {
+    trait Name {
+        fn name(&self) -> &str;
+    }
+    impl Name for String {
+        fn name(&self) -> &str {
+            self
+        }
+    }
+    impl Name for &'static str {
+        fn name(&self) -> &str {
+            self
+        }
+    }
+    #[module]
+    #[export(&'static dyn Name, &"fixed")]
+    #[export(&'static str, "fixed")]
+    struct Static;
+    #[module]
+    #[export(&'prov dyn Name, &self.0)]
+    #[export(&'prov str, &self.0)]
+    struct Owned(String);
+    #[provider]
+    struct P(#[import] Static, #[import] Owned);
+    let p = P(Static, Owned(String::from("borrowed")));
+    assert_eq!(p.iter::<&str>().collect::<Vec<_>>(), ["fixed", "borrowed"]);
+    assert_eq!(
+        p.iter::<&dyn Name>().map(Name::name).collect::<Vec<_>>(),
+        ["fixed", "borrowed"]
+    );
+}
+
+#[test]
+fn provider_can_import_its_module_as_a_type_parameter() {
+    #[module]
+    #[export(u8, 1)]
+    #[export(u8, 2)]
+    struct M;
+    #[provider]
+    #[scope(#[arg] u32)]
+    struct P<A>(#[import] A);
+    let p = P(M);
+    let scope = p.scope(0);
+    assert_eq!(p.provide::<u8>(), 2);
+    assert_eq!(scope.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+}
+
+#[test]
 fn exports_of_different_types_with_the_same_name_should_be_provided_and_iterated_separately() {
     // Given
     mod db {

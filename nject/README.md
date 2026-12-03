@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. With Rust's default recursion limit, a provider with `#[provide]` attributes or imported modules provides values whose dependencies are nested up to about 60 levels deep (ex: `Facade` depends on `DepTwo`, which depends on `DepOne`: 2 levels), and other providers about twice as deep. Deeper, compilation fails with "overflow evaluating the requirement": raise the limit at the root of the crate that fails (ex: `#![recursion_limit = "256"]`).
+1. With Rust's default recursion limit, a provider with `#[provide]` attributes or imported modules supports dependency chains about 80 levels deep; a provider without sources supports about 125. For a deeper acyclic chain, raise the limit at the root of the crate that fails (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};
@@ -187,7 +187,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Generic code calling `provide` on a generic provider (ex: in `impl<T> Provider<T>`) must bound the provided type (ex: `where Self: nject::Provider<'prov, Dep>`) when the provider's `#[provide]`s or exports use its generic parameters: the provider selects them by comparing types, which it can't do with generic parameters. The bound moves the check where the types are known.
+1. If type selection depends on a generic parameter, bound the provider for the requested type. This applies both to generic providers (`where Self: nject::Provider<'prov, Dep>`) and to generic requests on a concrete provider with sources (`where MyProvider: nject::Provider<'prov, T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins. The bound moves the check to the caller, where the types are known.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
@@ -232,8 +232,7 @@ fn main() {
     let _facade = Provider.provide::<Facade>();
 }
 ```
-#### Limitations
-1. A factory input can elide its lifetimes where they are written (ex: `|config: &Config|`, `|wrapper: Wrapper<'_>|`), but not a lifetime hidden in a path (ex: `|wrapper: Wrapper|` for `Wrapper<'a>`): write it (`Wrapper<'_>`). The factories of `#[inject]` and `#[export]`, and the `#[provide]`s of providers with type parameters, require the provider to provide their inputs, and Rust can't infer a hidden lifetime there.
+Factory inputs can elide the provider borrow, including in a path (ex: `|config: &Config|` or `|wrapper: Wrapper|` for `Wrapper<'a>`).
 
 ### Use modules to export internal shared dependencies
 ```rust
@@ -271,7 +270,7 @@ mod sub {
     #[injectable]
     #[module]
     pub struct Module {
-        // Internal shared type exports must be made on fields (not the struct).
+        // Field exports share these dependencies without adding them to iteration.
         #[export]
         hidden: InternalType,
         #[export(dyn Greeter)]
@@ -295,7 +294,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
+1. A type can only be field-exported by a single module. To export the same type from several modules, use [struct exports](#use-modules-to-export-public-dependencies). They can name private types: the type only needs to be visible where each module declares the export, not where the provider imports it.
 
 ### Use modules to export public dependencies
 ```rust
@@ -327,7 +326,7 @@ mod sub {
 
     #[injectable]
     #[module]
-    // Public type exports must be made on the struct (not the fields).
+    // Struct exports can be both provided and iterated.
     // Types are resolved where the module is defined.
     #[export(Box<dyn Greeter>, |x: GreeterOne| Box::new(x))]
     #[export(Rc<dyn Greeter>, self.public.clone())]
@@ -352,10 +351,10 @@ fn main() {
 }
 ```
 #### Limitations
-1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
-1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last export of the type among its modules (in import order), otherwise the type as an `#[injectable]`.
+1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last struct export of the type among its modules (in import order), otherwise the type as an injectable (including field exports). Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
 
 ### Use generic modules
+The imported module itself can also be a provider parameter: `#[provider] struct App<M>(#[import] M);` provides and iterates the exports of the concrete `M`.
 ```rust
 use nject::{init, injectable, provider};
 
@@ -411,9 +410,9 @@ mod one {
 
     #[injectable]
     #[module]
-    // `Greeter` is private to the crate, so the module can't be `pub`.
+    // The exported trait can remain private even on a public module.
     #[export(&'prov dyn Greeter, &self.greeter)]
-    pub(crate) struct OneModule {
+    pub struct OneModule {
         greeter: GreeterOne,
     }
 }
@@ -435,7 +434,7 @@ mod two {
     #[module]
     // Exports of the same type are merged, whatever the path or alias naming it.
     #[export(&'prov dyn Greeter, &self.greeter)]
-    pub(crate) struct TwoModule {
+    pub struct TwoModule {
         greeter: GreeterTwo,
     }
 }
@@ -465,7 +464,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Iterated exports of a type must use the same lifetimes in every module: iterating exports of `&'static Config` and `&'prov Config` fails to compile with "does not live long enough" (`'prov` can be `'static`). Providing one of them works: the last one is used.
+1. Struct exports written as shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
@@ -631,7 +630,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. A provider's `#[provide]` must also compile for the provider: its factory inputs, and what its value uses, can't be only provided by a scope.
+1. A typed factory input can come from the scope alone: then the factory can be requested on the scope but not on the root. The factory body itself must type-check in both places; declare scope-only dependencies as inputs rather than calling `self.provide()` for them in the body.
 1. In a scope, `self` converts to the provider only where Rust applies deref (ex: method calls, arguments typed as the provider). Where a type is inferred from `self`, it is the scope's: name the provider with `Self` if the scope doesn't fit (ex: `Self::clone(self)` rather than `self.clone()`, which clones the reference to the scope; `describe::<Self>(self)` rather than `describe(self)` if only the provider implements what `describe` requires).
 ### Inject providers for post-creation value injection
 ```rust
