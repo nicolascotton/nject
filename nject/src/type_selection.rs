@@ -2,6 +2,8 @@
 //! never as public associated types: the leaves can name private dependencies and imports.
 //! Only nject uses generic const arguments, and `gca!` calls take only type parameters (hiding
 //! lifetimes behind a context type `C`) so `rustdoc` can evaluate impls in downstream crates.
+//! The context carries the provider borrow (`&'prov ()`), never the provider type: a generic
+//! provider selects without bounds when its sources don't use its parameters.
 //! Type identity finds candidates (ignoring lifetimes); the selected factory must actually
 //! return the requested Rust type. No value is cast.
 //!
@@ -27,7 +29,7 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 /// No sources.
 pub struct Empty;
 
-/// Last source of type `T`. Context `C` is `()` for a module's exports, `&'prov P` for a
+/// Last source of type `T`. Context `C` is `()` for a module's exports, `&'prov ()` for a
 /// provider's sources, and `Modules` for finding an imported module.
 #[doc(hidden)]
 pub trait ExportTree<T, C> {
@@ -48,16 +50,16 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L
 }
 
 /// Exports of a module, on its struct then its fields. Only the index, not the type of the export,
-/// escapes the impl. `C` is `&'prov P` so const selection passes only type parameters into `gca!`.
+/// escapes the impl. `C` is `&'prov ()`: export types can name the provider borrow `'prov`.
 #[doc(hidden)]
 pub trait ModuleExports<T, C> {
     /// Last matching export number, in the order they are written, or zero.
     const LAST: usize;
 }
 
-impl<'prov, T, P, M: AsModule<P>, const N: usize> ExportTree<T, &'prov P> for ModuleLeaf<M, N>
+impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ModuleLeaf<M, N>
 where
-    M::Module: ModuleExports<T, &'prov P>,
+    M::Module: ModuleExports<T, &'prov ()>,
 {
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
 }
@@ -110,11 +112,11 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKey<T, C> for M {
 
 impl<'prov, M, P: 'prov, T> ModuleProvide<'prov, T, P> for M
 where
-    M: ModuleKey<T, &'prov P> + RefInjectable<'prov, <M as ModuleKey<T, &'prov P>>::Key, T, P>,
+    M: ModuleKey<T, &'prov ()> + RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P>,
 {
     #[inline]
     fn module_provide(&'prov self, provider: &'prov P) -> T {
-        <M as RefInjectable<'prov, <M as ModuleKey<T, &'prov P>>::Key, T, P>>::inject(
+        <M as RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P>>::inject(
             self, provider,
         )
     }
@@ -307,8 +309,8 @@ pub trait IterateSources<'prov, P, T> {
 
 impl<'prov, P: 'prov, T, E> IterateSources<'prov, P, T> for E
 where
-    E: HasExport<T, &'prov P> + IterateTree<T, &'prov P>,
-    <E as HasExport<T, &'prov P>>::Found: Exported<P, T>,
+    E: HasExport<T, &'prov ()> + IterateTree<T, &'prov P>,
+    <E as HasExport<T, &'prov ()>>::Found: Exported<P, T>,
 {
     const LEN: usize = E::COUNT;
 
