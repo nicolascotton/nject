@@ -62,6 +62,8 @@ fn main() {
     let _facade: Facade = Provider.provide();
 }
 ```
+#### Limitations
+1. With Rust's default recursion limit, a provider with `#[provide]` attributes or imported modules provides values whose dependencies are nested up to about 60 levels deep (ex: `Facade` depends on `DepTwo`, which depends on `DepOne`: 2 levels), and other providers about twice as deep. Deeper, compilation fails with "overflow evaluating the requirement": raise the limit at the root of the crate that fails (ex: `#![recursion_limit = "256"]`).
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};
