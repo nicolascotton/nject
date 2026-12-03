@@ -162,6 +162,19 @@ where
     }
 }
 
+// A module imported by mutable reference (`#[import] &'a mut Module`) is only read.
+impl<'prov, 'module, const N: usize, Value, Provider, Module>
+    RefInjectable<'prov, N, Value, Provider> for &'module mut Module
+where
+    'module: 'prov,
+    Module: RefInjectable<'prov, N, Value, Provider>,
+{
+    #[inline]
+    fn inject(&'prov self, provider: &'prov Provider) -> Value {
+        (**self).inject(provider)
+    }
+}
+
 /// For internal purposes only. Should not be used.
 /// Creates the `index`-th value exported for the `N`-th type exported on a module struct
 /// (see [`RefInjectable`]).
@@ -172,6 +185,18 @@ pub trait RefIterable<'prov, const N: usize, Value, Provider> {
 
 impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
     for &'module Module
+where
+    'module: 'prov,
+    Module: RefIterable<'prov, N, Value, Provider>,
+{
+    #[inline]
+    fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value {
+        (**self).inject(provider, index)
+    }
+}
+
+impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
+    for &'module mut Module
 where
     'module: 'prov,
     Module: RefIterable<'prov, N, Value, Provider>,
@@ -259,6 +284,7 @@ pub trait Iterable<'prov, T> {
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
 /// created.
+#[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Iter<'prov, P, T> {
     provider: &'prov P,
     front: usize,
@@ -435,6 +461,19 @@ impl<T> SameExport<T> for T {
 }
 
 /// For internal purposes only. Should not be used.
+/// The type of a factory input, in the bounds of the generated code. Written as the return type
+/// of a function taking `&'prov ()`, its elided lifetimes become `'prov`, even one hidden in a
+/// path (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`), as bounds can't elide them.
+#[doc(hidden)]
+pub trait FactoryInput {
+    type Value;
+}
+
+impl<A, R> FactoryInput for fn(A) -> R {
+    type Value = R;
+}
+
+/// For internal purposes only. Should not be used.
 /// Creates the value of `init!` from its last intermediate provider. Its message explains
 /// how to list modules when one of them is created from the exports of another.
 #[doc(hidden)]
@@ -443,7 +482,7 @@ impl<T> SameExport<T> for T {
     label = "cannot create `{Value}` from the modules listed here",
     note = "`init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `{Value}`",
     note = "if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`",
-    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule<'a>; }}`"
+    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule<'_>; }}`"
 )]
 pub trait InitProvider<'prov, Value> {
     fn init(&'prov self) -> Value;

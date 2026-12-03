@@ -1,0 +1,18 @@
+error[E0597]: `provider` does not live long enough
+  --> tests/ui/shortened_provide_cannot_outlive_provider.rs:10:9
+   |
+ 8 |     let escaped: &'static String = {
+   |                  --------------- type annotation requires that `provider` is borrowed for `'static`
+ 9 |         let provider = Provider(String::from("short"));
+   |             -------- binding `provider` declared here
+10 |         provider.provide()
+   |         ^^^^^^^^ borrowed value does not live long enough
+11 |     };
+   |     - `provider` dropped here while still borrowed
+   |
+note: requirement that the value outlives `'static` introduced here
+  --> tests/ui/shortened_provide_cannot_outlive_provider.rs:3:1
+   |
+ 3 | #[provider]
+   | ^^^^^^^^^^^
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -82,6 +82,9 @@ fn main() {
     let _facade: Facade = provider.provide();
 }
 ```
+In the types of `#[provide]` and `#[export]` attributes, `'prov` is the borrow of the provider (ex: `#[provide(&'prov DepOne, &self.shared)]`), and elided lifetimes default to it (ex: `#[provide(&DepOne, &self.shared)]`). It is reserved: nject structs can't declare a lifetime named `'prov`.
+
+A shared reference given by a `#[provide]` is also given for any shorter lifetime (ex: `#[provide(&'static str, "name")]` for a `Facade<'a>(&'a str)`). A `#[provide]` on a field holding a mutable reference gives a shared reference to its value.
 ### Works with dyn traits
 ```rust
 use nject::{injectable, provider};
@@ -228,6 +231,7 @@ fn main() {
     let _facade = Provider.provide::<Facade>();
 }
 ```
+Factory inputs can elide the provider borrow, including in a path (ex: `|config: &Config|`, or `|wrapper: Wrapper|` for `Wrapper<'a>`).
 ### Use modules to export internal shared dependencies
 ```rust
 use nject::{init, injectable, provider};
@@ -287,6 +291,9 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
+`#[cfg]` and `#[cfg_attr]` on fields apply to injection, imports, exports and provides: disabled fields don't need their types or dependencies to exist. To conditionally add a scope field, put `#[cfg_attr(condition, scope(...))]` on the provider.
+
+The `allow` and `expect` lint attributes of a struct also apply to the code generated for it, which repeats its types and the expressions of its attributes.
 #### Limitations
 1. Internal dependencies can only be exported by a single module. To share a type between modules, make it visible to the provider (ex: `pub(crate)`) and export it on the struct as a [public dependency](#use-modules-to-export-public-dependencies).
 1. Modules are imported through the name of their struct, or a `use` of it (including renames and re-exports), but not through a type alias: `#[module]` declares a macro with the struct's name, which the provider calls. Importing a type alias, or a struct without `#[module]`, fails with "cannot find macro `Name`".
@@ -468,7 +475,7 @@ fn main() {
 1. Exports of a type must use the same lifetimes in every module: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
 
 ### Initialize modules created from other modules
-`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
+`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`). Only the first listed module can have a `'static` lifetime: nothing is listed before it.
 ```rust
 use nject::{init, injectable, module, provider};
 
@@ -517,7 +524,7 @@ fn main() {
     assert_eq!(provider.provide::<&Pool>().port, 5432);
 
     init! {
-        let borrowing: BorrowingProvider = ConfigModule, PortModule<'a>;
+        let borrowing: BorrowingProvider = ConfigModule, PortModule<'_>;
     }
     assert_eq!(borrowing.provide::<u16>(), 5432);
 }
@@ -631,7 +638,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. A provider's `#[provide]` must also compile for the provider: its factory inputs, and what its value uses, can't be only provided by a scope.
+1. A provider's `#[provide]` whose factory inputs are only given by a scope is only available in the scope. Its value must still compile for the provider: what it uses besides its factory inputs (ex: `self.provide()`) can't be only provided by a scope.
 1. In a scope, `self` converts to the provider only where Rust applies deref (ex: method calls, arguments typed as the provider). Where a type is inferred from `self`, it is the scope's: name the provider with `Self` if the scope doesn't fit (ex: `Self::clone(self)` rather than `self.clone()`, which clones the reference to the scope; `describe::<Self>(self)` rather than `describe(self)` if only the provider implements what `describe` requires).
 ### Inject providers for post-creation value injection
 ```rust

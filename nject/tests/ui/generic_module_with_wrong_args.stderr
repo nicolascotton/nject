@@ -5,7 +5,7 @@ error: the generic arguments of `OptionModule` don't match its generic parameter
    | ^^^^^^^^^
 ...
 11 | #[provider]
-   | ----------- in this attribute macro expansion
+   | ----------- in this derive macro expansion
 
 error[E0107]: struct takes at most 2 generic arguments but 3 generic arguments were supplied
   --> tests/ui/generic_module_with_wrong_args.rs:12:27
@@ -20,3 +20,20 @@ note: struct defined here, with at most 2 generic parameters: `T`, `U`
    |
  6 | struct OptionModule<T, U = u8>(
    |        ^^^^^^^^^^^^ -  ------
+
+error[E0107]: struct takes at most 2 generic arguments but 3 generic arguments were supplied
+  --> tests/ui/generic_module_with_wrong_args.rs:12:27
+   |
+11 | #[provider]
+   | ----------- this derive macro might not support items with generic parameters
+12 | struct Provider(#[import] OptionModule<u8, u16, u32>);
+   |                           ^^^^^^^^^^^^
+
+error[E0107]: struct takes at most 2 generic arguments but 3 generic arguments were supplied
+  --> tests/ui/generic_module_with_wrong_args.rs:12:27
+   |
+10 | #[injectable]
+   | ------------- this derive macro might not support items with generic parameters
+11 | #[provider]
+12 | struct Provider(#[import] OptionModule<u8, u16, u32>);
+   |                           ^^^^^^^^^^^^

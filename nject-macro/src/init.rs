@@ -7,6 +7,7 @@ use syn::{
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
     visit::Visit,
+    visit_mut::VisitMut,
 };
 
 /// Two forms:
@@ -181,6 +182,41 @@ impl<'ast> Visit<'ast> for LifetimeCollector {
     }
 }
 
+/// Names the elided lifetimes (`'_`) of the listed modules (ex: `PortModule<'_>`), which the
+/// intermediate providers declare as params: each one is a distinct lifetime, like in a function
+/// signature. Higher-ranked ones (ex: `for<'a> fn(&'_ str)`) are kept.
+fn name_elided_lifetimes(modules: &[Type]) -> Vec<Type> {
+    struct Elided(usize);
+    impl VisitMut for Elided {
+        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+            if lifetime.ident == "_" {
+                *lifetime = Lifetime::new(&format!("'nject_elided{}", self.0), lifetime.span());
+                self.0 += 1;
+            }
+        }
+        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+        fn visit_parenthesized_generic_arguments_mut(
+            &mut self,
+            _: &mut syn::ParenthesizedGenericArguments,
+        ) {
+        }
+        fn visit_trait_bound_mut(&mut self, bound: &mut syn::TraitBound) {
+            if bound.lifetimes.is_none() {
+                syn::visit_mut::visit_trait_bound_mut(self, bound);
+            }
+        }
+    }
+    let mut elided = Elided(0);
+    modules
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            elided.visit_type_mut(&mut m);
+            m
+        })
+        .collect()
+}
+
 /// Name of the intermediate provider holding the modules listed before `modules[index]` (all of
 /// them if `index` is past the end). It appears in errors, ex: "`u16` cannot be provided by
 /// `ModulesListedBeforePoolModule`" when creating `PoolModule` requires an unlisted export.
@@ -331,21 +367,14 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
 
 /// Rejects the lifetimes the listed modules can't have. A module is created from an intermediate
 /// provider, which it borrows for its lifetimes: they can't be `'static`, since `init!` keeps the
-/// intermediate providers in local variables.
-fn validate_module_lifetimes(module: &Type, allow_elided: bool) -> syn::Result<()> {
-    for lifetime in lifetimes_in_type(module) {
-        if lifetime.ident == "static" && has_static_module_arg(module) {
-            return Err(syn::Error::new_spanned(
-                module,
-                "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'a>; }`",
-            ));
-        }
-        if lifetime.ident == "_" && !allow_elided {
-            return Err(syn::Error::new_spanned(
-                module,
-                "name the lifetimes of the listed modules, of any name (ex: `SecondModule<'a>`): `init!` declares them",
-            ));
-        }
+/// intermediate providers in local variables. The first module is the exception: it is created
+/// from a unit struct, which lives as long as the program.
+fn validate_module_lifetimes(module: &Type, index: usize) -> syn::Result<()> {
+    if index > 0 && has_static_module_arg(module) {
+        return Err(syn::Error::new_spanned(
+            module,
+            "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named or elided lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'_>; }`",
+        ));
     }
     Ok(())
 }
@@ -367,15 +396,15 @@ fn has_static_module_arg(module: &Type) -> bool {
 fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
     // The intermediate providers are dropped when the expression returns, so the provider
     // can't keep references to them: only the block form keeps them alive.
-    for module in modules {
-        validate_module_lifetimes(module, true)?;
+    for (index, module) in modules.iter().enumerate() {
+        validate_module_lifetimes(module, index)?;
         if lifetimes_in_type(module)
             .iter()
             .any(|l| l.ident != "static")
         {
             return Err(syn::Error::new_spanned(
                 module,
-                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
+                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'_>; }`",
             ));
         }
     }
@@ -397,9 +426,10 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
     let mut all_tokens = Vec::new();
 
     for decl in declarations {
-        for module in &decl.modules {
-            validate_module_lifetimes(module, false)?;
+        for (index, module) in decl.modules.iter().enumerate() {
+            validate_module_lifetimes(module, index)?;
         }
+        let modules = name_elided_lifetimes(&decl.modules);
         let mutability = if decl.is_mut {
             quote! { mut }
         } else {
@@ -412,7 +442,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string())?;
+        let (let_bindings, last_ref) = gen_chain(&modules, &ident.unraw().to_string())?;
         all_tokens.push(quote! {
             #(#let_bindings)*
             let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);
@@ -425,7 +455,27 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_lifetimes_from_type, lifetimes_in_type};
+    use super::{collect_lifetimes_from_type, lifetimes_in_type, name_elided_lifetimes};
+    use quote::ToTokens;
+
+    #[test]
+    fn elided_lifetimes_are_named_once_each_except_higher_ranked_ones() {
+        let modules = [
+            syn::parse_str("M<'_, &'_ u8>").unwrap(),
+            syn::parse_str("N<'a, '_, fn(&'_ str), Box<dyn for<'b> Fn(&'_ str)>>").unwrap(),
+        ];
+        let named = name_elided_lifetimes(&modules)
+            .iter()
+            .map(|m| m.to_token_stream().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            named,
+            [
+                "M < 'nject_elided0 , & 'nject_elided1 u8 >",
+                "N < 'a , 'nject_elided2 , fn (& '_ str) , Box < dyn for < 'b > Fn (& '_ str) > >",
+            ]
+        );
+    }
 
     fn names(lifetimes: &[syn::Lifetime]) -> Vec<String> {
         lifetimes.iter().map(|l| l.ident.to_string()).collect()

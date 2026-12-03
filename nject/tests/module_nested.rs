@@ -86,10 +86,12 @@ mod same_scope {
     #[provider]
     pub struct BareProvider(#[import] pub LocalModule);
 
-    // `self::…` path – resolved via the local-alias `pub(crate) use`.
+    // `self::…` path – resolved via the local-alias `pub(crate) use`. The struct's lint
+    // attributes cover the impls generated for its imports, which repeat the path.
+    #[allow(unused_qualifications)]
     #[injectable]
     #[provider]
-    pub struct SelfProvider(#[import] pub LocalModule);
+    pub struct SelfProvider(#[import] pub self::LocalModule);
 }
 
 #[test]

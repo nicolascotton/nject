@@ -2,7 +2,7 @@ error: Unable to parse export attribute.
  --> tests/ui/invalid_export_attr_on_field.rs:9:5
   |
 9 |     #[export(Dep, Dep)]
-  |     ^
+  |     ^^^^^^^^^^^^^^^^^^^
 
 error: expected `|`
  --> tests/ui/invalid_export_attr_on_field.rs:9:19

@@ -1,10 +1,9 @@
-use crate::core::{DeriveInput, FactoryExpr, error};
-use proc_macro::TokenStream;
-use quote::quote;
+use crate::core::{DeriveInput, FactoryExpr, error, fresh_ident, provided_type};
+use proc_macro2::TokenStream;
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Expr, PatType, Token,
     parse::{Parse, ParseStream},
-    spanned::Spanned,
 };
 
 struct InjectExpr(Box<Expr>, Vec<PatType>);
@@ -19,28 +18,31 @@ impl Parse for InjectExpr {
     }
 }
 
-pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream> {
     input.ensure_struct(
         "injectable",
         Some("to inject an enum, use `#[inject(...)]` with the value to inject"),
     )?;
     let ident = &input.ident;
+    let provider_param = fresh_ident(format_ident!("NjectProvider"), &input.to_token_stream());
     let fields = input.fields();
     let types = input.field_types();
     let keys = input.field_idents();
+    // The last `#[inject]` of a field is used, but all of them must be valid.
     let attributes = fields
         .iter()
         .map(|f| {
-            let Some(attr) = f.attrs.iter().rfind(|a| a.path().is_ident("inject")) else {
-                return Ok(None);
-            };
-            attr.parse_args::<InjectExpr>().map(Some).map_err(|e| {
-                error::combine(
-                    syn::Error::new(attr.span(), "Unable to parse inject attribute"),
-                    e,
-                )
-            })
+            let mut last = None;
+            for attr in f.attrs.iter().filter(|a| a.path().is_ident("inject")) {
+                let parsed = attr.parse_args::<InjectExpr>().map_err(|e| {
+                    error::combine(
+                        syn::Error::new_spanned(attr, "Unable to parse inject attribute"),
+                        e,
+                    )
+                })?;
+                last = Some(parsed);
+            }
+            Ok(last)
         })
         .collect::<syn::Result<Vec<_>>>()?;
     let generic_params = input.generic_params();
@@ -106,28 +108,24 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
     let mut prov_types = Vec::<_>::with_capacity(types.len());
     for (t, a) in types.iter().zip(&attributes) {
         if let Some(attr) = a {
-            for attr_type in attr.1.iter().map(|x| &x.ty) {
-                prov_types.push(quote! {#attr_type});
+            for attr_type in attr.1.iter().map(|x| provided_type(&x.ty)) {
+                prov_types.push(attr_type);
             }
         } else {
             prov_types.push(quote! {#t});
         }
     }
     prov_types.dedup_by(|a, b| a.to_string() == b.to_string());
-    let output = quote! {
-        #[derive(::nject::InjectableHelperAttr)]
-        #input
-
-        impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+    Ok(quote! {
+        impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
         {
             #[inline]
-            fn inject(provider: &'prov NjectProvider) -> #ident<#(#generic_keys),*> {
+            fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
                 #creation_output
             }
         }
-    };
-    Ok(output.into())
+    })
 }

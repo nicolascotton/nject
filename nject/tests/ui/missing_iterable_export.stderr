@@ -15,7 +15,7 @@ note: required by a bound in `Provider::iter`
   |
 3 | #[provider]
   | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-  = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
  --> tests/ui/missing_iterable_export.rs:7:35
