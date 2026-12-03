@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. With Rust's default recursion limit, a provider with `#[provide]` attributes or imported modules supports dependency chains about 80 levels deep; a provider without sources supports about 125. For a deeper acyclic chain, raise the limit at the root of the crate that fails (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
+1. With Rust's default recursion limit, dependency chains of about 40 levels with sources (`#[provide]` or imports), or 60 without sources, compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 80 or 125 levels respectively. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};
@@ -341,7 +341,7 @@ mod sub {
 #[provider]
 struct Provider {
     #[import]
-    // Modules can be imported through any path, including `use` aliases and re-exports.
+    // Imports can be owned or borrowed, including through an alias such as `type Shared<'a> = &'a Module`.
     sub_mod: sub::Module,
 }
 
@@ -350,6 +350,7 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
+`#[cfg]` and `#[cfg_attr]` on fields apply to injection, exports and provides. Disabled fields don't need their types or dependencies to be installed. To conditionally add a scope field, put `#[cfg_attr(condition, scope(...))]` on the provider.
 #### Limitations
 1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last struct export of the type among its modules (in import order), otherwise the type as an injectable (including field exports). Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
 
@@ -521,7 +522,29 @@ fn main() {
     assert_eq!(borrowing.provide::<u16>(), 5432);
 }
 ```
+Listed module types can use the enclosing function's type and const parameters. When selection must be checked at the call site, bound the intermediate provider. Here `WithModules<&M<T>>` is the provider after listing `M<T>`:
+
+```rust
+use nject::{init, injectable, module, Provider, WithModules};
+
+#[injectable]
+#[module]
+#[export(T, T::default())]
+#[export(u8, 42)]
+struct M<T: Default>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+
+fn value<T: Default>() -> T
+where
+    for<'p> WithModules<&'p M<T>>: Provider<'p, T>,
+{
+    init!(M<T>)
+}
+
+assert_eq!(value::<u8>(), 42); // The last export wins when T is u8.
+assert_eq!(value::<u16>(), 0);
+```
 #### Limitations
+1. A bound for every provider borrow (`for<'p>` above) can require the module's type arguments to be `'static` on current Rust. Borrowing a local module in a concrete `init!` block doesn't require it to be `'static`.
 1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
 
 ### Use scopes to scope dependencies

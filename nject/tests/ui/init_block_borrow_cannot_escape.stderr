@@ -1,0 +1,7 @@
+error[E0515]: cannot return value referencing temporary value
+  --> tests/ui/init_block_borrow_cannot_escape.rs:10:5
+   |
+ 9 |     init! { let value: &str = M; }
+   |     ------------------------------ temporary value created here
+10 |     value
+   |     ^^^^^ returns a value referencing data owned by the current function

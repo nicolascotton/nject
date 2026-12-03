@@ -1,0 +1,17 @@
+error[E0277]: module `M` is listed twice in `init!`
+  --> tests/ui/init_duplicate_module_alias.rs:10:17
+   |
+10 |     let _: u8 = init!(M, Same);
+   |                 ^^^^^^^^^^^^^^ each module may be listed only once
+   |
+help: the trait `nject::init_context::Unique<M>` is not implemented for `Bool<true>`
+      but it is implemented for `Bool<false>`
+  --> src/init_context.rs
+   |
+   | impl<M> Unique<M> for Bool<false> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `&M` to implement `nject::init_context::Disjoint<&M>`
+   = note: required for `(&M, &M)` to implement `nject::init_context::Valid`
+   = note: required for `WithModules<(&M, &M)>` to implement `Provider<'_, _>`
+   = note: required for `WithModules<(&M, &M)>` to implement `nject::InitProvider<'_, _>`
+   = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)

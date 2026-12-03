@@ -57,6 +57,30 @@ impl ToTokens for DeriveInput {
 }
 
 impl DeriveInput {
+    /// Bundle consumed struct helpers in one inert attribute. One helper per export/provide
+    /// would spend one level of macro recursion per source before the derive runs.
+    pub fn pack_attrs(&mut self, bundle: &Ident, names: &[&str]) {
+        let (helpers, mut rest): (Vec<_>, _) = std::mem::take(&mut self.input.attrs)
+            .into_iter()
+            .partition(|a| names.iter().any(|name| a.path().is_ident(name)));
+        if !helpers.is_empty() {
+            rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
+        }
+        self.input.attrs = rest;
+    }
+
+    pub fn unpack_attrs(&mut self, bundle: &str) -> syn::Result<()> {
+        let mut attrs = Vec::new();
+        for attr in std::mem::take(&mut self.input.attrs) {
+            if attr.path().is_ident(bundle) {
+                attrs.extend(attr.parse_args_with(Attribute::parse_outer)?);
+            } else {
+                attrs.push(attr);
+            }
+        }
+        self.input.attrs = attrs;
+        Ok(())
+    }
     /// Fails unless the input is a struct, which `fields` requires.
     pub fn ensure_struct(&self, macro_name: &str, hint: Option<&str>) -> syn::Result<()> {
         let span = match &self.data {

@@ -14,7 +14,9 @@
 
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
+mod init_context;
 mod type_selection;
+pub use init_context::WithModules;
 // The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
 #[doc(hidden)]
 pub use type_selection::{
@@ -365,8 +367,30 @@ where
     message = "`{Self}` is not an nject module",
     note = "mark the imported module struct with `#[module]`"
 )]
-pub trait ModuleFamily {
+pub trait ModuleFamily<P = ()> {
     type Family;
+    /// Canonical module type, including for aliases to references. `P` makes this projection
+    /// local to the provider's crate for coherence, even when the module is external.
+    type Module;
+    fn as_module(&self) -> &Self::Module;
+}
+
+impl<P, M: ModuleFamily<P>> ModuleFamily<P> for &M {
+    type Family = M::Family;
+    type Module = M::Module;
+    #[inline]
+    fn as_module(&self) -> &Self::Module {
+        M::as_module(self)
+    }
+}
+
+impl<P, M: ModuleFamily<P>> ModuleFamily<P> for &mut M {
+    type Family = M::Family;
+    type Module = M::Module;
+    #[inline]
+    fn as_module(&self) -> &Self::Module {
+        M::as_module(self)
+    }
 }
 
 /// For internal purposes only. Should not be used.

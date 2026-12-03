@@ -1,33 +1,26 @@
-error[E0277]: `init!` cannot create `Provider`
+error[E0277]: the trait bound `(): nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not satisfied
   --> tests/ui/init_missing_module_with_field_export.rs:31:31
    |
 31 |     let _provider: Provider = init!();
-   |                               ^^^^^^^ cannot create `Provider` from the modules listed here
+   |                               ^^^^^^^ the trait `nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not implemented for `()`
    |
-help: the trait `nject::Import<ConfigModule>` is not implemented for `ModulesListedInInit`
-  --> tests/ui/init_missing_module_with_field_export.rs:31:31
+help: the trait `nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not implemented for `()`
+      but it is implemented for `(_, _)`
+  --> src/init_context.rs
    |
-31 |     let _provider: Provider = init!();
-   |                               ^^^^^^^
-   = note: `init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `Provider`
-   = note: if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`
-   = note: if a module keeps references to the exports of another module, use the block form: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`
-help: the trait `nject::Import<ConfigModule>` is implemented for `Provider`
-  --> tests/ui/init_missing_module_with_field_export.rs:26:1
-   |
-26 | #[provider]
-   | ^^^^^^^^^^^
-note: required for `&Config` to implement `Injectable<'_, ModulesListedInInit>`
+   | / impl<T, C, L, R: ExportTree<T, C>> Lookup<T, C> for (L, R)
+   | | where
+   | |     Bool<{ gca!(HAS::<T, C, R>) }>: Branch<T, C, L, R>,
+   | |_______________________________________________________^
+   = help: for that trait implementation, expected `(_, _)`, found `()`
+   = note: required for `WithModules<()>` to implement `nject::Import<ConfigModule>`
+note: required for `&Config` to implement `Injectable<'_, WithModules<()>>`
   --> tests/ui/init_missing_module_with_field_export.rs:7:1
    |
  7 | #[module]
-   | ^^^^^^^^^
-note: required for `ModulesListedInInit` to implement `nject::Provider<'_, &Config>`
-  --> tests/ui/init_missing_module_with_field_export.rs:31:31
-   |
-31 |     let _provider: Provider = init!();
-   |                               ^^^^^^^
+   | ^^^^^^^^^ type parameter would need to implement `Injectable<'_, WithModules<()>>`
+   = note: required for `WithModules<()>` to implement `nject::Provider<'_, &Config>`
    = note: 4 redundant requirements hidden
-   = note: required for `ModulesListedInInit` to implement `nject::Provider<'_, Provider>`
-   = note: required for `ModulesListedInInit` to implement `nject::InitProvider<'_, Provider>`
-   = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: required for `WithModules<()>` to implement `nject::Provider<'_, Provider>`
+   = note: required for `WithModules<()>` to implement `nject::InitProvider<'_, Provider>`
+   = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

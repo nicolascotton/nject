@@ -2,14 +2,12 @@ use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, error, fresh_ident, member, provided_type,
     with_lint_attrs,
 };
-use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
 use std::collections::HashSet;
 use syn::{GenericParam, Type, spanned::Spanned, visit::Visit};
 
-pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     input.ensure_struct("module", None)?;
     let ident = &input.ident;
     let tokens = input.to_token_stream();
@@ -166,28 +164,18 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         })
         .collect::<Vec<_>>();
 
-    let family_output = if needs_family {
+    let family_marker = needs_family.then(|| {
         let vis = &input.vis;
         quote! {
             #[doc(hidden)]
             #vis struct #family_ident;
 
-            impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>
-                where #where_predicates
-            {
-                type Family = #family_ident;
-            }
         }
+    });
+    let family = if needs_family {
+        quote!(#family_ident)
     } else {
-        // Each module is a family: providers find the module of any family they import (see
-        // `nject::ImportFamily`), without knowing whether it needs one.
-        quote! {
-            impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>
-                where #where_predicates
-            {
-                type Family = Self;
-            }
-        }
+        quote!(Self)
     };
 
     // The provider gets the struct exports through their tree.
@@ -225,26 +213,22 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         }
     };
 
-    let generated = with_lint_attrs(
-        &input,
+    Ok(with_lint_attrs(
+        input,
         quote! {
             #(#struct_export_outputs)*
             #exports_tree_output
             #(#export_outputs)*
-            #family_output
+            #family_marker
+            impl<#(#generic_params,)* NjectProvider> ::nject::ModuleFamily<NjectProvider> for #ident<#(#generic_keys),*>
+                where #where_predicates {
+                type Family = #family;
+                type Module = Self;
+                #[inline]
+                fn as_module(&self) -> &Self { self }
+            }
         },
-    );
-    // The struct without its exports, which are read: rustc would otherwise resolve each one as a
-    // helper attribute, one level of macro recursion each (the limit is 128 by default).
-    let mut emitted: syn::DeriveInput = (*input).clone();
-    emitted.attrs.retain(|a| !a.path().is_ident("export"));
-    let output = quote! {
-        #[derive(::nject::ModuleHelperAttr)]
-        #[allow(clippy::duplicated_attributes)]
-        #emitted
-        #generated
-    };
-    Ok(output.into())
+    ))
 }
 
 /// The index of the first struct export, in `nject::RefInjectable`: from 1, the number of an
@@ -324,10 +308,12 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
             const LAST: usize = 0;
         }
 
-        impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>
+        impl<#(#generic_params,)* NjectProvider> ::nject::ModuleFamily<NjectProvider> for #ident<#(#generic_keys),*>
             where #where_predicates
         {
             type Family = Self;
+            type Module = Self;
+            fn as_module(&self) -> &Self { self }
         }
     }
 }

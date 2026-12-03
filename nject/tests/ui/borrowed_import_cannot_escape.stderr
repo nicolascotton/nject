@@ -1,0 +1,36 @@
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/borrowed_import_cannot_escape.rs:13:9
+   |
+11 |     let escaped: &'static str = {
+   |                  ------------ type annotation requires that borrow lasts for `'static`
+12 |         let m = M(String::from("short"));
+13 |         P(&m).provide()
+   |         ^^^^^         - temporary value is freed at the end of this statement
+   |         |
+   |         creates a temporary value which is freed while still in use
+   |
+note: requirement that the value outlives `'static` introduced here
+  --> tests/ui/borrowed_import_cannot_escape.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0597]: `m` does not live long enough
+  --> tests/ui/borrowed_import_cannot_escape.rs:13:11
+   |
+11 |     let escaped: &'static str = {
+   |                  ------------ type annotation requires that `m` is borrowed for `'static`
+12 |         let m = M(String::from("short"));
+   |             - binding `m` declared here
+13 |         P(&m).provide()
+   |           ^^ borrowed value does not live long enough
+14 |     };
+   |     - `m` dropped here while still borrowed
+   |
+note: requirement that the value outlives `'static` introduced here
+  --> tests/ui/borrowed_import_cannot_escape.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

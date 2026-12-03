@@ -1,10 +1,9 @@
 use crate::core::{DeriveInput, Factory, error, provided_type, with_lint_attrs};
-use proc_macro::TokenStream;
+use proc_macro2::TokenStream;
 use quote::quote;
 use syn::spanned::Spanned;
 
-pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream> {
     input.ensure_struct(
         "injectable",
         Some("to inject an enum, use `#[inject(...)]` with the value to inject"),
@@ -104,12 +103,5 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     };
-    let impl_output = with_lint_attrs(&input, impl_output);
-    let output = quote! {
-        #[derive(::nject::InjectableHelperAttr)]
-        #input
-
-        #impl_output
-    };
-    Ok(output.into())
+    Ok(with_lint_attrs(input, impl_output))
 }

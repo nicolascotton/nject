@@ -1,6 +1,52 @@
 use nject::{init, injectable, module, provider};
 
 #[test]
+fn init_steps_keep_import_order_for_iteration() {
+    #[injectable]
+    #[module]
+    #[export(u8, N)]
+    struct M<const N: u8>;
+    #[injectable]
+    #[module]
+    struct Empty;
+
+    struct Values(Vec<u8>, u8);
+    impl<'p, P: nject::Iterable<'p, u8> + nject::Provider<'p, u8>> nject::Injectable<'p, P> for Values {
+        fn inject(p: &'p P) -> Self {
+            Self(p.iter().collect(), p.provide())
+        }
+    }
+    let Values(all, last) = init!(M<7>, Empty, M<3>, M<9>);
+    assert_eq!(all, [7, 3, 9]);
+    assert_eq!(last, 9);
+}
+
+#[test]
+fn init_in_generic_functions_uses_callers_type_and_const_arguments() {
+    #[injectable]
+    #[module]
+    #[export(usize, N)]
+    struct M<T, const N: usize>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+    #[injectable]
+    struct App<T, const N: usize>(M<T, N>, usize);
+    fn make<T, const N: usize>() -> App<T, N>
+    where
+        for<'p> nject::WithModules<&'p M<T, N>>: nject::Provider<'p, App<T, N>>,
+    {
+        init!(M<T,N>)
+    }
+    fn block<T, const N: usize>() -> usize
+    where
+        for<'p> nject::WithModules<&'p M<T, N>>: nject::Provider<'p, usize>,
+    {
+        init! { let n: usize = M<T,N>; }
+        n
+    }
+    assert_eq!(make::<String, 17>().1, 17);
+    assert_eq!(block::<u8, 23>(), 23);
+}
+
+#[test]
 fn init_expr_without_modules_should_provide_target() {
     #[derive(Debug, PartialEq)]
     #[injectable]

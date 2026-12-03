@@ -1,7 +1,104 @@
 //! Exports and `#[provide]`s are selected by type, not by type name: aliases, associated types,
 //! different types with the same name, generic exports, and modules imported through aliases.
 
+#![deny(recursion_depth_exceeding_limit)]
+
 use nject::{init, injectable, module, provider};
+
+#[test]
+fn dependency_chain_of_forty_edges_works_without_a_recursion_warning() {
+    macro_rules! chain {
+        ($first:ident; $($step:ident)*; $last:ident) => {
+            chain!(@pairs [$($step)* $last] [$first $($step)*]);
+        };
+        (@pairs [$($name:ident)*] [$($input:ident)*]) => { $(
+            #[injectable] struct $name($input);
+            impl From<$name> for u8 {
+                fn from(value: $name) -> Self { value.0.into() }
+            }
+        )* };
+    }
+    chain!(u8;
+        D1 D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20
+        D21 D22 D23 D24 D25 D26 D27 D28 D29 D30 D31 D32 D33 D34 D35 D36 D37 D38 D39; D40);
+    #[provider]
+    #[provide(u8, 1)]
+    struct P;
+    assert_eq!(u8::from(P.provide::<D40>()), 1);
+}
+
+#[test]
+fn all_factory_input_sites_preserve_hidden_path_lifetimes() {
+    #[injectable]
+    struct Shared<'a>(&'a u8);
+    #[nject::inject(|s: Shared| Self(*s.0))]
+    struct OnStruct(u8);
+    #[injectable]
+    struct OnField(#[inject(|s: Shared| *s.0)] u8);
+    #[provider]
+    #[provide(u16, |s: Shared| u16::from(*s.0))]
+    struct P<T>(#[provide] u8, T);
+    let p = P(17, ());
+    assert_eq!(
+        (
+            p.provide::<OnStruct>().0,
+            p.provide::<OnField>().0,
+            p.provide::<u16>()
+        ),
+        (17, 17, 17)
+    );
+}
+
+#[test]
+fn borrowed_module_aliases_use_the_actual_module_in_root_and_scope() {
+    struct Internal(u8);
+    #[module]
+    #[export(u8, self.0.0)]
+    struct M<T>(#[export] Internal, T);
+    type Borrowed<'a, T> = &'a M<T>;
+    #[provider]
+    #[scope(#[arg] #[import] Borrowed<'scope, u16>)]
+    struct P<'a>(#[import] Borrowed<'a, u8>);
+    let a = M(Internal(1), 0u8);
+    let b = M(Internal(2), 0u16);
+    let p = P(&a);
+    let s = p.scope(&b);
+    assert!(std::ptr::eq(p.provide::<&Internal>(), &a.0));
+    assert!(std::ptr::eq(s.provide::<&Internal>(), &b.0));
+    assert_eq!(s.provide::<u8>(), 2);
+    assert_eq!(s.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+}
+
+#[test]
+fn field_export_through_a_mutably_borrowed_module_alias_reborrows_the_field() {
+    struct State(u8);
+    #[module]
+    struct M(#[export] State);
+    type Borrowed<'a> = &'a mut M;
+    #[provider]
+    struct P<'a>(#[import] Borrowed<'a>);
+    let mut m = M(State(5));
+    let p = P(&mut m);
+    assert_eq!(p.provide::<&State>().0, 5);
+    m.0.0 = 7;
+    assert_eq!(m.0.0, 7);
+}
+
+#[test]
+fn generic_request_on_concrete_provider_honors_the_selected_source() {
+    #[injectable]
+    struct Service(#[inject(1)] u8);
+    #[provider]
+    #[provide(Service, Service(2))]
+    struct P;
+    fn get<'p, T>(p: &'p P) -> T
+    where
+        P: nject::Provider<'p, T>,
+    {
+        p.provide()
+    }
+    assert_eq!(get::<Service>(&P).0, 2);
+}
 
 #[test]
 fn selection_preserves_user_names_in_its_bounds() {

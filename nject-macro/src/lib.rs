@@ -7,34 +7,83 @@ mod inject;
 mod injectable;
 mod module;
 mod provider;
-use crate::core::item_with_error;
+use crate::core::{DeriveInput, item_with_error, with_lint_attrs};
 use init::handle_init;
 use inject::handle_inject;
 use injectable::handle_injectable;
 use module::handle_module;
 use proc_macro::TokenStream;
 use provider::handle_provider;
-use quote::quote;
+use quote::{format_ident, quote};
+
+// Attribute macros see unconfigured fields. Derives run after rustc evaluates cfg/cfg_attr,
+// so disabled types are never named and tuple members have their actual indices.
+fn derive_impl(
+    item: TokenStream,
+    bundle: Option<&str>,
+    generate: fn(&DeriveInput) -> syn::Result<proc_macro2::TokenStream>,
+    fallback: fn(&DeriveInput) -> proc_macro2::TokenStream,
+) -> TokenStream {
+    let result = syn::parse::<DeriveInput>(item).and_then(|mut input| {
+        if let Some(bundle) = bundle {
+            input.unpack_attrs(bundle)?;
+        }
+        Ok(generate(&input).unwrap_or_else(|e| {
+            let extra = with_lint_attrs(&input, fallback(&input));
+            let error = e.to_compile_error();
+            quote! { #extra #error }
+        }))
+    });
+    result.unwrap_or_else(|e| e.to_compile_error()).into()
+}
+
+fn prepare_derive(
+    item: TokenStream,
+    derive: proc_macro2::TokenStream,
+    bundle: &str,
+    names: &[&str],
+) -> TokenStream {
+    match syn::parse::<DeriveInput>(item) {
+        Ok(mut input) => {
+            input.pack_attrs(&format_ident!("{bundle}"), names);
+            quote! { #derive #input }.into()
+        }
+        Err(e) => e.to_compile_error().into(),
+    }
+}
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
 #[proc_macro_derive(InjectableHelperAttr, attributes(inject))]
-pub fn injectable_helper_attr(_item: TokenStream) -> TokenStream {
-    TokenStream::new()
+pub fn injectable_helper_attr(item: TokenStream) -> TokenStream {
+    derive_impl(item, None, handle_injectable, |_| quote! {})
 }
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ModuleHelperAttr, attributes(export))]
-pub fn module_helper_attr(_item: TokenStream) -> TokenStream {
-    TokenStream::new()
+#[proc_macro_derive(ModuleHelperAttr, attributes(export, __nject_exports))]
+pub fn module_helper_attr(item: TokenStream) -> TokenStream {
+    derive_impl(
+        item,
+        Some("__nject_exports"),
+        handle_module,
+        module::gen_fallback_impls,
+    )
 }
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ProviderHelperAttr, attributes(import, provide, scope))]
-pub fn provider_helper_attr(_item: TokenStream) -> TokenStream {
-    TokenStream::new()
+#[proc_macro_derive(
+    ProviderHelperAttr,
+    attributes(import, provide, scope, __nject_sources)
+)]
+pub fn provider_helper_attr(item: TokenStream) -> TokenStream {
+    derive_impl(
+        item,
+        Some("__nject_sources"),
+        handle_provider,
+        provider::gen_provider_core,
+    )
 }
 
 /// For internal purposes only. Should not be used.
@@ -58,9 +107,8 @@ pub fn scope_helper_attr(_item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn injectable(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_injectable(item.clone()).unwrap_or_else(|e| {
-        item_with_error(item, e, quote!(::nject::InjectableHelperAttr), |_| quote!())
-    })
+    let item: proc_macro2::TokenStream = item.into();
+    quote! { #[derive(::nject::InjectableHelperAttr)] #item }.into()
 }
 
 /// Use the given value to inject.
@@ -117,14 +165,12 @@ pub fn inject(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_provider(item.clone()).unwrap_or_else(|e| {
-        item_with_error(
-            item,
-            e,
-            quote!(::nject::ProviderHelperAttr),
-            provider::gen_provider_core,
-        )
-    })
+    prepare_derive(
+        item,
+        quote! { #[derive(::nject::ProviderHelperAttr)] },
+        "__nject_sources",
+        &["provide", "scope"],
+    )
 }
 
 /// Declare a module to export internal types.
@@ -170,15 +216,13 @@ pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
-    handle_module(attr, item.clone()).unwrap_or_else(|e| {
-        item_with_error(
-            item,
-            e,
-            quote!(::nject::ModuleHelperAttr),
-            module::gen_fallback_impls,
-        )
-    })
+pub fn module(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    prepare_derive(
+        item,
+        quote! { #[derive(::nject::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
+        "__nject_exports",
+        &["export"],
+    )
 }
 
 /// Create a provider (or any injectable value), with the modules it imports.
