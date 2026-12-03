@@ -20,9 +20,76 @@ pub use init_context::WithModules;
 // The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
 #[doc(hidden)]
 pub use type_selection::{
-    At, Bool, Empty, ExportTree, Exported, FindFamily, IterateModule, IterateSources, IterateTree,
-    Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, Select,
+    At, Bool, Empty, ExportTree, Exported, FindFamily, HasExport, ImportAt, IterateModule,
+    IterateSources, IterateTree, Leaf, ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide,
+    Modules, Node, ProvideAt, Select,
 };
+
+/// The intermediate provider type of [`init!`] for a list of modules, for `where` bounds in
+/// generic code.
+///
+/// Using this macro insulates generic bounds from the internal tree shape inside
+/// [`WithModules`], especially when listing three or more modules.
+/// ```rust
+/// use nject::{Provider, init, injectable, module, with_modules};
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u8, 1)]
+/// struct M1<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u16, 2)]
+/// struct M2;
+///
+/// #[injectable]
+/// #[module]
+/// #[export(u32, 3)]
+/// struct M3;
+///
+/// #[injectable]
+/// struct Out(u8, u16, u32);
+///
+/// fn build<T>() -> Out
+/// where
+///     for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
+///     for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
+///     for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, Out>,
+/// {
+///     init!(M1<T>, M2, M3)
+/// }
+///
+/// let out = build::<String>();
+/// assert_eq!((out.0, out.1, out.2), (1, 2, 3));
+/// ```
+#[macro_export]
+macro_rules! with_modules {
+    ($lt:lifetime $(,)?) => {
+        $crate::WithModules<()>
+    };
+    ($lt:lifetime, $($m:ty),+ $(,)?) => {
+        $crate::WithModules<$crate::with_modules!(@fold [$($crate::with_modules!(@ref $lt, $m)),+])>
+    };
+    (@ref $lt:lifetime, $m:ty) => {
+        &$lt $m
+    };
+    (@fold [$one:ty]) => {
+        $one
+    };
+    (@fold [$($items:ty),+]) => {
+        $crate::with_modules!(@pair [] [$($items),+])
+    };
+    (@pair [$($acc:ty),*] [$a:ty, $b:ty $(, $rest:ty)*]) => {
+        $crate::with_modules!(@pair [$($acc,)* ($a, $b)] [$($rest),*])
+    };
+    (@pair [$($acc:ty),*] [$last:ty]) => {
+        $crate::with_modules!(@fold [$($acc,)* $last])
+    };
+    (@pair [$($acc:ty),*] []) => {
+        $crate::with_modules!(@fold [$($acc),*])
+    };
+}
 
 /// For generated factory bounds. Writing the input as a function return type lets Rust elide
 /// even a hidden path lifetime (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`).
@@ -141,12 +208,12 @@ pub trait Import<Module> {
 }
 
 /// For internal purposes only. Should not be used.
-/// Creates the value of the `N`-th type exported on a module struct (from 1).
+/// Creates the value of the `Key`-th type exported on a module struct (`At<N>` from 1).
 ///
-/// `N` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
+/// `Key` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
 /// `u8` exported by a `Module<T>`).
 #[doc(hidden)]
-pub trait RefInjectable<'prov, const N: usize, Value, Provider> {
+pub trait RefInjectable<'prov, Key, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider) -> Value;
 }
 
@@ -344,7 +411,7 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
     label = "cannot create `{Value}` from the modules listed here",
     note = "`init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `{Value}`",
     note = "if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`",
-    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule<'a>; }}`"
+    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule<'_>; }}`"
 )]
 pub trait InitProvider<'prov, Value> {
     fn init(&'prov self) -> Value;

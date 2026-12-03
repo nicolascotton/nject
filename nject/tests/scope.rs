@@ -26,6 +26,52 @@ fn scoped_import_honors_its_explicit_provides() {
 }
 
 #[test]
+fn raw_identifier_named_scope_and_hygienic_scope_bindings_work() {
+    #[provider]
+    #[provide(u8, 10)]
+    #[provide(u16, |__nject_provider: u8| {
+        struct Helper<const N: usize = { 1 }> {
+            x: Option<Box<Self>>,
+        }
+        #[allow(dead_code)]
+        union U {
+            a: u8,
+        }
+        impl U {
+            fn make(v: u8) -> Self {
+                Self { a: v }
+            }
+        }
+        mod inner {
+            #[allow(unused_qualifications)]
+            pub fn offset() -> u8 {
+                self::one()
+            }
+            fn one() -> u8 {
+                1
+            }
+        }
+        let h = Helper::<1> { x: None };
+        let _: Option<Box<Helper<1>>> = h.x;
+        let _ = U::make(self.0);
+        u16::from(__nject_provider) + u16::from(self.0) + u16::from(inner::offset())
+    })]
+    #[scope(r#type: #[arg] u32)]
+    struct Root(u8);
+
+    let root = Root(5);
+    let scope = root.type_scope(99);
+    assert_eq!(
+        (
+            root.provide::<u16>(),
+            scope.provide::<u16>(),
+            *scope.provide::<&u32>(),
+        ),
+        (16, 16, 99)
+    );
+}
+
+#[test]
 fn provide_with_type_providable_by_root_should_be_providable_by_scope() {
     // Given
     #[provider]

@@ -1,0 +1,41 @@
+error: `#[injectable]` does not take arguments; to inject a custom value or factory, use `#[inject(...)]`
+ --> tests/ui/invalid_macro_args.rs:3:14
+  |
+3 | #[injectable(42)]
+  |              ^^
+
+error: Unable to parse inject attribute
+ --> tests/ui/invalid_macro_args.rs:7:25
+  |
+7 | struct BadEarlierInject(#[inject(3 4)] #[inject(5)] u8);
+  |                         ^^^^^^^^^^^^^^
+
+error: unexpected token
+ --> tests/ui/invalid_macro_args.rs:7:36
+  |
+7 | struct BadEarlierInject(#[inject(3 4)] #[inject(5)] u8);
+  |                                    ^
+
+error: `#[module]` does not take arguments
+ --> tests/ui/invalid_macro_args.rs:9:10
+  |
+9 | #[module(bogus)]
+  |          ^^^^^
+
+error: `#[provider]` does not take arguments
+  --> tests/ui/invalid_macro_args.rs:12:12
+   |
+12 | #[provider(bogus)]
+   |            ^^^^^
+
+error: `#[import]` does not take arguments
+  --> tests/ui/invalid_macro_args.rs:19:18
+   |
+19 | struct BadImport(#[import(bogus)] ValidModule);
+   |                  ^^^^^^^^^^^^^^^^
+
+error: `#[arg]` does not take arguments
+  --> tests/ui/invalid_macro_args.rs:22:9
+   |
+22 | #[scope(#[arg(bogus)] u8)]
+   |         ^^^^^^^^^^^^^

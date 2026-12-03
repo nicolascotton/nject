@@ -37,18 +37,36 @@ fn derive_impl(
     result.unwrap_or_else(|e| e.to_compile_error()).into()
 }
 
+fn reject_args(attr: TokenStream, name: &str, hint: Option<&str>) -> proc_macro2::TokenStream {
+    if attr.is_empty() {
+        return quote! {};
+    }
+    let tokens: proc_macro2::TokenStream = attr.into();
+    let message = match hint {
+        Some(hint) => format!("`#[{name}]` does not take arguments; {hint}"),
+        None => format!("`#[{name}]` does not take arguments"),
+    };
+    syn::Error::new_spanned(tokens, message).to_compile_error()
+}
+
 fn prepare_derive(
+    attr: TokenStream,
     item: TokenStream,
+    name: &str,
     derive: proc_macro2::TokenStream,
     bundle: &str,
     names: &[&str],
 ) -> TokenStream {
+    let attr_error = reject_args(attr, name, None);
     match syn::parse::<DeriveInput>(item) {
         Ok(mut input) => {
             input.pack_attrs(&format_ident!("{bundle}"), names);
-            quote! { #derive #input }.into()
+            quote! { #derive #input #attr_error }.into()
         }
-        Err(e) => e.to_compile_error().into(),
+        Err(e) => {
+            let error = e.to_compile_error();
+            quote! { #attr_error #error }.into()
+        }
     }
 }
 
@@ -106,9 +124,14 @@ pub fn scope_helper_attr(_item: TokenStream) -> TokenStream {
 /// let facade: Facade = Provider.provide();
 /// ```
 #[proc_macro_attribute]
-pub fn injectable(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn injectable(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item: proc_macro2::TokenStream = item.into();
-    quote! { #[derive(::nject::InjectableHelperAttr)] #item }.into()
+    let error = reject_args(
+        attr,
+        "injectable",
+        Some("to inject a custom value or factory, use `#[inject(...)]`"),
+    );
+    quote! { #[derive(::nject::InjectableHelperAttr)] #item #error }.into()
 }
 
 /// Use the given value to inject.
@@ -164,9 +187,11 @@ pub fn inject(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// let facade: Facade = provider.provide();
 /// ```
 #[proc_macro_attribute]
-pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
     prepare_derive(
+        attr,
         item,
+        "provider",
         quote! { #[derive(::nject::ProviderHelperAttr)] },
         "__nject_sources",
         &["provide", "scope"],
@@ -216,9 +241,11 @@ pub fn provider(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn module(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
     prepare_derive(
+        attr,
         item,
+        "module",
         quote! { #[derive(::nject::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
         "__nject_exports",
         &["export"],
@@ -294,7 +321,8 @@ pub fn module(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// When a module keeps references to the exports of another module, the modules listed before it
 /// must outlive the provider. The block form declares them in the enclosing scope, with the
-/// provider. List the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
+/// provider. List the module with an elided or named lifetime (ex: `PortModule<'_>` or
+/// `PortModule<'a>`).
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
@@ -323,7 +351,7 @@ pub fn module(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// struct Provider<'a>(#[import] PortModule<'a>);
 ///
 /// init! {
-///     let provider: Provider = ConfigModule, PortModule<'a>;
+///     let provider: Provider = ConfigModule, PortModule<'_>;
 /// }
 /// assert_eq!(provider.provide::<u16>(), 5432);
 /// ```

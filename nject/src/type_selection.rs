@@ -1,9 +1,11 @@
 //! Compile-time selection. The macros use balanced trees in impl bounds and constant bodies,
 //! never as public associated types: the leaves can name private dependencies and imports.
-//! Only nject uses generic const arguments. Type identity finds candidates (ignoring lifetimes);
-//! the selected factory must actually return the requested Rust type. No value is cast.
+//! Only nject uses generic const arguments, and `gca!` calls take only type parameters (hiding
+//! lifetimes behind a context type `C`) so `rustdoc` can evaluate impls in downstream crates.
+//! Type identity finds candidates (ignoring lifetimes); the selected factory must actually
+//! return the requested Rust type. No value is cast.
 
-use crate::{Import, Injectable, ModuleFamily, Provider, RefInjectable};
+use crate::{Injectable, ModuleFamily, Provider, RefInjectable};
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
@@ -23,7 +25,8 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 pub struct Empty;
 
 /// Last source of type `T`. Context `C` is `()` for a module's exports, `&'prov P` for a
-/// provider's sources, and `Families` when finding the last import of a module family.
+/// provider's sources, `(P, Modules)` for finding an imported module, and `Families` when
+/// finding the last import of a module family.
 pub trait ExportTree<T, C> {
     /// Last matching source number, or zero.
     const LAST: usize;
@@ -42,14 +45,15 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L
 }
 
 /// Exports on a module struct. Only the index, not the type of the export, escapes the impl.
-pub trait ModuleExports<'prov, T, P> {
+/// `C` is `&'prov P` so const selection passes only type parameters into `gca!`.
+pub trait ModuleExports<T, C> {
     /// Last matching struct export number, or zero.
     const LAST: usize;
 }
 
 impl<'prov, T, P, M: ModuleFamily<P>, const N: usize> ExportTree<T, &'prov P> for ModuleLeaf<M, N>
 where
-    M::Module: ModuleExports<'prov, T, P>,
+    M::Module: ModuleExports<T, &'prov P>,
 {
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
 }
@@ -84,16 +88,25 @@ pub trait ModuleProvide<'prov, T, P> {
     fn module_provide(&'prov self, provider: &'prov P) -> T;
 }
 
-const MODULE_LAST<'prov, T, P, M: ModuleExports<'prov, T, P>>: usize = M::LAST;
+const MODULE_LAST<T, C, M: ModuleExports<T, C>>: usize = M::LAST;
 
-impl<'prov, M, P, T> ModuleProvide<'prov, T, P> for M
+/// A lifetime-free key projection for a module's struct exports.
+pub trait ModuleKey<T, C> {
+    /// `At<N>` for the last matching export of `T`.
+    type Key;
+}
+
+impl<T, C, M: ModuleExports<T, C>> ModuleKey<T, C> for M {
+    type Key = At<{ gca!(MODULE_LAST::<T, C, M>) }>;
+}
+
+impl<'prov, M, P: 'prov, T> ModuleProvide<'prov, T, P> for M
 where
-    M: ModuleExports<'prov, T, P>
-        + RefInjectable<'prov, { gca!(MODULE_LAST::<'prov, T, P, M>) }, T, P>,
+    M: ModuleKey<T, &'prov P> + RefInjectable<'prov, <M as ModuleKey<T, &'prov P>>::Key, T, P>,
 {
     #[inline]
     fn module_provide(&'prov self, provider: &'prov P) -> T {
-        <M as RefInjectable<'prov, { gca!(MODULE_LAST::<'prov, T, P, M>) }, T, P>>::inject(
+        <M as RefInjectable<'prov, <M as ModuleKey<T, &'prov P>>::Key, T, P>>::inject(
             self, provider,
         )
     }
@@ -101,6 +114,21 @@ where
 
 /// Type-level bool for selecting a branch.
 pub struct Bool<const B: bool>;
+
+/// Lookup context for imported modules (used by `Import<M>`).
+pub struct Modules;
+
+impl<P, T, M: ModuleFamily<P>, const N: usize> ExportTree<T, (P, Modules)> for ModuleLeaf<M, N> {
+    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
+}
+
+/// The imported module at field index `Key` (`At<N>`, numbered from 1).
+/// `Module` is a type parameter rather than an associated type so private modules never leak
+/// into a public provider's interface.
+pub trait ImportAt<Key, Module> {
+    /// Reference to the imported module at `Key`.
+    fn reference_at(&self) -> &Module;
+}
 
 /// Lookup context for the generic module families used by field exports.
 pub struct Families;
@@ -188,7 +216,7 @@ pub trait IterateIf<'prov, M, const N: usize, P, T> {
     fn get(module: &'prov M, provider: &'prov P) -> Option<T>;
 }
 
-impl<'prov, M: RefInjectable<'prov, N, T, P>, const N: usize, P, T> IterateIf<'prov, M, N, P, T>
+impl<'prov, M: RefInjectable<'prov, At<N>, T, P>, const N: usize, P, T> IterateIf<'prov, M, N, P, T>
     for Bool<true>
 {
     #[inline]
@@ -212,8 +240,8 @@ pub trait IterateModule<'prov, T, P> {
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<'prov, T, P: Import<M::Module>, M: ModuleFamily<P>, const N: usize> IterateTree<T, &'prov P>
-    for ModuleLeaf<M, N>
+impl<'prov, T, P: ImportAt<At<N>, M::Module>, M: ModuleFamily<P>, const N: usize>
+    IterateTree<T, &'prov P> for ModuleLeaf<M, N>
 where
     M::Module: IterateModule<'prov, T, P> + 'prov,
 {
@@ -221,7 +249,7 @@ where
 
     #[inline]
     fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        M::Module::nth(provider.reference(), provider, index)
+        M::Module::nth(provider.reference_at(), provider, index)
     }
 }
 
@@ -235,6 +263,16 @@ pub trait Exported<P, T> {}
 
 impl<P, T> Exported<P, T> for Bool<true> {}
 
+/// Lifetime-free projection testing whether a tree exports `T`.
+pub trait HasExport<T, C> {
+    /// `Bool<true>` if at least one leaf exports `T`.
+    type Found;
+}
+
+impl<T, C, E: ExportTree<T, C>> HasExport<T, C> for E {
+    type Found = Bool<{ gca!(ANY::<T, C, E>) }>;
+}
+
 /// Iteration over the provider's module tree, with a compile error for missing exports.
 pub trait IterateSources<'prov, P, T> {
     /// Total number of matching exports.
@@ -245,8 +283,8 @@ pub trait IterateSources<'prov, P, T> {
 
 impl<'prov, P: 'prov, T, E> IterateSources<'prov, P, T> for E
 where
-    E: ExportTree<T, &'prov P> + IterateTree<T, &'prov P>,
-    Bool<{ gca!(ANY::<T, &'prov P, E>) }>: Exported<P, T>,
+    E: HasExport<T, &'prov P> + IterateTree<T, &'prov P>,
+    <E as HasExport<T, &'prov P>>::Found: Exported<P, T>,
 {
     const LEN: usize = E::COUNT;
 

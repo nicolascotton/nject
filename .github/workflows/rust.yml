@@ -29,5 +29,11 @@ jobs:
         run: cargo test --verbose
       - name: Build examples
         run: cargo build --workspace --bins --verbose
+      - name: Check without default features
+        run: cargo check -p nject --no-default-features --lib
+      - name: Check documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

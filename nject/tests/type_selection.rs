@@ -101,6 +101,173 @@ fn generic_request_on_concrete_provider_honors_the_selected_source() {
 }
 
 #[test]
+fn generic_provider_supports_multiple_mixed_and_scoped_generic_imports() {
+    struct Dep1(u8);
+    struct Dep2(u8);
+
+    #[module]
+    #[export(u8, 1)]
+    struct M1(#[export] Dep1);
+
+    #[injectable]
+    #[module]
+    #[export(u8, 2)]
+    struct M2(
+        #[inject(Dep2(20))]
+        #[export]
+        Dep2,
+    );
+
+    #[module]
+    #[export(u8, self.0)]
+    struct GenericMod<T>(u8, core::marker::PhantomData<T>);
+
+    #[provider]
+    struct TwoGen<A, B>(#[import] A, #[import] B);
+
+    #[provider]
+    struct MixedGen<A>(#[import] M1, #[import] A);
+
+    #[provider]
+    #[scope(#[import] M2)]
+    struct GenWithScope<A>(#[import] A);
+
+    #[provider]
+    struct GenAndConcreteInst<T>(#[import] GenericMod<T>, #[import] GenericMod<u8>);
+
+    let p1 = TwoGen(M1(Dep1(10)), M2(Dep2(20)));
+    assert_eq!(p1.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!((p1.provide::<&Dep1>().0, p1.provide::<&Dep2>().0), (10, 20));
+
+    let p2 = MixedGen(M1(Dep1(10)), M2(Dep2(20)));
+    assert_eq!(p2.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!((p2.provide::<&Dep1>().0, p2.provide::<&Dep2>().0), (10, 20));
+
+    let p3 = GenWithScope(M1(Dep1(10)));
+    let s3 = p3.scope();
+    assert_eq!(s3.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!((s3.provide::<&Dep1>().0, s3.provide::<&Dep2>().0), (10, 20));
+
+    let p4 = GenAndConcreteInst(
+        GenericMod::<u16>(7, core::marker::PhantomData),
+        GenericMod::<u8>(8, core::marker::PhantomData),
+    );
+    assert_eq!(p4.iter::<u8>().collect::<Vec<_>>(), [7, 8]);
+    assert_eq!(p4.provide::<u8>(), 8);
+}
+
+#[test]
+fn shared_provide_shortens_outer_lifetime_including_on_invariant_providers_and_scopes() {
+    use core::cell::Cell;
+
+    #[injectable]
+    struct Service<'a>(&'a str, &'a u8);
+
+    #[provider]
+    #[provide(&'static str, "hello")]
+    struct StaticAndStack(#[provide] u8);
+
+    #[provider]
+    struct InvariantProvider<'a>(
+        #[provide] &'a str,
+        #[provide] u8,
+        #[allow(dead_code)] Cell<&'a ()>,
+    );
+    fn from_invariant_provider<'a, 'p>(p: &'p InvariantProvider<'a>) -> Service<'p> {
+        p.provide()
+    }
+
+    #[provider]
+    #[scope(#[arg] &'scope str)]
+    #[scope(#[arg] u8)]
+    #[scope(#[arg] Cell<&'scope ()>)]
+    struct InvariantScope;
+    fn from_invariant_scope<'s, 'p>(s: &'p InvariantScopeScope<'s>) -> Service<'p> {
+        s.provide()
+    }
+
+    #[provider]
+    struct StackProvide(#[provide] u8);
+    fn shorter<'long: 'short, 'short>(p: &'long StackProvide) -> &'short u8 {
+        nject::Provider::<'long, &'short u8>::provide(p)
+    }
+
+    let p1 = StaticAndStack(42);
+    let svc1: Service<'_> = p1.provide();
+    assert_eq!((svc1.0, *svc1.1), ("hello", 42));
+
+    let text = String::from("abc");
+    let p2 = InvariantProvider(&text, 9, Cell::new(&()));
+    let svc2 = from_invariant_provider(&p2);
+    assert_eq!((svc2.0, *svc2.1), ("abc", 9));
+
+    let sc = InvariantScope.scope(&text, 11, Cell::new(&()));
+    let svc3 = from_invariant_scope(&sc);
+    assert_eq!((svc3.0, *svc3.1), ("abc", 11));
+
+    let sp = StackProvide(5);
+    assert_eq!(*shorter(&sp), 5);
+}
+
+#[test]
+fn mutable_reference_fields_reborrow_for_provide_export_and_scope() {
+    struct Dep(u8);
+
+    #[module]
+    struct M<'a>(#[export] &'a mut Dep);
+
+    #[provider]
+    #[scope(#[arg] &'scope mut u32)]
+    struct P<'a>(
+        #[import] M<'a>,
+        #[provide]
+        #[provide(u16, |x| u16::from(*x) + 1)]
+        &'a mut u8,
+    );
+
+    let mut dep = Dep(3);
+    let mut byte = 4u8;
+    let mut word = 9u32;
+    let p = P(M(&mut dep), &mut byte);
+    let s = p.scope(&mut word);
+    assert_eq!(
+        (
+            p.provide::<&Dep>().0,
+            *p.provide::<&u8>(),
+            p.provide::<u16>(),
+            *s.provide::<&u32>(),
+        ),
+        (3, 4, 5, 9)
+    );
+}
+
+#[test]
+fn user_type_parameters_named_nject_provider_do_not_collide() {
+    #[injectable]
+    struct A<NjectProvider>(NjectProvider);
+
+    #[nject::inject(Self(42, core::marker::PhantomData))]
+    struct B<NjectProvider>(u8, core::marker::PhantomData<NjectProvider>);
+
+    #[module]
+    #[export(u8, 1)]
+    struct M<NjectProvider>(core::marker::PhantomData<NjectProvider>);
+
+    #[provider]
+    struct P<NjectProvider>(#[import] M<NjectProvider>);
+
+    let p = P::<u16>(M(core::marker::PhantomData));
+    assert_eq!(
+        (
+            p.provide::<A<u8>>().0,
+            p.provide::<B<u16>>().0,
+            p.provide::<u8>(),
+        ),
+        (1, 42, 1)
+    );
+}
+
+#[test]
 fn selection_preserves_user_names_in_its_bounds() {
     struct Njecty(u8);
     #[module]

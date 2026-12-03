@@ -1,19 +1,23 @@
-error[E0277]: the trait bound `(): nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not satisfied
+error[E0277]: `init!` cannot create `Provider`
   --> tests/ui/init_missing_module_with_field_export.rs:31:31
    |
 31 |     let _provider: Provider = init!();
-   |                               ^^^^^^^ the trait `nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not implemented for `()`
+   |                               ^^^^^^^ cannot create `Provider` from the modules listed here
    |
-help: the trait `nject::init_context::Lookup<ConfigModule, nject::init_context::ByModule>` is not implemented for `()`
-      but it is implemented for `(_, _)`
+   = help: the trait `nject::Import<ConfigModule>` is not implemented for `WithModules<()>`
+   = note: `init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `Provider`
+   = note: if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`
+   = note: if a module keeps references to the exports of another module, use the block form: `init! { let provider: Provider = FirstModule, SecondModule<'_>; }`
+help: the following other types implement trait `nject::Import<Module>`
   --> src/init_context.rs
    |
-   | / impl<T, C, L, R: ExportTree<T, C>> Lookup<T, C> for (L, R)
+   |   impl<M> Import<M> for WithModules<&M> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `WithModules<&M>`
+...
+   | / impl<M, L, R> Import<M> for WithModules<(L, R)>
    | | where
-   | |     Bool<{ gca!(HAS::<T, C, R>) }>: Branch<T, C, L, R>,
-   | |_______________________________________________________^
-   = help: for that trait implementation, expected `(_, _)`, found `()`
-   = note: required for `WithModules<()>` to implement `nject::Import<ConfigModule>`
+   | |     (L, R): Lookup<M, ByModule, Module = M>,
+   | |____________________________________________^ `WithModules<(L, R)>`
 note: required for `&Config` to implement `Injectable<'_, WithModules<()>>`
   --> tests/ui/init_missing_module_with_field_export.rs:7:1
    |
