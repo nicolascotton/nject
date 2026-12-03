@@ -1,6 +1,31 @@
 use nject::{Iterable, init, inject, injectable, module, provider};
 
 #[test]
+fn a_factory_can_request_an_input_available_only_in_the_scope() {
+    #[provider]
+    #[provide(String, |value: &u8| value.to_string())]
+    #[scope(#[arg] u8)]
+    struct P;
+    assert_eq!(P.scope(42).provide::<String>(), "42");
+}
+
+#[test]
+fn scoped_import_honors_its_explicit_provides() {
+    #[module]
+    #[export(u8, self.0)]
+    struct M(u8);
+    #[provider]
+    #[provide(u8, 1)]
+    #[scope(#[arg] #[import] #[provide(u8, |m| m.0 + 1)] M)]
+    struct Root;
+
+    let scope = Root.scope(M(41));
+    assert_eq!(Root.provide::<u8>(), 1);
+    assert_eq!(scope.provide::<u8>(), 42);
+    assert_eq!(scope.iter::<u8>().collect::<Vec<_>>(), [41]);
+}
+
+#[test]
 fn provide_with_type_providable_by_root_should_be_providable_by_scope() {
     // Given
     #[provider]

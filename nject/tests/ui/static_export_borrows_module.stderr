@@ -1,0 +1,12 @@
+error[E0521]: borrowed data escapes outside of method
+ --> tests/ui/static_export_borrows_module.rs:3:1
+  |
+3 | #[module]
+  | ^^^^^^^^^
+  | |
+  | `self` is only valid in the method body
+  | `self` escapes the method body here
+  | lifetime `'prov` defined here
+  | argument requires that `'prov` must outlive `'static`
+  |
+  = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)

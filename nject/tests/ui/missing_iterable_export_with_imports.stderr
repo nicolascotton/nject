@@ -5,13 +5,13 @@ error[E0277]: `Provider` cannot iterate over `u8`
    |                             ^^ no module imported by `Provider` exports `u8`
    |
    = note: iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `Provider`
-help: the trait `nject::Exported<Provider, u8>` is not implemented for `Bool<false>`
+help: the trait `Exported<Provider, u8>` is not implemented for `Bool<false>`
       but it is implemented for `Bool<true>`
   --> src/type_selection.rs
    |
    | impl<P, T> Exported<P, T> for Bool<true> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: required for `Provider` to implement `nject::IterateSources<'_, u8>`
+   = note: required for `ModuleLeaf<Module, 1>` to implement `IterateSources<'_, Provider, u8>`
 note: required for `Provider` to implement `Iterable<'_, u8>`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
    |
@@ -40,7 +40,7 @@ error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8
   ::: src/type_selection.rs
    |
    | pub struct Bool<const B: bool>;
-   | ------------------------------ doesn't satisfy `nject::Bool<false>: nject::Exported<Provider, u8>`
+   | ------------------------------ doesn't satisfy `nject::Bool<false>: Exported<Provider, u8>`
    |
 note: this returns `nject::Iter<'_, Provider, u8>`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
@@ -55,9 +55,9 @@ note: you might have meant to call `nject::Iterable::iter` instead
    |     fn iter(&'prov self) -> Self::Iter;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: the following trait bounds were not satisfied:
-           `nject::Bool<false>: nject::Exported<Provider, u8>`
+           `nject::Bool<false>: Exported<Provider, u8>`
            which is required by `nject::Iter<'_, Provider, u8>: Iterator`
-           `nject::Bool<false>: nject::Exported<Provider, u8>`
+           `nject::Bool<false>: Exported<Provider, u8>`
            which is required by `&mut nject::Iter<'_, Provider, u8>: Iterator`
    = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider calling `nject::Iterable::iter` using the fully-qualified path

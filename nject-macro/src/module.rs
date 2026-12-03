@@ -1,9 +1,10 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, error, member, provided_type, with_lint_attrs,
+    DeriveInput, FieldFactoryExpr, TypedFactory, error, fresh_ident, member, provided_type,
+    with_lint_attrs,
 };
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use std::collections::HashSet;
 use syn::{GenericParam, Type, spanned::Spanned, visit::Visit};
 
@@ -11,6 +12,10 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     let input = syn::parse::<DeriveInput>(item)?;
     input.ensure_struct("module", None)?;
     let ident = &input.ident;
+    let tokens = input.to_token_stream();
+    let requested = fresh_ident(format_ident!("Njecty"), &tokens);
+    let out = fresh_ident(format_ident!("nject_out"), &tokens);
+    let short = syn::Lifetime::new(&format!("'{out}"), out.span());
     let fields = input.fields().iter().collect::<Vec<_>>();
     let struct_exports = input
         .attrs
@@ -75,15 +80,27 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         let (inputs, value) = (&export.factory.inputs, &export.factory.body);
         let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
         let index = proc_macro2::Literal::usize_unsuffixed(*index);
+        // A shared reference may be shortened to the caller's lifetime. Keep the written
+        // type on the value: in particular an export declared `'static` must really be static.
+        let mut output_ty = (*ty).clone();
+        let mut output_param = quote! {};
+        let mut outlives = quote! {};
+        let mut result = quote! { #value };
+        if let Type::Reference(r) = &mut output_ty && r.mutability.is_none() && let Some(long) = &r.lifetime {
+            output_param = quote! { #short, };
+            outlives = quote! { #long: #short, };
+            r.lifetime = Some(short.clone());
+            result = quote! { ::core::convert::identity::<#ty>(#value) };
+        }
         quote! {
-            impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+            impl<'prov, #output_param #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #index, #output_ty, NjectProvider> for #ident<#(#generic_keys),*>
                 where
-                    NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                    #outlives NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
             {
                 #[inline]
-                fn inject(&'prov self, provider: &'prov NjectProvider) -> #ty {
+                fn inject(&'prov self, provider: &'prov NjectProvider) -> #output_ty {
                     #(let #inputs = provider.provide();)*
-                    #value
+                    #result
                 }
             }
         }
@@ -175,26 +192,35 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 
     // The provider gets the struct exports through their tree.
     let exports_tree_output = {
-        let tree = match struct_type_exports.is_empty() {
-            true => quote! { ::nject::Empty },
-            false => export_tree(
-                &struct_type_exports
-                    .iter()
-                    .map(|(index, ty)| {
-                        let index = proc_macro2::Literal::usize_unsuffixed(*index);
-                        quote! { ::nject::Leaf<#ty, #index> }
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-        };
+        let tree = export_tree(
+            &struct_type_exports
+                .iter()
+                .map(|(index, ty)| {
+                    let index = proc_macro2::Literal::usize_unsuffixed(*index);
+                    quote! { ::nject::Leaf<#ty, #index> }
+                })
+                .collect::<Vec<_>>(),
+        );
         quote! {
-            impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+            impl<'prov, #(#generic_params,)* NjectProvider, #requested> ::nject::ModuleExports<'prov, #requested, NjectProvider> for #ident<#(#generic_keys),*>
                 where
                     #(#lifetime_keys: 'prov,)*
                     #(#type_param_idents: 'prov,)*
                     #where_predicates
             {
-                type Tree = #tree;
+                const LAST: usize = <#tree as ::nject::ExportTree<#requested, ()>>::LAST;
+            }
+
+            impl<'prov, #(#generic_params,)* NjectProvider: 'prov, #requested> ::nject::IterateModule<'prov, #requested, NjectProvider> for #ident<#(#generic_keys),*>
+                where Self: 'prov, #(#lifetime_keys: 'prov,)* #(#type_param_idents: 'prov,)*
+                      #tree: ::nject::IterateTree<#requested, (&'prov Self, &'prov NjectProvider)>, #where_predicates
+            {
+                const COUNT: usize = <#tree as ::nject::IterateTree<#requested, (&'prov Self, &'prov NjectProvider)>>::COUNT;
+
+                #[inline]
+                fn nth(&'prov self, provider: &'prov NjectProvider, index: usize) -> ::core::option::Option<#requested> {
+                    <#tree as ::nject::IterateTree<#requested, (&'prov Self, &'prov NjectProvider)>>::nth((self, provider), index)
+                }
             }
         }
     };
@@ -225,10 +251,11 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 /// `nject::Leaf` of the module's `nject::ModuleExports` tree, where `0` means "no export".
 const EXPORT_INDEX_START: usize = 1;
 
-/// Balanced `nject::Node`s of the leaves (not empty): the depth of the type comparisons grows with
+/// Balanced `nject::Node`s of the leaves: the depth of the type comparisons grows with
 /// the logarithm of the number of exports.
 pub(crate) fn export_tree(leaves: &[TokenStream2]) -> TokenStream2 {
     match leaves {
+        [] => quote! { ::nject::Empty },
         [leaf] => leaf.clone(),
         _ => {
             let (left, right) = leaves.split_at(leaves.len() / 2);
@@ -291,10 +318,10 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
     let generic_keys = input.generic_keys();
     let where_predicates = input.where_predicates();
     quote! {
-        impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)*NjectProvider, Njecty> ::nject::ModuleExports<'prov, Njecty, NjectProvider> for #ident<#(#generic_keys),*>
             where #where_predicates
         {
-            type Tree = ::nject::Empty;
+            const LAST: usize = 0;
         }
 
         impl<#(#generic_params),*> ::nject::ModuleFamily for #ident<#(#generic_keys),*>

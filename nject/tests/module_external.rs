@@ -2,6 +2,18 @@ use nject::{init, injectable, provider};
 use nject_test_external::{Greeter, InternalDep};
 
 #[test]
+fn public_apis_can_provide_private_types_across_crates() {
+    use nject_test_external::services::{self, Facade, LibraryModule};
+    let p = services::provider();
+    assert_eq!(p.provide::<u8>(), 2);
+    assert_eq!(p.scope(0).provide::<Facade>().value(), 3);
+
+    #[provider]
+    struct Consumer(#[import] LibraryModule);
+    assert_eq!(Consumer(services::module()).provide::<Facade>().value(), 4);
+}
+
+#[test]
 fn provide_with_re_exported_external_module_should_export_its_members_correctly() {
     // Given
     #[injectable]

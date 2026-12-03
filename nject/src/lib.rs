@@ -18,9 +18,20 @@ mod type_selection;
 // The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
 #[doc(hidden)]
 pub use type_selection::{
-    Bool, Empty, Exported, ImportAt, Imports, IterateSources, Leaf, ModuleExports, ModuleLeaf,
-    ModuleProvide, Node, ProvideAt, ProvideSource, Sources,
+    At, Bool, Empty, ExportTree, Exported, FindFamily, IterateModule, IterateSources, IterateTree,
+    Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, Select,
 };
+
+/// For generated factory bounds. Writing the input as a function return type lets Rust elide
+/// even a hidden path lifetime (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`).
+#[doc(hidden)]
+pub trait FactoryInput {
+    type Value;
+}
+
+impl<A, R> FactoryInput for fn(A) -> R {
+    type Value = R;
+}
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
@@ -198,7 +209,7 @@ pub trait Iterable<'prov, T> {
     );
 
     /// For internal purposes only. Should not be used.
-    /// Creates the exported value at `index`, or `None` from `LEN`, for [`Iter`].
+    /// Creates the exported value at `index` for [`Iter`], which checks `index < LEN`.
     ///
     /// Part of `Iterable` rather than of a separate trait so that errors about a missing export
     /// only mention `Iterable`. Never panics: iterating over unused values can be optimized out.
@@ -350,6 +361,10 @@ where
 /// For internal purposes only. Should not be used.
 /// Associates a module type (whatever its generic args) to a unique marker type.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an nject module",
+    note = "mark the imported module struct with `#[module]`"
+)]
 pub trait ModuleFamily {
     type Family;
 }

@@ -13,27 +13,24 @@ help: the trait `Injectable<'_, Provider>` is not implemented for `NotInjectable
 help: the following other types implement trait `Injectable<'prov, Provider>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
- 5 |   #[injectable]
-   |   ^^^^^^^^^^^^^ `Facade` implements `Injectable<'prov, NjectProvider>`
+ 5 | #[injectable]
+   | ^^^^^^^^^^^^^ `Facade` implements `Injectable<'prov, NjectProvider>`
 ...
- 8 |   #[injectable]
-   |   ^^^^^^^^^^^^^ `Module` implements `Injectable<'prov, NjectProvider>`
+ 8 | #[injectable]
+   | ^^^^^^^^^^^^^ `Module` implements `Injectable<'prov, NjectProvider>`
 ...
-13 |   #[injectable]
-   |   ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
+13 | #[injectable]
+   | ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
    |
   ::: src/type_selection.rs
    |
-   | / impl<'prov, P, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T>
-   | | where
-   | |     P: Provider<'prov, T>,
-   | |__________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-note: required for `Provider` to implement `nject::ProvideAt<'_, NotInjectable, 0>`
+   | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
+note: required for `Provider` to implement `ProvideAt<'_, NotInjectable, At<0>>`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |
 14 | #[provider]
    | ^^^^^^^^^^^
-   = note: required for `Provider` to implement `nject::ProvideSource<'_, NotInjectable>`
 note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |
@@ -44,7 +41,7 @@ note: required for `Facade` to implement `Injectable<'_, Provider>`
    |
  5 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: 3 redundant requirements hidden
+   = note: 2 redundant requirements hidden
    = note: required for `Provider` to implement `nject::Provider<'_, Facade>`
 note: required by a bound in `Provider::provide`
   --> tests/ui/missing_dependency_with_imports.rs:14:1

@@ -1,16 +1,14 @@
 pub mod collection;
 pub mod error;
 pub mod type_key;
-use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use proc_macro2::{TokenStream, TokenTree};
+use quote::{ToTokens, format_ident, quote};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    Attribute, Expr, ExprClosure, Field, Fields, GenericParam, Ident, Lifetime, Member, Pat,
-    PatType, Type,
+    Attribute, Expr, ExprClosure, Field, Fields, GenericParam, Ident, Member, Pat, PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
-    visit_mut::{self, VisitMut},
 };
 
 pub struct DeriveInput {
@@ -134,6 +132,22 @@ impl DeriveInput {
     }
 }
 
+/// A generated parameter must not shadow a user type or lifetime repeated in the same impl.
+pub fn fresh_ident(mut name: Ident, tokens: &TokenStream) -> Ident {
+    use syn::ext::IdentExt;
+    fn contains(tokens: TokenStream, name: &Ident) -> bool {
+        tokens.into_iter().any(|token| match token {
+            TokenTree::Ident(i) => i.unraw() == *name,
+            TokenTree::Group(g) => contains(g.stream(), name),
+            _ => false,
+        })
+    }
+    while contains(tokens.clone(), &name) {
+        name = format_ident!("{name}_");
+    }
+    name
+}
+
 /// A value, or a factory creating it from values that the provider gives, with typed inputs (ex:
 /// `|config: &Config| Pool::new(config)`).
 pub struct Factory {
@@ -187,36 +201,10 @@ impl Parse for TypedFactory {
 }
 
 /// The type of a factory input (ex: `|config: &Config| ...`), for the bound requiring the provider
-/// to provide it: a bound can't elide lifetimes. Its elided lifetimes (`&Config`, `Wrapper<'_>`)
-/// become `'prov`, the lifetime of the values that the provider gives. Higher-ranked ones are
-/// kept: `&str` in `fn(&str)` or `Fn(&str)` is part of the type.
-pub fn provided_type(ty: &Type) -> Type {
-    struct ElidedLifetimes;
-    impl VisitMut for ElidedLifetimes {
-        fn visit_type_reference_mut(&mut self, reference: &mut syn::TypeReference) {
-            if reference.lifetime.is_none() {
-                reference.lifetime = Some(Lifetime::new("'prov", reference.and_token.span));
-            }
-            visit_mut::visit_type_reference_mut(self, reference);
-        }
-
-        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
-            if lifetime.ident == "_" {
-                *lifetime = Lifetime::new("'prov", lifetime.apostrophe);
-            }
-        }
-
-        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
-
-        fn visit_parenthesized_generic_arguments_mut(
-            &mut self,
-            _: &mut syn::ParenthesizedGenericArguments,
-        ) {
-        }
-    }
-    let mut ty = ty.clone();
-    ElidedLifetimes.visit_type_mut(&mut ty);
-    ty
+/// to provide it. Rust's function return lifetime elision ties omissions to `'prov`, including
+/// lifetimes hidden in paths, while preserving higher-ranked inputs like `fn(&str)`.
+pub fn provided_type(ty: &Type) -> TokenStream {
+    quote! { <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
 }
 
 /// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a

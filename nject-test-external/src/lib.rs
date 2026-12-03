@@ -80,3 +80,48 @@ pub mod api {
     pub use crate::internal::InternalModule;
     pub use crate::token::Token;
 }
+
+/// A library with a public provider and module, backed by private types and private imports.
+pub mod services {
+    use nject::{injectable, module, provider};
+
+    struct Field(u8);
+    struct Made(u8);
+    struct Internal(u8);
+    #[module]
+    #[export(&'prov Internal, &self.0)]
+    pub struct LibraryModule(Internal);
+
+    // Field exports which don't use the module parameter are resolved by family.
+    #[module]
+    struct PrivateModule<T>(#[export] Field, T);
+
+    #[injectable]
+    pub struct Facade<'a>(&'a Internal);
+    impl Facade<'_> {
+        pub fn value(&self) -> u8 {
+            self.0.0
+        }
+    }
+
+    #[provider]
+    #[provide(Made, |field: &Field| Made(field.0))]
+    #[provide(u8, |made: Made| made.0)]
+    #[scope(#[arg] u16)]
+    pub struct Services(
+        #[import] PrivateModule<i16>,
+        #[import] PrivateModule<i32>,
+        #[provide] Internal,
+    );
+
+    pub fn provider() -> Services {
+        Services(
+            PrivateModule(Field(1), 0),
+            PrivateModule(Field(2), 0),
+            Internal(3),
+        )
+    }
+    pub fn module() -> LibraryModule {
+        LibraryModule(Internal(4))
+    }
+}
