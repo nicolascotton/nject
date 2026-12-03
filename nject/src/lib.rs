@@ -8,8 +8,7 @@
     const_cmp,
     generic_const_items,
     gca_const_items,
-    gca_min_const_items,
-    fundamental
+    gca_min_const_items
 )]
 #![allow(incomplete_features)]
 
@@ -19,8 +18,8 @@ mod type_selection;
 // The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
 #[doc(hidden)]
 pub use type_selection::{
-    Bool, Empty, Exported, ImportAt, Imports, Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node,
-    ProvideAt, Sources,
+    Bool, Empty, Exported, ImportAt, Imports, IterateSources, Leaf, ModuleExports, ModuleLeaf,
+    ModuleProvide, Node, ProvideAt, ProvideSource, Sources,
 };
 
 #[cfg(feature = "macro")]

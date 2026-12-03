@@ -33,13 +33,18 @@ note: required for `Provider` to implement `nject::ProvideAt<'_, NotInjectable, 
    |
 14 | #[provider]
    | ^^^^^^^^^^^
-   = note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
+   = note: required for `Provider` to implement `nject::ProvideSource<'_, NotInjectable>`
+note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
+  --> tests/ui/missing_dependency_with_imports.rs:14:1
+   |
+14 | #[provider]
+   | ^^^^^^^^^^^
 note: required for `Facade` to implement `Injectable<'_, Provider>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
  5 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: 2 redundant requirements hidden
+   = note: 3 redundant requirements hidden
    = note: required for `Provider` to implement `nject::Provider<'_, Facade>`
 note: required by a bound in `Provider::provide`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
