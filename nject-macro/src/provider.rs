@@ -456,6 +456,40 @@ fn gen_sources(
             type Modules = #modules_tree;
             type Provides = #provides_tree;
         }
+
+        // Through nject's traits for providers, rather than blanket impls of `Provider` and
+        // `Iterable`: crates can implement them for types of other crates (see
+        // `nject::ProvideSource`).
+        impl<'prov, #(#provider_generics,)* Njecty> ::nject::Provider<'prov, Njecty> for #provider_type
+            where
+                Self: ::nject::ProvideSource<'prov, Njecty>,
+                #where_predicates
+        {
+            #[inline]
+            fn provide(&'prov self) -> Njecty {
+                <Self as ::nject::ProvideSource<'prov, Njecty>>::provide_source(self)
+            }
+        }
+
+        impl<'prov, #(#provider_generics,)* Njecty> ::nject::Iterable<'prov, Njecty> for #provider_type
+            where
+                Self: ::nject::IterateSources<'prov, Njecty> + 'prov,
+                #where_predicates
+        {
+            type Iter = ::nject::Iter<'prov, Self, Njecty>;
+
+            #[inline]
+            fn iter(&'prov self) -> Self::Iter {
+                ::nject::Iter::new(self)
+            }
+
+            const LEN: usize = <Self as ::nject::IterateSources<'prov, Njecty>>::LEN;
+
+            #[inline]
+            fn nth_export(&'prov self, index: usize) -> ::core::option::Option<Njecty> {
+                <Self as ::nject::IterateSources<'prov, Njecty>>::nth_export(self, index)
+            }
+        }
     }
 }
 

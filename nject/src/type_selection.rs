@@ -7,21 +7,22 @@
 //!
 //! A provider with modules or `#[provide]`s implements [`Sources`]: the exports of its modules
 //! and the types of its `#[provide]`s, as trees of numbered leaves. Through it, the provider
-//! implements:
-//! - [`crate::Provider`], for every type `T`: [`LAST`] gives the number of the provider's last
+//! implements the traits below, to which `#[provider]` delegates its impls of [`crate::Provider`]
+//! and [`crate::Iterable`]:
+//! - [`ProvideSource`], for every type `T`: [`LAST`] gives the number of the provider's last
 //!   source of type `T` (`0` if none), which selects the provider's [`ProvideAt`] impl: a
 //!   `#[provide]`'s value, the module's last export of type `T` ([`ModuleProvide`]), or for `0`
 //!   `T` as an injectable. The value is exactly `T`, lifetimes included. Modules are numbered
 //!   first, in import order, then `#[provide]`s: the last `#[provide]` of a type wins over the
 //!   others, then the last export of the type among the modules, then the injectable.
-//! - [`crate::Iterable`], for every type `T` exported by one of its modules: for each export
+//! - [`IterateSources`], for every type `T` exported by one of its modules: for each export
 //!   ([`IterateTree`]), [`SAME`] selects an [`IterateIf`] impl ([`Bool`]):
 //!   - `Bool<true>`: the export's value is iterated. The impl only exists when the export's type
 //!     is exactly `T`, lifetimes included: a caller can't get a value with a longer lifetime than
 //!     the provider's, and no value is cast.
 //!   - `Bool<false>`: the export is skipped.
 
-use crate::{Injectable, Iter, Iterable, Provider, RefInjectable};
+use crate::{Injectable, Provider, RefInjectable};
 use core::marker::PhantomData;
 use core::marker::gca;
 
@@ -298,12 +299,7 @@ impl<P, T> Exported<P, T> for Bool<true> {}
 /// For internal purposes only. Should not be used.
 /// The modules and `#[provide]`s of a provider, which give its values. Implemented by `#[provider]`
 /// when it has some.
-///
-/// `#[fundamental]`: nject won't implement it for other types, so that crates can implement
-/// [`crate::Provider`] and [`crate::Iterable`] for types of other crates (ex: `String`) without
-/// conflicting with the impls below.
 #[doc(hidden)]
-#[fundamental]
 pub trait Sources<'prov> {
     /// An [`ExportTree`] of a [`ModuleLeaf`] per imported module, numbered from 1 in import order
     /// like its [`ImportAt`] impls, or [`Empty`].
@@ -326,10 +322,23 @@ pub trait ProvideAt<'prov, T, const N: usize> {
     fn provide_at(&'prov self) -> T;
 }
 
-/// A provider's value of type `T`: from its last source of type `T`. Hidden: its bounds are
-/// internal.
+/// For internal purposes only. Should not be used.
+/// A provider's value of type `T`: from its last source of type `T`. `#[provider]` implements
+/// [`crate::Provider`] with it, for its struct only: a blanket impl of `Provider` would conflict
+/// with the impls that crates write for types of other crates (ex: `String`), since nject could
+/// implement [`Sources`] for them someday.
 #[doc(hidden)]
-impl<'prov, P, T> Provider<'prov, T> for P
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide `{T}`",
+    label = "`{T}` is not provided by `{Self}`",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
+)]
+pub trait ProvideSource<'prov, T> {
+    /// The value.
+    fn provide_source(&'prov self) -> T;
+}
+
+impl<'prov, P, T> ProvideSource<'prov, T> for P
 where
     P: Sources<'prov>,
     Node<<P as Sources<'prov>>::Modules, <P as Sources<'prov>>::Provides>: ExportTree<T>,
@@ -344,7 +353,7 @@ where
         >,
 {
     #[inline]
-    fn provide(&'prov self) -> T {
+    fn provide_source(&'prov self) -> T {
         <P as ProvideAt<
             'prov,
             T,
@@ -357,22 +366,29 @@ where
     }
 }
 
+/// For internal purposes only. Should not be used.
 /// A provider's values of type `T`, exported by its modules in import order. Requires a module
-/// to export `T` ([`Exported`]). Hidden: its bounds are internal.
+/// to export `T` ([`Exported`]). `#[provider]` implements [`crate::Iterable`] with it, for its
+/// struct only (see [`ProvideSource`]).
 #[doc(hidden)]
-impl<'prov, P, T> Iterable<'prov, T> for P
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot iterate over `{T}`",
+    label = "no module imported by `{Self}` exports `{T}`",
+    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
+)]
+pub trait IterateSources<'prov, T> {
+    /// The number of values.
+    const LEN: usize;
+    /// The value at `index`, or `None` from `LEN`.
+    fn nth_export(&'prov self, index: usize) -> Option<T>;
+}
+
+impl<'prov, P, T> IterateSources<'prov, T> for P
 where
     P: Sources<'prov> + 'prov,
     <P as Sources<'prov>>::Modules: ExportTree<T> + IterateTree<T, &'prov P>,
     Bool<{ gca!(ANY::<T, <P as Sources<'prov>>::Modules>) }>: Exported<P, T>,
 {
-    type Iter = Iter<'prov, P, T>;
-
-    #[inline]
-    fn iter(&'prov self) -> Self::Iter {
-        Iter::new(self)
-    }
-
     const LEN: usize = <<P as Sources<'prov>>::Modules as IterateTree<T, &'prov P>>::COUNT;
 
     #[inline]
