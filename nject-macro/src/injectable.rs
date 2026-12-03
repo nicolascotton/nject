@@ -1,23 +1,7 @@
-use crate::core::{DeriveInput, FactoryExpr, error, provided_type, with_lint_attrs};
+use crate::core::{DeriveInput, Factory, error, provided_type, with_lint_attrs};
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{
-    Expr, PatType, Token,
-    parse::{Parse, ParseStream},
-    spanned::Spanned,
-};
-
-struct InjectExpr(Box<Expr>, Vec<PatType>);
-impl Parse for InjectExpr {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(Token![|]) {
-            let expr = FactoryExpr::parse(input)?;
-            Ok(InjectExpr(expr.body, expr.inputs))
-        } else {
-            Ok(InjectExpr(input.parse()?, vec![]))
-        }
-    }
-}
+use syn::spanned::Spanned;
 
 pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
@@ -35,7 +19,7 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
             let Some(attr) = f.attrs.iter().rfind(|a| a.path().is_ident("inject")) else {
                 return Ok(None);
             };
-            attr.parse_args::<InjectExpr>().map(Some).map_err(|e| {
+            attr.parse_args::<Factory>().map(Some).map_err(|e| {
                 error::combine(
                     syn::Error::new(attr.span(), "Unable to parse inject attribute"),
                     e,
@@ -50,23 +34,17 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
         false => quote! { 'prov: #(#lifetime_keys)+*, },
         true => quote! {},
     };
-    let where_predicates = match &input.generics.where_clause {
-        Some(w) => {
-            let predicates = &w.predicates;
-            quote! { #predicates }
-        }
-        None => quote! {},
-    };
+    let where_predicates = input.where_predicates();
     let creation_output = match keys.is_empty() && !types.is_empty() {
         true => {
             let items = types.iter().zip(&attributes).map(|(_, a)| match a {
                 Some(attr) => {
                     let inputs = attr
-                        .1
+                        .inputs
                         .iter()
                         .map(|x| quote! { let #x = provider.provide(); })
                         .collect::<Vec<_>>();
-                    let output = &attr.0;
+                    let output = &attr.body;
                     if inputs.is_empty() {
                         quote! { #output }
                     } else {
@@ -86,11 +64,11 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
             let items = keys.iter().zip(&attributes).map(|(k, a)| match a {
                 Some(attr) => {
                     let inputs = attr
-                        .1
+                        .inputs
                         .iter()
                         .map(|x| quote! { let #x = provider.provide(); })
                         .collect::<Vec<_>>();
-                    let output = &attr.0;
+                    let output = &attr.body;
                     quote! {
                         #k: {
                             #(#inputs)*
@@ -106,7 +84,7 @@ pub(crate) fn handle_injectable(item: TokenStream) -> syn::Result<TokenStream> {
     let mut prov_types = Vec::<_>::with_capacity(types.len());
     for (t, a) in types.iter().zip(&attributes) {
         if let Some(attr) = a {
-            for attr_type in attr.1.iter().map(|x| provided_type(&x.ty)) {
+            for attr_type in attr.inputs.iter().map(|x| provided_type(&x.ty)) {
                 prov_types.push(quote! {#attr_type});
             }
         } else {

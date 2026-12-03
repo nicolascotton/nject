@@ -1,36 +1,11 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, error, provided_type, with_lint_attrs,
+    DeriveInput, FieldFactoryExpr, TypedFactory, error, member, provided_type, with_lint_attrs,
 };
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use std::collections::HashSet;
-use syn::{
-    Expr, GenericParam, PatType, Token, Type,
-    parse::{Parse, ParseStream},
-    spanned::Spanned,
-    visit::Visit,
-};
-
-#[derive(Clone)]
-enum ExportStructInput {
-    TypeExpr(Type, Box<Expr>),
-    TypeExprFact(Type, Vec<PatType>, Box<Expr>),
-}
-impl Parse for ExportStructInput {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let parsed_type = input.parse()?;
-        input.parse::<Token![,]>()?;
-        if input.peek(Token![|]) {
-            let expr = FactoryExpr::parse(input)?;
-            Ok(Self::TypeExprFact(parsed_type, expr.inputs, expr.body))
-        } else {
-            Ok(Self::TypeExpr(parsed_type, input.parse()?))
-        }
-    }
-}
-
-type ExportFieldInput = FieldFactoryExpr;
+use syn::{GenericParam, Type, spanned::Spanned, visit::Visit};
 
 pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
@@ -42,7 +17,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .iter()
         .filter(|a| a.path().is_ident("export"))
         .map(|a| {
-            a.parse_args::<ExportStructInput>().map_err(|e| {
+            a.parse_args::<TypedFactory>().map_err(|e| {
                 error::combine(
                     syn::Error::new(a.span(), "Unable to parse struct export attribute."),
                     e,
@@ -66,17 +41,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             }
         })
         .collect::<Vec<_>>();
-    crate::core::validate_attrs::<ExportFieldInput>(
+    crate::core::validate_attrs::<FieldFactoryExpr>(
         export_attr_indexes
             .iter()
             .flat_map(|(_, attrs)| attrs.iter().copied())
             .filter(|a| !matches!(a.meta, syn::Meta::Path(_))),
         "export",
     )?;
-    let export_type = |e: &ExportStructInput| match e {
-        ExportStructInput::TypeExpr(t, _) => t.to_owned(),
-        ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
-    };
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     // (export index, written type) for each struct export, in declaration order. Exports aren't
@@ -84,18 +55,12 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     let struct_type_exports = struct_exports
         .iter()
         .enumerate()
-        .map(|(index, export)| (index + EXPORT_INDEX_START, export_type(export)))
+        .map(|(index, export)| (index + EXPORT_INDEX_START, &export.ty))
         .collect::<Vec<_>>();
 
     let lifetime_keys = input.lifetime_keys();
 
-    let where_predicates = match &input.generics.where_clause {
-        Some(w) => {
-            let predicates = &w.predicates;
-            quote! { #predicates }
-        }
-        None => quote! {},
-    };
+    let where_predicates = input.where_predicates();
     let type_param_idents = generic_params
         .iter()
         .filter_map(|p| match p {
@@ -107,10 +72,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     // are keyed by the export index `N` (from 1): their types alone could overlap for some generic
     // args (ex: `T` and `u8` exported by a `Module<T>`).
     let struct_export_outputs = struct_exports.iter().zip(&struct_type_exports).map(|(export, (index, ty))| {
-        let (inputs, value) = match export {
-            ExportStructInput::TypeExpr(_, v) => (&[][..], v),
-            ExportStructInput::TypeExprFact(_, i, v) => (&i[..], v),
-        };
+        let (inputs, value) = (&export.factory.inputs, &export.factory.body);
         let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
         let index = proc_macro2::Literal::usize_unsuffixed(*index);
         quote! {
@@ -141,51 +103,21 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     let family_ident = format_ident!("__NjectModuleFamily{}", ident);
     let mut needs_family = false;
 
-    let export_outputs = export_attr_indexes.iter().flat_map(|(i, attrs)| {
-        let field = fields[*i];
-        let ref_prefix = if let Type::Reference(r) = &field.ty {
-            let lifetime = &r.lifetime;
-             quote! { &#lifetime }
-        } else {
-            quote! { &'prov }
-        };
-        let inputs = attrs.iter().map(|a| match a.meta {
-            syn::Meta::Path(_) => ExportFieldInput::Type(field.ty.to_owned()),
-            // Validated in `handle_module`.
-            _ => a.parse_args::<ExportFieldInput>().unwrap()
-        });
-        let index = syn::Index::from(*i);
-    	let field_key = match &field.ident {
-    		Some(i) => quote!{ #i },
-    		None => quote!{ #index },
-    	};
-        let outputs = inputs.map(|input| -> (TokenStream2, bool) {
-            let ty = match &input {
-                ExportFieldInput::None =>  match &field.ty {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => {
-                        let ty = &field.ty;
-                        quote! { #ref_prefix #ty }
-                    },
-                },
-                ExportFieldInput::Type(t) => match t {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => quote! { #ref_prefix #t },
-                },
-                ExportFieldInput::TypeExpr(t, _, _) => quote! { #t },
-            };
-
+    let export_outputs = export_attr_indexes
+        .iter()
+        .flat_map(|(i, attrs)| {
+            let field = fields[*i];
+            attrs
+                .iter()
+                .map(move |a| (field, member(field, *i), FieldFactoryExpr::of(a)))
+        })
+        .map(|(field, member, input)| {
             let written_type = match &input {
-                ExportFieldInput::None => &field.ty,
-                ExportFieldInput::Type(t) | ExportFieldInput::TypeExpr(t, _, _) => t,
+                FieldFactoryExpr::None => &field.ty,
+                FieldFactoryExpr::Type(t) | FieldFactoryExpr::TypeExpr(t, _, _) => t,
             };
             let use_family = needs_import_family(written_type, &constrained_param_names);
+            needs_family |= use_family;
             let (provider_bound, module_ref) = if use_family {
                 (
                     quote! {
@@ -199,21 +131,8 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                     quote! { ::nject::Import::<#ident<#(#generic_keys),*>>::reference(provider) },
                 )
             };
-            let body = match &input {
-                ExportFieldInput::TypeExpr(_, i, e) => {
-                    let ref_prefix = match & field.ty {
-                        Type::Reference(_) => quote!{},
-                        _ => quote!{&},
-                    };
-                    quote!{
-                        let #i = #ref_prefix #module_ref. #field_key;
-                        #e
-                    }
-                },
-                _ if matches!(field.ty, Type::Reference(_)) => quote!{ #module_ref. #field_key },
-                _ => quote!{ & #module_ref. #field_key }
-            };
-            let output = quote! {
+            let (ty, body) = input.field_value(field, quote! { #module_ref.#member });
+            quote! {
                 #[allow(non_local_definitions)]
                 impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ty
                     where
@@ -226,16 +145,9 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                         #body
                     }
                 }
-            };
-            (output, use_family)
-        });
-        outputs.collect::<Vec<_>>()
-    })
-    .map(|(output, use_family)| {
-        needs_family |= use_family;
-        output
-    })
-    .collect::<Vec<_>>();
+            }
+        })
+        .collect::<Vec<_>>();
 
     let family_output = if needs_family {
         let vis = &input.vis;
@@ -377,7 +289,7 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
     let ident = &input.ident;
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
-    let where_predicates = input.generics.where_clause.as_ref().map(|w| &w.predicates);
+    let where_predicates = input.where_predicates();
     quote! {
         impl<'prov, #(#generic_params,)*NjectProvider> ::nject::ModuleExports<'prov, NjectProvider> for #ident<#(#generic_keys),*>
             where #where_predicates

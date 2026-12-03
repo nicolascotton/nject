@@ -6,7 +6,8 @@ use quote::{ToTokens, quote};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Lifetime, Pat, PatType, Type,
+    Attribute, Expr, ExprClosure, Field, Fields, GenericParam, Ident, Lifetime, Member, Pat,
+    PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
     visit_mut::{self, VisitMut},
@@ -108,6 +109,19 @@ impl DeriveInput {
             })
             .collect::<Vec<_>>()
     }
+    /// The predicates of the where clause, followed by a comma: more can follow.
+    pub fn where_predicates(&self) -> TokenStream {
+        match &self.generics.where_clause {
+            Some(w) if !w.predicates.is_empty() => {
+                let predicates = &w.predicates;
+                match predicates.trailing_punct() {
+                    true => quote! { #predicates },
+                    false => quote! { #predicates, },
+                }
+            }
+            _ => quote! {},
+        }
+    }
     pub fn lifetime_keys(&self) -> Vec<TokenStream> {
         self.generics
             .params
@@ -120,13 +134,21 @@ impl DeriveInput {
     }
 }
 
-pub struct FactoryExpr {
+/// A value, or a factory creating it from values that the provider gives, with typed inputs (ex:
+/// `|config: &Config| Pool::new(config)`).
+pub struct Factory {
     pub inputs: Vec<PatType>,
     pub body: Box<Expr>,
 }
 
-impl Parse for FactoryExpr {
+impl Parse for Factory {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        if !input.peek(Token![|]) {
+            return Ok(Factory {
+                inputs: Vec::new(),
+                body: input.parse()?,
+            });
+        }
         let expr: ExprClosure = input.parse()?;
         let mut inputs = Vec::with_capacity(expr.inputs.len());
         let span = expr.span();
@@ -140,9 +162,26 @@ impl Parse for FactoryExpr {
                 ));
             }
         }
-        Ok(FactoryExpr {
+        Ok(Factory {
             inputs,
             body: expr.body,
+        })
+    }
+}
+
+/// The arguments of a struct-level `#[provide]` or `#[export]`: a type, then its [`Factory`].
+pub struct TypedFactory {
+    pub ty: Type,
+    pub factory: Factory,
+}
+
+impl Parse for TypedFactory {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let ty = input.parse()?;
+        input.parse::<Token![,]>()?;
+        Ok(Self {
+            ty,
+            factory: input.parse()?,
         })
     }
 }
@@ -180,10 +219,55 @@ pub fn provided_type(ty: &Type) -> Type {
     ty
 }
 
+/// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a
+/// reference to the field, `Type` a reference of another type (ex: `#[export(dyn Trait)]`), and
+/// `TypeExpr` the value of a factory taking the reference.
 pub enum FieldFactoryExpr {
     None,
     Type(Type),
     TypeExpr(Type, Ident, Box<Expr>),
+}
+
+impl FieldFactoryExpr {
+    /// The arguments of a field attribute, validated by `validate_attrs`.
+    pub fn of(attr: &Attribute) -> Self {
+        match attr.meta {
+            syn::Meta::Path(_) => Self::None,
+            _ => attr.parse_args().expect("validated by `validate_attrs`"),
+        }
+    }
+
+    /// The type and the value that the attribute gives, from the field at `path` (ex:
+    /// `self.field`). A field holding a reference gives it, rather than a reference to it.
+    pub fn field_value(&self, field: &Field, path: TokenStream) -> (TokenStream, TokenStream) {
+        let (borrow, reference) = match &field.ty {
+            Type::Reference(r) => {
+                let lifetime = &r.lifetime;
+                (quote! {}, quote! { &#lifetime })
+            }
+            _ => (quote! { & }, quote! { &'prov }),
+        };
+        let ty = match self {
+            Self::TypeExpr(ty, input, body) => {
+                return (quote! { #ty }, quote! { let #input = #borrow #path; #body });
+            }
+            Self::Type(ty) => ty,
+            Self::None => &field.ty,
+        };
+        let ty = match ty {
+            Type::Reference(r) => &*r.elem,
+            ty => ty,
+        };
+        (quote! { #reference #ty }, quote! { #borrow #path })
+    }
+}
+
+/// The member to access a field: its name, or its index in a tuple struct.
+pub fn member(field: &Field, index: usize) -> Member {
+    match &field.ident {
+        Some(ident) => Member::Named(ident.clone()),
+        None => Member::Unnamed(index.into()),
+    }
 }
 impl Parse for FieldFactoryExpr {
     fn parse(input: ParseStream) -> syn::Result<Self> {

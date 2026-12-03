@@ -1,26 +1,11 @@
-use crate::core::{DeriveInput, FactoryExpr, error, provided_type, with_lint_attrs};
+use crate::core::{DeriveInput, Factory, error, provided_type, with_lint_attrs};
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{
-    Error, Expr, PatType, Token,
-    parse::{Parse, ParseStream},
-};
-
-struct InjectExpr(Box<Expr>, Vec<PatType>);
-impl Parse for InjectExpr {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(Token![|]) {
-            let expr = FactoryExpr::parse(input)?;
-            Ok(InjectExpr(expr.body, expr.inputs))
-        } else {
-            Ok(InjectExpr(input.parse()?, vec![]))
-        }
-    }
-}
+use syn::Error;
 
 pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
-    let attributes: InjectExpr = syn::parse(attr).map_err(|e| {
+    let attributes: Factory = syn::parse(attr).map_err(|e| {
         error::combine(Error::new(e.span(), "Unable to parse inject attribute."), e)
     })?;
     let ident = &input.ident;
@@ -32,23 +17,17 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         true => quote! {},
     };
     let prov_types = attributes
-        .1
+        .inputs
         .iter()
         .map(|x| provided_type(&x.ty))
         .collect::<Vec<_>>();
-    let where_predicates = match &input.generics.where_clause {
-        Some(w) => {
-            let predicates = &w.predicates;
-            quote! { #predicates }
-        }
-        None => quote! {},
-    };
+    let where_predicates = input.where_predicates();
     let prov_input = attributes
-        .1
+        .inputs
         .iter()
         .map(|x| quote! { let #x = provider.provide(); })
         .collect::<Vec<_>>();
-    let factory = attributes.0;
+    let factory = attributes.body;
     let creation_output = quote! {
        #(#prov_input)*
        #factory
