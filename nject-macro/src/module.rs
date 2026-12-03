@@ -121,7 +121,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // A provider selects the module's last export of a type, and iterates over all of them, through
     // their tree.
     let exports_tree_output = quote! {
-        impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::ModuleExports<#requested, &'prov #provider_param> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ModuleExports<#requested, &'prov ()> for #ident<#(#generic_keys),*>
             where
                 #(#lifetime_keys: 'prov,)*
                 #(#type_param_idents: 'prov,)*
@@ -196,7 +196,7 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
     let generic_keys = input.generic_keys();
     let where_predicates = input.where_predicates();
     quote! {
-        impl<'prov, #(#generic_params,)*#provider_param, #requested> ::nject::__private::ModuleExports<#requested, &'prov #provider_param> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ModuleExports<#requested, &'prov ()> for #ident<#(#generic_keys),*>
             where #where_predicates
         {
             const LAST: usize = 0;

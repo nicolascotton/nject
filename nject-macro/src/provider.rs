@@ -455,7 +455,7 @@ fn gen_sources(
             .collect::<Vec<_>>(),
     );
     let sources = quote! { ::nject::__private::Node<#modules_tree, #provides_tree> };
-    let select = quote! { ::nject::__private::Select<#requested, &'prov Self> };
+    let select = quote! { ::nject::__private::Select<#requested, &'prov ()> };
     let selected =
         quote! { ::nject::__private::ProvideAt<'prov, #requested, <#sources as #select>::Key> };
     // Generic imports may be the same module for some generic args: checked where the provider is
@@ -1044,13 +1044,6 @@ fn gen_scope_output(
         // The provider's `#[provide]`s in the order they are written, as in the provider.
         let mut provide_entries = provide_entries_on_struct(provide_input_attr, Some(&provide_scope));
         provide_entries.extend(provide_entries_on_fields(&fields_path_prefix, fields, provide_attr_indexes));
-        // Its dependencies can use the scope (ex: to resolve values later). A provider's
-        // `#[provide(&'prov Self, self)]` gives the provider's reference instead, in the scope too.
-        let self_entry = ProvideEntry {
-            ty: quote! { &'prov #scope_ident<#(#scope_generic_keys),*> },
-            body: quote! { self },
-            inputs: Vec::new(),
-        };
         // The scope's own fields, after its provider's `#[provide]`s: they win. Imported modules
         // are not implicitly provided, matching root providers (and avoiding conflicts with
         // `#[export(&'prov Self, ...)]`). Other fields give their reference, and what their own
@@ -1069,8 +1062,25 @@ fn gen_scope_output(
             })
             .collect::<Vec<_>>();
         provide_entries.extend(provide_entries_on_fields(&quote! {}, &scope_fields_without_names, &scope_provide_indexes));
-        provide_entries.push(self_entry);
-        let provide_outputs = gen_sources(&scope_generic_params, &quote! { #scope_ident<#(#scope_generic_keys),*> }, where_predicates, &modules, &provide_entries);
+        let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+        let provide_outputs = gen_sources(&scope_generic_params, &scope_type, where_predicates, &modules, &provide_entries);
+        // Its dependencies can use the scope (ex: to resolve values later), as an injectable
+        // rather than a source: its type uses the provider's generic params, which would require
+        // bounds for every selection in generic code. A provider's `#[provide(&'prov Self, self)]`
+        // gives the provider's reference instead, in the scope too.
+        let out = fresh_ident(format_ident!("nject_out"), &quote! { #scope_type #where_predicates });
+        let short = Lifetime::new(&format!("'{out}"), out.span());
+        let self_injectable = quote! {
+            #[doc(hidden)]
+            impl<'prov, #short, #(#scope_generic_params),*> ::nject::Injectable<'prov, #scope_type> for &#short #scope_type
+                where 'prov: #short, #where_predicates
+            {
+                #[inline]
+                fn inject(provider: &'prov #scope_type) -> Self {
+                    provider
+                }
+            }
+        };
         let scope_methods = gen_methods(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates);
         let scope_field_provides = scope_fields.iter()
             .enumerate()
@@ -1142,6 +1152,7 @@ fn gen_scope_output(
             #(#import_outputs)*
             #distinct_check
             #provide_outputs
+            #self_injectable
         })
     }).collect::<syn::Result<Vec<_>>>()?;
     Ok(quote! {#(#scope_outputs)*})

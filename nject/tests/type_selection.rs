@@ -1224,3 +1224,60 @@ fn generic_imports_of_different_modules_are_allowed() {
     );
     assert_eq!(p.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
 }
+
+#[test]
+fn generic_providers_whose_sources_ignore_their_parameters_select_without_bounds() {
+    use core::marker::PhantomData;
+
+    trait Greeter {
+        fn name(&self) -> &'static str;
+    }
+    struct Dev;
+    impl Greeter for Dev {
+        fn name(&self) -> &'static str {
+            "dev"
+        }
+    }
+    #[injectable]
+    struct Dep(#[inject(1)] u8);
+    #[injectable]
+    struct Facade<'a>(&'a dyn Greeter, Dep);
+    #[module]
+    #[export(u16, 2)]
+    struct Concrete;
+
+    #[provider]
+    #[provide(u32, 3)]
+    #[scope(#[arg] u64)]
+    struct Tagged<T>(#[import] Concrete, PhantomData<T>);
+    // The source is a `&'a dyn Greeter`, whatever `T`.
+    #[provider]
+    struct Erased<'a, T: Greeter>(#[provide(dyn Greeter)] &'a T);
+
+    impl<T> Tagged<T> {
+        fn in_impl(&self) -> (u16, u8) {
+            (self.provide(), self.provide::<Dep>().0)
+        }
+    }
+    // No `where Tagged<T>: Provider<..>` bounds: nothing selected depends on `T`.
+    fn tagged<T>(p: &Tagged<T>) -> (u16, u32, u8, Vec<u16>, u64, u16) {
+        let scope = p.scope(4);
+        (
+            p.provide(),
+            p.provide(),
+            p.provide::<Dep>().0,
+            p.iter::<u16>().collect(),
+            *scope.provide::<&u64>(),
+            scope.provide(),
+        )
+    }
+    fn erased<T: Greeter>(p: &Erased<'_, T>) -> (&'static str, u8) {
+        let facade = p.provide::<Facade>();
+        (facade.0.name(), facade.1.0)
+    }
+
+    let p = Tagged::<String>(Concrete, PhantomData);
+    assert_eq!(tagged(&p), (2, 3, 1, vec![2], 4, 2));
+    assert_eq!(p.in_impl(), (2, 1));
+    assert_eq!(erased(&Erased(&Dev)), ("dev", 1));
+}

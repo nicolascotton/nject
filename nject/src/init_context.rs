@@ -30,7 +30,7 @@ impl WithModules<()> {
     pub const EMPTY: Self = Self(());
 }
 
-// Lookup contexts: exports use &'prov P, the rest identify the module itself.
+// Lookup contexts: exports use the provider borrow `&'prov ()`, the rest identify the module.
 pub struct ByModule;
 pub struct ByReference;
 
@@ -50,7 +50,7 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for (L, R)
     const LAST: usize = Node::<L, R>::LAST;
 }
 
-impl<'prov, T, P, M: ModuleExports<T, &'prov P>> ExportTree<T, &'prov P> for &M {
+impl<'prov, T, M: ModuleExports<T, &'prov ()>> ExportTree<T, &'prov ()> for &M {
     const LAST: usize = M::LAST;
 }
 
@@ -169,7 +169,7 @@ where
 
 impl<'p, T, S: 'p, M: 'p + ModuleProvide<'p, T, Self>> InitAt<'p, T, At<2>> for WithModules<S>
 where
-    S: Lookup<T, &'p Self, Module = M>,
+    S: Lookup<T, &'p (), Module = M>,
 {
     #[inline]
     fn value(&'p self) -> T {
@@ -177,13 +177,13 @@ where
     }
 }
 
-impl<'p, T, S: 'p + Valid + InitKey<T, &'p Self>> Provider<'p, T> for WithModules<S>
+impl<'p, T, S: 'p + Valid + InitKey<T, &'p ()>> Provider<'p, T> for WithModules<S>
 where
-    Self: InitAt<'p, T, <S as InitKey<T, &'p Self>>::Key>,
+    Self: InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>,
 {
     #[inline]
     fn provide(&'p self) -> T {
-        <Self as InitAt<'p, T, <S as InitKey<T, &'p Self>>::Key>>::value(self)
+        <Self as InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>>::value(self)
     }
 }
 

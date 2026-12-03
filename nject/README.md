@@ -188,7 +188,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. If type selection depends on a generic parameter, bound the provider for the requested type. This applies both to generic providers (`where Self: nject::Provider<'prov, Dep>`) and to generic requests on a concrete provider with sources (`where MyProvider: nject::Provider<'prov, T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins. The bound moves the check to the caller, where the types are known.
+1. In generic code, a provider with sources (`#[provide]`s or imports) needs a bound for the requested type when that type, or the type of a source, uses a generic type or const parameter: ex: `where MyProvider: nject::Provider<'prov, T>` for a generic request, or `where Self: nject::Provider<'prov, Dep>` in a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins: the bound moves the check to the caller, where the types are known. Generic code needs no bound otherwise, ex: requesting `Facade` from the `Provider<'a, T>` above, whose source is a `&'a dyn Greeter`.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
