@@ -15,7 +15,7 @@
 //!   first, in import order, then `#[provide]`s: the last `#[provide]` of a type wins over the
 //!   others, then the last export of the type among the modules, then the injectable.
 //! - [`crate::Iterable`], for every type `T` exported by one of its modules: for each export
-//!   ([`IterateModules`], [`IterateTree`]), [`SAME`] selects an [`IterateIf`] impl ([`Bool`]):
+//!   ([`IterateTree`]), [`SAME`] selects an [`IterateIf`] impl ([`Bool`]):
 //!   - `Bool<true>`: the export's value is iterated. The impl only exists when the export's type
 //!     is exactly `T`, lifetimes included: a caller can't get a value with a longer lifetime than
 //!     the provider's, and no value is cast.
@@ -65,18 +65,14 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 pub trait ExportTree<T> {
     /// The number of the last export of type `T`, or `0` if none.
     const LAST: usize;
-    /// Whether an export is of type `T`.
-    const ANY: bool;
 }
 
 impl<T, V, const N: usize> ExportTree<T> for Leaf<V, N> {
     const LAST: usize = if same::<T, V>() { N } else { 0 };
-    const ANY: bool = same::<T, V>();
 }
 
 impl<T, L: ExportTree<T>, R: ExportTree<T>> ExportTree<T> for Node<L, R> {
     const LAST: usize = last_export(L::LAST, R::LAST);
-    const ANY: bool = L::ANY | R::ANY;
 }
 
 /// For internal purposes only. Should not be used.
@@ -86,7 +82,6 @@ pub struct Empty;
 
 impl<T> ExportTree<T> for Empty {
     const LAST: usize = 0;
-    const ANY: bool = false;
 }
 
 /// For internal purposes only. Should not be used.
@@ -97,8 +92,7 @@ impl<T> ExportTree<T> for Empty {
 pub struct ModuleLeaf<E, const N: usize>(PhantomData<fn() -> E>);
 
 impl<T, E: ExportTree<T>, const N: usize> ExportTree<T> for ModuleLeaf<E, N> {
-    const LAST: usize = if E::ANY { N } else { 0 };
-    const ANY: bool = E::ANY;
+    const LAST: usize = if E::LAST != 0 { N } else { 0 };
 }
 
 /// For internal purposes only. Should not be used.
@@ -173,54 +167,70 @@ where
 }
 
 /// For internal purposes only. Should not be used.
-/// The values of type `T` among the exports of a module `M` imported by `P`, implemented by the
-/// module's [`ModuleExports::Tree`]: each [`Leaf`] compares its type with `T` ([`SAME`]) and
-/// selects an [`IterateIf`] impl.
+/// The values of type `T` in a tree, read from `C`:
+/// - The exports of a module ([`ModuleExports::Tree`]), from the module and its provider
+///   (`(&M, &P)`): each [`Leaf`] compares its type with `T` ([`SAME`]) and selects an
+///   [`IterateIf`] impl.
+/// - The modules of a provider ([`Sources::Modules`]), from the provider (`&P`): each
+///   [`ModuleLeaf`] iterates the exports of its module.
 #[doc(hidden)]
-pub trait IterateTree<'prov, T, M, P> {
+pub trait IterateTree<T, C> {
     /// The number of values of type `T`.
     const COUNT: usize;
     /// The value at `index` (`index < COUNT`).
-    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+    fn nth(from: C, index: usize) -> Option<T>;
 }
 
-impl<'prov, T, M, P> IterateTree<'prov, T, M, P> for Empty {
+impl<T, C> IterateTree<T, C> for Empty {
     const COUNT: usize = 0;
 
     #[inline]
-    fn nth(_: &'prov M, _: &'prov P, _: usize) -> Option<T> {
+    fn nth(_: C, _: usize) -> Option<T> {
         None
     }
 }
 
-impl<'prov, T, M, P, V, const N: usize> IterateTree<'prov, T, M, P> for Leaf<V, N>
+impl<T, C: Copy, L, R> IterateTree<T, C> for Node<L, R>
+where
+    L: IterateTree<T, C>,
+    R: IterateTree<T, C>,
+{
+    const COUNT: usize = L::COUNT + R::COUNT;
+
+    #[inline]
+    fn nth(from: C, index: usize) -> Option<T> {
+        if index < L::COUNT {
+            L::nth(from, index)
+        } else {
+            R::nth(from, index - L::COUNT)
+        }
+    }
+}
+
+impl<'prov, T, M, P, V, const N: usize> IterateTree<T, (&'prov M, &'prov P)> for Leaf<V, N>
 where
     Bool<{ gca!(SAME::<T, V>) }>: IterateIf<'prov, M, N, V, P, T>,
 {
     const COUNT: usize = same::<T, V>() as usize;
 
     #[inline]
-    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
+    fn nth((module, provider): (&'prov M, &'prov P), index: usize) -> Option<T> {
         // A leaf has one value: `index` is `0`.
         let _ = index;
         <Bool<{ gca!(SAME::<T, V>) }> as IterateIf<'prov, M, N, V, P, T>>::get(module, provider)
     }
 }
 
-impl<'prov, T, M, P, L, R> IterateTree<'prov, T, M, P> for Node<L, R>
+impl<'prov, T, P, E, const N: usize> IterateTree<T, &'prov P> for ModuleLeaf<E, N>
 where
-    L: IterateTree<'prov, T, M, P>,
-    R: IterateTree<'prov, T, M, P>,
+    P: ImportAt<N>,
+    E: IterateTree<T, (&'prov <P as ImportAt<N>>::Module, &'prov P)>,
 {
-    const COUNT: usize = L::COUNT + R::COUNT;
+    const COUNT: usize = E::COUNT;
 
     #[inline]
-    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
-        if index < L::COUNT {
-            L::nth(module, provider, index)
-        } else {
-            R::nth(module, provider, index - L::COUNT)
-        }
+    fn nth(provider: &'prov P, index: usize) -> Option<T> {
+        E::nth((<P as ImportAt<N>>::reference(provider), provider), index)
     }
 }
 
@@ -230,9 +240,10 @@ where
 pub const LAST<T, E: ExportTree<T>>: usize = E::LAST;
 
 /// For internal purposes only. Should not be used.
-/// [`ExportTree::ANY`], as a const item usable in bounds with `gca!`.
+/// Whether an export of the [`ExportTree`] is of type `T`, as a const item usable in bounds with
+/// `gca!`.
 #[doc(hidden)]
-pub const ANY<T, E: ExportTree<T>>: bool = E::ANY;
+pub const ANY<T, E: ExportTree<T>>: bool = E::LAST != 0;
 
 /// For internal purposes only. Should not be used.
 /// A const bool as a type, to select impls with a compile-time comparison.
@@ -346,63 +357,13 @@ where
     }
 }
 
-/// For internal purposes only. Should not be used.
-/// The values of type `T` among the exports of the modules of a provider `P`, implemented by its
-/// [`Sources::Modules`].
-#[doc(hidden)]
-pub trait IterateModules<'prov, T, P> {
-    /// The number of values of type `T`.
-    const COUNT: usize;
-    /// The value at `index` (`index < COUNT`).
-    fn nth(provider: &'prov P, index: usize) -> Option<T>;
-}
-
-impl<'prov, T, P> IterateModules<'prov, T, P> for Empty {
-    const COUNT: usize = 0;
-
-    #[inline]
-    fn nth(_: &'prov P, _: usize) -> Option<T> {
-        None
-    }
-}
-
-impl<'prov, T, P, E, const N: usize> IterateModules<'prov, T, P> for ModuleLeaf<E, N>
-where
-    P: ImportAt<N>,
-    E: IterateTree<'prov, T, <P as ImportAt<N>>::Module, P>,
-{
-    const COUNT: usize = E::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        E::nth(<P as ImportAt<N>>::reference(provider), provider, index)
-    }
-}
-
-impl<'prov, T, P, L, R> IterateModules<'prov, T, P> for Node<L, R>
-where
-    L: IterateModules<'prov, T, P>,
-    R: IterateModules<'prov, T, P>,
-{
-    const COUNT: usize = L::COUNT + R::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        if index < L::COUNT {
-            L::nth(provider, index)
-        } else {
-            R::nth(provider, index - L::COUNT)
-        }
-    }
-}
-
 /// A provider's values of type `T`, exported by its modules in import order. Requires a module
 /// to export `T` ([`Exported`]). Hidden: its bounds are internal.
 #[doc(hidden)]
 impl<'prov, P, T> Iterable<'prov, T> for P
 where
     P: Sources<'prov> + 'prov,
-    <P as Sources<'prov>>::Modules: ExportTree<T> + IterateModules<'prov, T, P>,
+    <P as Sources<'prov>>::Modules: ExportTree<T> + IterateTree<T, &'prov P>,
     Bool<{ gca!(ANY::<T, <P as Sources<'prov>>::Modules>) }>: Exported<P, T>,
 {
     type Iter = Iter<'prov, P, T>;
@@ -412,11 +373,11 @@ where
         Iter::new(self)
     }
 
-    const LEN: usize = <<P as Sources<'prov>>::Modules as IterateModules<'prov, T, P>>::COUNT;
+    const LEN: usize = <<P as Sources<'prov>>::Modules as IterateTree<T, &'prov P>>::COUNT;
 
     #[inline]
     fn nth_export(&'prov self, index: usize) -> Option<T> {
-        <<P as Sources<'prov>>::Modules as IterateModules<'prov, T, P>>::nth(self, index)
+        <<P as Sources<'prov>>::Modules as IterateTree<T, &'prov P>>::nth(self, index)
     }
 }
 

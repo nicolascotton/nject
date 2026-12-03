@@ -16,11 +16,11 @@
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
 mod type_selection;
+// The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
 #[doc(hidden)]
 pub use type_selection::{
-    ANY, Bool, Empty, ExportTree, Exported, ImportAt, Imports, IterateIf, IterateModules,
-    IterateTree, LAST, Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node, ProvideAt, SAME,
-    Sources, last_export, same,
+    Bool, Empty, Exported, ImportAt, Imports, Leaf, ModuleExports, ModuleLeaf, ModuleProvide, Node,
+    ProvideAt, Sources,
 };
 
 #[cfg(feature = "macro")]
@@ -165,18 +165,6 @@ pub trait Import<Module> {
 #[doc(hidden)]
 pub trait RefInjectable<'prov, const N: usize, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider) -> Value;
-}
-
-impl<'prov, 'module, const N: usize, Value, Provider, Module>
-    RefInjectable<'prov, N, Value, Provider> for &'module Module
-where
-    'module: 'prov,
-    Module: RefInjectable<'prov, N, Value, Provider>,
-{
-    #[inline]
-    fn inject(&'prov self, provider: &'prov Provider) -> Value {
-        (**self).inject(provider)
-    }
 }
 
 /// Iterate over all the values of a type exported by the modules imported by a provider
