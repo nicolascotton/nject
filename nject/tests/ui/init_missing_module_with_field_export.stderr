@@ -4,7 +4,7 @@ error[E0277]: `init!` cannot create `Provider`
 31 |     let _provider: Provider = init!();
    |                               ^^^^^^^ cannot create `Provider` from the modules listed here
    |
-help: the trait `Import<ConfigModule>` is not implemented for `ModulesListedInInit`
+help: the trait `nject::Import<ConfigModule>` is not implemented for `ModulesListedInInit`
   --> tests/ui/init_missing_module_with_field_export.rs:31:31
    |
 31 |     let _provider: Provider = init!();
@@ -12,7 +12,7 @@ help: the trait `Import<ConfigModule>` is not implemented for `ModulesListedInIn
    = note: `init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `Provider`
    = note: if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`
    = note: if a module keeps references to the exports of another module, use the block form: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`
-help: the trait `Import<ConfigModule>` is implemented for `Provider`
+help: the trait `nject::Import<ConfigModule>` is implemented for `Provider`
   --> tests/ui/init_missing_module_with_field_export.rs:26:1
    |
 26 | #[provider]
