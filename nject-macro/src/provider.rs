@@ -1,10 +1,13 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, error, type_key::import_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, elide_to_prov,
+    ensure_path_only_attr, error, fresh_ident, lint_attrs, provided_type, shorten_shared_ref,
+    type_key::import_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
     Expr, Field, GenericParam, Ident, Lifetime, LifetimeParam, PatType, Token, Type,
+    ext::IdentExt,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
     spanned::Spanned,
@@ -16,7 +19,8 @@ enum ProvideStructInput {
 }
 impl Parse for ProvideStructInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let parsed_type = input.parse()?;
+        // Elided lifetimes borrow the provider (`&str` is `&'prov str`).
+        let parsed_type = elide_to_prov(&input.parse()?);
         input.parse::<Token![,]>()?;
         if input.peek(Token![|]) {
             let expr = FactoryExpr::parse(input)?;
@@ -29,10 +33,7 @@ impl Parse for ProvideStructInput {
 
 type ProvideFieldInput = FieldFactoryExpr;
 
-pub(crate) fn handle_provider(
-    item: proc_macro::TokenStream,
-) -> syn::Result<proc_macro::TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     input.ensure_struct("provider", None)?;
     let ident = &input.ident;
     let fields = input.fields().iter().collect::<Vec<_>>();
@@ -55,6 +56,16 @@ pub(crate) fn handle_provider(
                 .map(|_| i)
         })
         .collect::<Vec<_>>();
+    for field in &fields {
+        for attr in field.attrs.iter().filter(|a| a.path().is_ident("import")) {
+            ensure_path_only_attr(attr, "import")?;
+        }
+    }
+    // A shared reference is provided for any shorter lifetime (see `shorten_shared_ref`).
+    let short = {
+        let out = fresh_ident(format_ident!("nject_out"), &input.to_token_stream());
+        Lifetime::new(&format!("'{out}"), Span::call_site())
+    };
     let provide_attr_indexes = fields
         .iter()
         .enumerate()
@@ -96,7 +107,11 @@ pub(crate) fn handle_provider(
     ensure_unique_imports(import_attr_indexes.iter().map(|i| &fields[*i].ty))?;
 
     let fields_path_prefix = quote! {};
+    // The struct's lint attributes, for the impls that the import chain generates.
+    let lint_attrs = lint_attrs(input);
+    let lint_attrs = quote! { #(#lint_attrs)* };
     let import_outputs = gen_imports_for_import_attr(
+        &lint_attrs,
         ident,
         &generic_params,
         &generic_keys,
@@ -113,6 +128,7 @@ pub(crate) fn handle_provider(
         &fields_path_prefix,
         &fields,
         &provide_attr_indexes,
+        &short,
     );
     let input_provide_outputs = gen_providers_for_provide_attr_on_struct(
         ident,
@@ -121,7 +137,18 @@ pub(crate) fn handle_provider(
         &where_predicates,
         &provide_input_attr,
         None,
+        &short,
     );
+    let input_checks = match scope_attr.is_empty() {
+        true => gen_factory_input_checks(
+            ident,
+            &generic_params,
+            &generic_keys,
+            &where_predicates,
+            &provide_input_attr,
+        ),
+        false => quote! {},
+    };
     let scope_output = gen_scope_output(GenScopeOuptutInput {
         visibility: &input.vis,
         ident,
@@ -133,21 +160,20 @@ pub(crate) fn handle_provider(
         provide_attr_indexes: &provide_attr_indexes,
         provide_input_attr: &provide_input_attr,
         scope_input_attr: &scope_attr,
+        short: &short,
+        lint_attrs: &lint_attrs,
     })?;
 
-    let core_output = gen_provider_core(&input);
-    let output = quote! {
-        #[derive(::nject::ProviderHelperAttr)]
-        #input
-
+    let core_output = gen_provider_core(input);
+    Ok(quote! {
         #core_output
         #(#import_outputs)*
         #(#provide_outputs)*
         #(#input_provide_outputs)*
+        #input_checks
 
         #scope_output
-    };
-    Ok(output.into())
+    })
 }
 
 /// What a provider gets whatever its attributes: the values of injectable types and its
@@ -164,21 +190,23 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
         }
         None => quote! {},
     };
+    // The requested type: a param of the generated impls, named unlike the struct's params.
+    let requested = fresh_ident(format_ident!("Njecty"), &input.to_token_stream());
     quote! {
-        impl<'prov, #(#generic_params,)*Njecty> ::nject::Provider<'prov, Njecty> for #ident<#(#generic_keys),*>
-        where Njecty: ::nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
+        impl<'prov, #(#generic_params,)*#requested> ::nject::Provider<'prov, #requested> for #ident<#(#generic_keys),*>
+        where #requested: ::nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
         {
             #[inline]
-            fn provide(&'prov self) -> Njecty {
-                Njecty::inject(self)
+            fn provide(&'prov self) -> #requested {
+                #requested::inject(self)
             }
         }
 
-        impl<'prov, #(#generic_params,)*Njecty> ::nject::Provider<'prov, &'prov dyn ::nject::Provider<'prov, Njecty>> for #ident<#(#generic_keys),*>
-        where Self: ::nject::Provider<'prov, Njecty>, #where_predicates
+        impl<'prov, #(#generic_params,)*#requested> ::nject::Provider<'prov, &'prov dyn ::nject::Provider<'prov, #requested>> for #ident<#(#generic_keys),*>
+        where Self: ::nject::Provider<'prov, #requested>, #where_predicates
         {
             #[inline]
-            fn provide(&'prov self) -> &'prov dyn ::nject::Provider<'prov, Njecty> {
+            fn provide(&'prov self) -> &'prov dyn ::nject::Provider<'prov, #requested> {
                 self
             }
         }
@@ -188,10 +216,10 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
         {
             /// Provides a value of type `Njecty`.
             #[inline]
-            pub fn provide<'prov, Njecty>(&'prov self) -> Njecty
-            where Self: ::nject::Provider<'prov, Njecty>
+            pub fn provide<'prov, #requested>(&'prov self) -> #requested
+            where Self: ::nject::Provider<'prov, #requested>
             {
-                <Self as ::nject::Provider<'prov, Njecty>>::provide(self)
+                <Self as ::nject::Provider<'prov, #requested>>::provide(self)
             }
         }
 
@@ -204,8 +232,8 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
             // It only requires `Iterable`, without its `Iter` type: generic code bounded by
             // `Self: Iterable<'prov, T>` can call it.
             #[inline]
-            pub fn iter<'prov, Njecty>(&'prov self) -> ::nject::Iter<'prov, Self, Njecty>
-            where Self: ::nject::Iterable<'prov, Njecty>
+            pub fn iter<'prov, #requested>(&'prov self) -> ::nject::Iter<'prov, Self, #requested>
+            where Self: ::nject::Iterable<'prov, #requested>
             {
                 ::nject::Iter::new(self)
             }
@@ -213,7 +241,9 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gen_imports_for_import_attr(
+    lint_attrs: &proc_macro2::TokenStream,
     ident: &Ident,
     generic_params: &[&GenericParam],
     generic_keys: &[proc_macro2::TokenStream],
@@ -263,6 +293,7 @@ fn gen_imports_for_import_attr(
 
     // Generate chain invocation for the macro-based system
     let chain_output = gen_chain_invocation(
+        lint_attrs,
         ident,
         generic_params,
         generic_keys,
@@ -304,7 +335,9 @@ fn ensure_unique_imports<'a>(types: impl IntoIterator<Item = &'a Type>) -> syn::
 
 /// Generate the chain invocation that starts the module macro chain.
 /// This replaces the disk-based lookup system.
+#[allow(clippy::too_many_arguments)]
 fn gen_chain_invocation(
+    lint_attrs: &proc_macro2::TokenStream,
     ident: &Ident,
     generic_params: &[&GenericParam],
     generic_keys: &[proc_macro2::TokenStream],
@@ -344,6 +377,7 @@ fn gen_chain_invocation(
         &provider_type,
         where_predicates,
         fields_path_prefix,
+        lint_attrs,
     ))
 }
 
@@ -357,13 +391,15 @@ type ChainModuleInfo = (
 
 /// Calls the macro of the first imported module, which collects its exports and calls the
 /// macro of the next one, and so on. `nject::__nject_finalize_imports`, last in the `next` list,
-/// then generates the provider's impls for all the exports.
+/// then generates the provider's impls for all the exports, with the provider's `lint_attrs`:
+/// attributes on a macro call don't apply to the items it expands to.
 fn gen_chain_start(
     module_infos: &[ChainModuleInfo],
     provider_generics: &proc_macro2::TokenStream,
     provider_type: &proc_macro2::TokenStream,
     where_predicates: &proc_macro2::TokenStream,
     fields_prefix: &proc_macro2::TokenStream,
+    lint_attrs: &proc_macro2::TokenStream,
 ) -> Option<proc_macro2::TokenStream> {
     let ((first_macro_path, first_field_key, first_module_ty, first_module_args), rest) =
         module_infos.split_first()?;
@@ -386,6 +422,7 @@ fn gen_chain_start(
             provider_type = [#provider_type],
             where_clause = [#where_predicates],
             fields_prefix = [#fields_prefix],
+            attrs = [#lint_attrs],
         }
     })
 }
@@ -443,6 +480,7 @@ pub(crate) fn extract_module_macro_path(ty: &Type) -> syn::Result<ModuleMacroInf
 }
 
 struct GenUnifiedScopeImportsInput<'a> {
+    lint_attrs: &'a proc_macro2::TokenStream,
     scope_ident: &'a Ident,
     scope_generic_params: &'a [&'a GenericParam],
     scope_generic_keys: &'a [proc_macro2::TokenStream],
@@ -459,6 +497,7 @@ struct GenUnifiedScopeImportsInput<'a> {
 /// properly merged when multiple modules export the same type.
 fn gen_unified_scope_imports(
     GenUnifiedScopeImportsInput {
+        lint_attrs,
         scope_ident,
         scope_generic_params,
         scope_generic_keys,
@@ -568,11 +607,13 @@ fn gen_unified_scope_imports(
         &provider_type,
         where_predicates,
         &quote! {},
+        lint_attrs,
     ));
 
     Ok(outputs)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gen_providers_for_provide_attr_on_fields(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -581,64 +622,26 @@ fn gen_providers_for_provide_attr_on_fields(
     fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     provide_attr_indexes: &[(usize, Vec<&syn::Attribute>)],
+    short: &Lifetime,
 ) -> Vec<proc_macro2::TokenStream> {
     let provide_outputs = provide_attr_indexes.iter().map(|(i, attrs)| {
         let field = fields[*i];
-        let (key_prefix, ref_prefix) = if let Type::Reference(r) = &field.ty {
-            let lifetime = &r.lifetime;
-            (quote! {}, quote! { &#lifetime })
-        } else {
-            (quote! { & }, quote! { &'prov })
-        };
-        let inputs = attrs.iter().map(|a| match a.meta {
-            syn::Meta::Path(_) => ProvideFieldInput::Type(field.ty.to_owned()),
-            // Validated in `handle_provider`.
-            _ => a.parse_args::<ProvideFieldInput>().unwrap()
-        });
         let index = syn::Index::from(*i);
         let field_key = match &field.ident {
             Some(i) => quote! { #i },
             None => quote! { #index },
         };
-        let outputs = inputs.map(|input| {
-            let ty = match &input {
-                ProvideFieldInput::None =>  match &field.ty {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => {
-                        let ty = &field.ty;
-                        quote! { #ref_prefix #ty }
-                    },
-                },
-                ProvideFieldInput::Type(t) => match t {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => quote! { #ref_prefix #t },
-                },
-                ProvideFieldInput::TypeExpr(t, _, _) => quote! { #t },
+        let outputs = attrs.iter().map(|a| {
+            let (ty, body) = FieldFactoryExpr::of(a)
+                .field_value(&field.ty, quote! { self.#fields_path_prefix #field_key });
+            let (short_param, outlives, ty, body) = match syn::parse2::<Type>(ty.clone()) {
+                Ok(parsed) => shorten_shared_ref(&parsed, body, short),
+                Err(_) => (quote! {}, quote! {}, ty, body),
             };
-            let body = match &input {
-                ProvideFieldInput::TypeExpr(_, i, e) => {
-                    let ref_prefix = match & field.ty {
-                        Type::Reference(_) => quote!{},
-                        _ => quote!{&},
-                    };
-                    quote!{
-                        let #i = #ref_prefix self.#fields_path_prefix #field_key;
-                        #e
-                    }
-                },
-                _ => quote!{ #key_prefix self.#fields_path_prefix #field_key }
-            };
-
             quote! {
 
-                impl<'prov, #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
-                    where #where_predicates
+                impl<'prov, #short_param #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
+                    where #outlives #where_predicates
                 {
                     #[inline]
                     fn provide(&'prov self) -> #ty {
@@ -670,6 +673,10 @@ struct ProvideScope<'a> {
 /// the provider: the factory inputs, `self.provide()`, `self.iter()` and code taking `self` as a
 /// provider resolve with the scope, so that they get what it adds (its fields, args and modules).
 /// Field accesses (`self.field`) and `Self` are the provider's: see `replace_self`.
+///
+/// The impls require the provider to give the factory inputs: a provider's `#[provide]` then works
+/// in its scopes with inputs that only the scopes give, and a factory requiring its own output
+/// (ex: through an injectable type) fails to compile, rather than to run.
 fn gen_providers_for_provide_attr_on_struct(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -677,6 +684,7 @@ fn gen_providers_for_provide_attr_on_struct(
     where_predicates: &proc_macro2::TokenStream,
     provide_input_attr: &[&syn::Attribute],
     scope: Option<&ProvideScope>,
+    short: &Lifetime,
 ) -> Vec<proc_macro2::TokenStream> {
     let input_provide_outputs = provide_input_attr
         .iter()
@@ -687,19 +695,23 @@ fn gen_providers_for_provide_attr_on_struct(
                 ProvideStructInput::TypeExpr(t, v) => (t, vec![], v),
                 ProvideStructInput::TypeExprFact(t, i, v) =>(t, i, v),
             };
-            let (ty, inputs, value) = match scope {
+            let input_types = inputs.iter().map(|i| provided_type(&i.ty));
+            let (ty, inputs, input_types, value) = match scope {
                 None => (
                     ty.to_token_stream(),
                     inputs.iter().map(ToTokens::to_token_stream).collect::<Vec<_>>(),
+                    input_types.collect::<Vec<_>>(),
                     value.to_token_stream(),
                 ),
                 Some(ProvideScope { root_path, provider_type }) => {
-                    let provider = Ident::new(SCOPE_PROVIDER, Span::call_site());
+                    // Mixed site: a factory input of the same name doesn't shadow it.
+                    let provider = Ident::new(SCOPE_PROVIDER, Span::mixed_site());
                     let replace_self_type = |tokens| replace_self(tokens, provider_type, None);
                     let value = replace_self(value.to_token_stream(), provider_type, Some(&provider));
                     (
                         replace_self_type(ty.to_token_stream()),
                         inputs.iter().map(|i| replace_self_type(i.to_token_stream())).collect(),
+                        input_types.map(replace_self_type).collect(),
                         quote! {
                             let #provider: &'prov #provider_type = self.#root_path;
                             #value
@@ -707,15 +719,22 @@ fn gen_providers_for_provide_attr_on_struct(
                     )
                 }
             };
+            let body = quote! {
+                #(let #inputs = self.provide();)*
+                #value
+            };
+            let (short_param, outlives, ty, body) = match syn::parse2::<Type>(ty.clone()) {
+                Ok(parsed) => shorten_shared_ref(&parsed, body, short),
+                Err(_) => (quote! {}, quote! {}, ty, body),
+            };
             quote!{
 
-                impl<'prov, #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
-                    where #where_predicates
+                impl<'prov, #short_param #(#generic_params),*> ::nject::Provider<'prov, #ty> for #ident<#(#generic_keys),*>
+                    where #outlives #(Self: ::nject::Provider<'prov, #input_types>,)* #where_predicates
                 {
                     #[inline]
                     fn provide(&'prov self) -> #ty {
-                        #(let #inputs = self.provide();)*
-                        #value
+                        #body
                     }
                 }
             }
@@ -723,8 +742,52 @@ fn gen_providers_for_provide_attr_on_struct(
     input_provide_outputs.collect()
 }
 
+/// Checks that a provider without scopes gives the factory inputs of its struct-level
+/// `#[provide]`s: a missing input (or a factory requiring its own output) is then reported at the
+/// `#[provide]`, rather than where its value is requested. With scopes, an input can be given by
+/// the scopes only.
+fn gen_factory_input_checks(
+    ident: &Ident,
+    generic_params: &[&GenericParam],
+    generic_keys: &[proc_macro2::TokenStream],
+    where_predicates: &proc_macro2::TokenStream,
+    provide_input_attr: &[&syn::Attribute],
+) -> proc_macro2::TokenStream {
+    let provider_type = quote! { #ident<#(#generic_keys),*> };
+    let checks = provide_input_attr
+        .iter()
+        // Validated in `handle_provider`.
+        .map(|a| a.parse_args::<ProvideStructInput>().unwrap())
+        .flat_map(|t| match t {
+            ProvideStructInput::TypeExprFact(_, inputs, _) => inputs,
+            ProvideStructInput::TypeExpr(_, _) => Vec::new(),
+        })
+        .map(|input| {
+            let ty = provided_type(&input.ty);
+            // Errors point at the input type, the turbofish argument.
+            quote_spanned! {input.ty.span()=>
+                let _ = provider.provide::<#ty>();
+            }
+        })
+        .collect::<Vec<_>>();
+    if checks.is_empty() {
+        return quote! {};
+    }
+    quote! {
+        const _: () = {
+            #[allow(dead_code)]
+            fn check_factory_inputs<'prov, #(#generic_params),*>(provider: &'prov #provider_type)
+                where #where_predicates
+            {
+                #(#checks)*
+            }
+        };
+    }
+}
+
 /// The variable holding the provider in its scopes' struct-level `#[provide]`s, for their field
-/// accesses. Prefixed with `_`: unused when the expression doesn't access a field.
+/// accesses. Prefixed with `_`: unused when the expression doesn't access a field. Declared with a
+/// mixed site span: user code can't name it (ex: a factory input of the same name).
 const SCOPE_PROVIDER: &str = "__nject_provider";
 
 /// Applies a provider's struct-level `#[provide]` tokens to one of its scopes, where `self` is the
@@ -734,7 +797,7 @@ const SCOPE_PROVIDER: &str = "__nject_provider";
 ///
 /// Any other `self` is kept (ex: `self.method()`, `generic(self)`, `self::item`): the scope derefs
 /// to the provider. Groups are included (ex: `format!("{}", self.value)`), but not nested `impl`,
-/// `trait`, `struct` and `enum` items, which have their own `self` and `Self`.
+/// `trait`, `struct`, `enum`, `union` and `mod` items, which have their own `self` and `Self`.
 fn replace_self(
     tokens: proc_macro2::TokenStream,
     provider_type: &proc_macro2::TokenStream,
@@ -746,7 +809,7 @@ fn replace_self(
     while index < tokens.len() {
         let token = &tokens[index];
         match token {
-            TokenTree::Ident(i) if ["impl", "trait", "struct", "enum"].iter().any(|k| i == k) => {
+            TokenTree::Ident(_) if starts_nested_item(&tokens, index) => {
                 let end = nested_item_end(&tokens, index);
                 output.extend(tokens[index..end].iter().cloned());
                 index = end;
@@ -755,7 +818,7 @@ fn replace_self(
             TokenTree::Ident(i) if i == "Self" => output.extend(provider_type.clone()),
             TokenTree::Ident(i) if i == "self" => match provider {
                 Some(provider) if is_field_access(&tokens[index + 1..]) => {
-                    // Errors point at `self`.
+                    // Errors point at `self`, keeping the provider's mixed site hygiene.
                     let mut provider = provider.clone();
                     provider.set_span(provider.span().located_at(i.span()));
                     output.extend([TokenTree::Ident(provider)]);
@@ -775,17 +838,63 @@ fn replace_self(
     output
 }
 
-/// The end (exclusive) of the nested item starting with the keyword at `start`: after its body
-/// (ex: `impl Trait for Type { .. }`), or its `;` (ex: `struct Wrapper(Box<Self>);`).
-fn nested_item_end(tokens: &[TokenTree], start: usize) -> usize {
-    tokens[start + 1..]
+/// Whether the identifier at `index` starts a nested item. `union` is only a keyword before the
+/// declaration of a union (`union Name {`, `union Name<` or `union Name where`): it is also a
+/// method (ex: `a.union(&self.0)` on sets) or a variable name.
+fn starts_nested_item(tokens: &[TokenTree], index: usize) -> bool {
+    let TokenTree::Ident(keyword) = &tokens[index] else {
+        return false;
+    };
+    if ["impl", "trait", "struct", "enum", "mod"]
         .iter()
-        .position(|t| match t {
-            TokenTree::Group(g) => g.delimiter() == Delimiter::Brace,
-            TokenTree::Punct(p) => p.as_char() == ';',
+        .any(|k| keyword == k)
+    {
+        return true;
+    }
+    keyword == "union"
+        && matches!(tokens.get(index + 1), Some(TokenTree::Ident(name)) if name != "as")
+        && match tokens.get(index + 2) {
+            Some(TokenTree::Group(g)) => g.delimiter() == Delimiter::Brace,
+            Some(TokenTree::Punct(p)) => p.as_char() == '<',
+            Some(TokenTree::Ident(i)) => i == "where",
             _ => false,
-        })
-        .map_or(tokens.len(), |i| start + 1 + i + 1)
+        }
+}
+
+/// The end (exclusive) of the nested item starting with the keyword at `start`: after its body
+/// (ex: `impl Trait for Type { .. }`), or its `;` (ex: `struct Wrapper(Box<Self>);`). Braces
+/// between angle brackets don't end it (ex: a const generic default `<const N: usize = { 1 }>`).
+fn nested_item_end(tokens: &[TokenTree], start: usize) -> usize {
+    let mut angle_depth: usize = 0;
+    // Whether the previous token starts `->` or `=>`, whose `>` doesn't close an angle bracket.
+    let mut prev_arrow_lead = false;
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
+        match token {
+            TokenTree::Punct(p) if p.as_char() == '<' => {
+                angle_depth += 1;
+                prev_arrow_lead = false;
+            }
+            TokenTree::Punct(p) if p.as_char() == '>' => {
+                if !prev_arrow_lead {
+                    angle_depth = angle_depth.saturating_sub(1);
+                }
+                prev_arrow_lead = false;
+            }
+            TokenTree::Punct(p)
+                if (p.as_char() == '-' || p.as_char() == '=') && p.spacing() == Spacing::Joint =>
+            {
+                prev_arrow_lead = true;
+            }
+            TokenTree::Group(g) if g.delimiter() == Delimiter::Brace && angle_depth == 0 => {
+                return start + 1 + offset + 1;
+            }
+            TokenTree::Punct(p) if p.as_char() == ';' && angle_depth == 0 => {
+                return start + 1 + offset + 1;
+            }
+            _ => prev_arrow_lead = false,
+        }
+    }
+    tokens.len()
 }
 
 /// Whether the tokens following a `self` access one of its fields (`self.field`, `self.0`), rather
@@ -815,6 +924,8 @@ struct GenScopeOuptutInput<'a> {
     provide_attr_indexes: &'a [(usize, Vec<&'a syn::Attribute>)],
     provide_input_attr: &'a [&'a syn::Attribute],
     scope_input_attr: &'a [&'a syn::Attribute],
+    short: &'a Lifetime,
+    lint_attrs: &'a proc_macro2::TokenStream,
 }
 
 fn gen_scope_output(
@@ -829,10 +940,22 @@ fn gen_scope_output(
         provide_attr_indexes,
         provide_input_attr,
         scope_input_attr,
+        short,
+        lint_attrs,
     }: GenScopeOuptutInput<'_>,
 ) -> syn::Result<proc_macro2::TokenStream> {
     if scope_input_attr.is_empty() {
         return Ok(proc_macro2::TokenStream::new());
+    }
+    for param in generic_params {
+        if let GenericParam::Lifetime(l) = param {
+            if l.lifetime.ident == "scope" {
+                return Err(syn::Error::new(
+                    l.lifetime.span(),
+                    "lifetime name `'scope` is reserved for `#[scope]` on this provider",
+                ));
+            }
+        }
     }
     let scope_lifetime = &GenericParam::Lifetime(LifetimeParam {
         lifetime: Lifetime::new("'scope", Span::call_site()),
@@ -849,12 +972,25 @@ fn gen_scope_output(
         .iter()
         .map(|a| {
             a.parse_args_with(parse_scope_field).map_err(|e| {
-                error::combine(syn::Error::new(a.span(), "Unable to parse scope field."), e)
+                error::combine(
+                    syn::Error::new_spanned(a, "Unable to parse scope field."),
+                    e,
+                )
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    for field in &scope_fields {
+        for attr in &field.attrs {
+            if attr.path().is_ident("import") {
+                ensure_path_only_attr(attr, "import")?;
+            } else if attr.path().is_ident("arg") {
+                ensure_path_only_attr(attr, "arg")?;
+            }
+        }
+    }
+    // A raw identifier (`r#type`) names the scope `type`.
     let grouped_fields = group_by(scope_fields.iter(), |k| {
-        k.ident.as_ref().map(|i| i.to_string())
+        k.ident.as_ref().map(|i| i.unraw().to_string())
     });
     for (_, scope_fields) in &grouped_fields {
         let root_imports = import_attr_indexes.iter().map(|i| &fields[*i].ty);
@@ -904,6 +1040,7 @@ fn gen_scope_output(
         // Generate unified imports: combines root's imports + scope's own imports
         // into a single chain so Provider<T> and Iterable<T> impls are merged.
         let import_outputs = gen_unified_scope_imports(GenUnifiedScopeImportsInput {
+            lint_attrs,
             scope_ident: &scope_ident,
             scope_generic_params: &scope_generic_params,
             scope_generic_keys: &scope_generic_keys,
@@ -914,7 +1051,7 @@ fn gen_scope_output(
             scope_fields,
             scope_import_field_indexes: &scope_import_field_indexes,
         })?;
-        let provide_outputs = gen_providers_for_provide_attr_on_fields(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes);
+        let provide_outputs = gen_providers_for_provide_attr_on_fields(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes, short);
         let provide_scope = ProvideScope {
             root_path: &root_path,
             provider_type: match generic_keys {
@@ -922,7 +1059,7 @@ fn gen_scope_output(
                 keys => quote! { #ident::<#(#keys),*> },
             },
         };
-        let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr, Some(&provide_scope));
+        let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr, Some(&provide_scope), short);
         let scope_field_provides = scope_fields.iter()
             .enumerate()
             .map(|(i, _)| match arg_scope_fields[i] {
@@ -1021,5 +1158,52 @@ fn parse_scope_field(input: ParseStream) -> syn::Result<Field> {
         Ok(field)
     } else {
         Field::parse_unnamed(input)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace_self;
+    use proc_macro2::Span;
+    use quote::quote;
+    use syn::Ident;
+
+    #[test]
+    fn replace_self_skips_nested_items_with_const_blocks_unions_and_mods() {
+        let provider = Ident::new("__nject_provider", Span::call_site());
+        let provider_ty = quote! { Root };
+        let input = quote! {
+            struct Helper<const N: usize = { 1 }> { x: Option<Box<Self>> }
+            union U { a: u8 }
+            impl U { fn make() -> Self { Self { a: 0 } } }
+            mod inner { pub fn f() -> u8 { self::g() } fn g() -> u8 { 1 } }
+            fn arrow() -> Option<u8> { None }
+            self.0
+        };
+        let out = replace_self(input, &provider_ty, Some(&provider)).to_string();
+        assert!(!out.contains("Root"), "{out}");
+        assert!(out.contains("Option < Box < Self >>"), "{out}");
+        assert!(out.contains("fn make () -> Self"), "{out}");
+        assert!(out.contains("self :: g"), "{out}");
+        assert!(out.contains("__nject_provider . 0"), "{out}");
+    }
+
+    #[test]
+    fn replace_self_only_skips_union_declarations() {
+        let provider = Ident::new("__nject_provider", Span::call_site());
+        let provider_ty = quote! { Root };
+        let input = quote! {
+            let union = a.union(&self.0);
+            let size = union as usize + self.1;
+            union U<T> { a: Self }
+            union V where T: Copy { a: Self }
+            self.2
+        };
+        let out = replace_self(input, &provider_ty, Some(&provider)).to_string();
+        assert!(out.contains("union (& __nject_provider . 0)"), "{out}");
+        assert!(out.contains("+ __nject_provider . 1"), "{out}");
+        assert!(out.contains("union U < T > { a : Self }"), "{out}");
+        assert!(out.contains("union V where T : Copy { a : Self }"), "{out}");
+        assert!(out.contains("__nject_provider . 2"), "{out}");
     }
 }

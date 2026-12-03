@@ -800,3 +800,42 @@ fn init_block_with_higher_ranked_lifetime_before_free_lifetime_should_work() {
     }
     assert_eq!(provider.provide::<u8>(), 42);
 }
+
+#[test]
+fn init_block_with_elided_lifetimes_should_provide_target() {
+    // Given
+    #[injectable]
+    struct Config(#[inject(5432)] u16);
+    #[injectable]
+    #[module]
+    struct ConfigModule(#[export] Config);
+    #[injectable]
+    #[module]
+    #[export(u16, self.0.0)]
+    struct PortModule<'a>(&'a Config);
+    #[injectable]
+    #[provider]
+    struct Provider<'a>(#[import] PortModule<'a>);
+    // When
+    init! {
+        let provider: Provider = ConfigModule, PortModule<'_>;
+    }
+    // Then
+    assert_eq!(provider.provide::<u16>(), 5432);
+}
+
+#[test]
+fn init_with_a_static_first_module_should_provide_target() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(&'a str, self.0)]
+    struct StaticModule<'a>(#[inject("static")] &'a str);
+    // When
+    let value: &'static str = init!(StaticModule<'static>);
+    init! {
+        let block_value: &'static str = StaticModule<'static>;
+    }
+    // Then
+    assert_eq!((value, block_value), ("static", "static"));
+}

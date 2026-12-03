@@ -23,13 +23,13 @@ note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider
   --> tests/ui/init_modules_in_wrong_order.rs:26:31
    |
 26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
-   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, u16>`
 note: required for `PoolModule` to implement `Injectable<'_, ModulesListedBeforePoolModule>`
   --> tests/ui/init_modules_in_wrong_order.rs:12:1
    |
 12 | #[injectable]
-   | ^^^^^^^^^^^^^
+   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, ModulesListedBeforePoolModule>`
    = note: 1 redundant requirement hidden
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider<'_, PoolModule>`
    = note: required for `ModulesListedBeforePoolModule` to implement `nject::InitProvider<'_, PoolModule>`
-   = note: this error originates in the macro `init` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

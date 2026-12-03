@@ -1,0 +1,23 @@
+error: lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)
+ --> tests/ui/reserved_prov_lifetime.rs:6:15
+  |
+6 | struct Facade<'prov>(&'prov Dep);
+  |               ^^^^^
+
+error: lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)
+ --> tests/ui/reserved_prov_lifetime.rs:9:15
+  |
+9 | struct Module<'prov>(#[export] &'prov Dep);
+  |               ^^^^^
+
+error: lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)
+  --> tests/ui/reserved_prov_lifetime.rs:12:17
+   |
+12 | struct Provider<'prov>(#[provide] &'prov Dep);
+   |                 ^^^^^
+
+error: lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)
+  --> tests/ui/reserved_prov_lifetime.rs:15:17
+   |
+15 | struct Injected<'prov>(&'prov Dep);
+   |                 ^^^^^
