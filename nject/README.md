@@ -31,7 +31,7 @@ compares types at compile time, with features that aren't stable yet. Your crate
 enable them. Add the following to your `Cargo.toml`:
 ```toml
 [dependencies]
-nject = "0.6"
+nject = "1.0.0-alpha.1"
 ```
 ## Why `nject`?
 - **Zero cost**: Using this library is equivalent to manually injecting your dependencies as shown in the [benchmarks](https://github.com/nicolascotton/nject/tree/main/examples/benchmark).

@@ -4,7 +4,7 @@ members = ["nject", "nject-macro", "nject-test-external", "examples/*"]
 default-members = ["nject", "nject-macro"]
 
 [workspace.package]
-version = "0.6.1"
+version = "1.0.0-alpha.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/nicolascotton/nject"
@@ -26,7 +26,7 @@ unimplemented = "warn"
 [workspace.dependencies]
 nject = { path = "nject" }
 # Must match `nject`'s version exactly: both crates share internal macros.
-nject-macro = { path = "nject-macro", version = "=0.6.1" }
+nject-macro = { path = "nject-macro", version = "=1.0.0-alpha.1" }
 nject-test-external = { path = "nject-test-external" }
 
 # Tests
