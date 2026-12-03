@@ -6,9 +6,11 @@ use quote::{ToTokens, format_ident, quote};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    Attribute, Expr, ExprClosure, Field, Fields, GenericParam, Ident, Member, Pat, PatType, Type,
+    Attribute, Expr, ExprClosure, Field, Fields, GenericParam, Ident, Lifetime, Member, Pat,
+    PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
+    visit_mut::{self, VisitMut},
 };
 
 pub struct DeriveInput {
@@ -228,7 +230,52 @@ impl Parse for TypedFactory {
 /// to provide it. Rust's function return lifetime elision ties omissions to `'prov`, including
 /// lifetimes hidden in paths, while preserving higher-ranked inputs like `fn(&str)`.
 pub fn provided_type(ty: &Type) -> TokenStream {
-    quote! { <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
+    quote! { <fn(&'prov ()) -> #ty as ::nject::__private::FactoryInput>::Value }
+}
+
+/// The type of an export or a `#[provide]`, with its elided lifetimes (`&T`, `'_`) borrowing the
+/// provider (`'prov`), like factory inputs. Function pointers and `Fn(..)` arguments keep their
+/// own elision (ex: `fn(&str)` is higher-ranked).
+pub fn elide_to_prov(ty: &Type) -> Type {
+    struct Elide;
+    impl VisitMut for Elide {
+        fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
+            if r.lifetime.is_none() {
+                r.lifetime = Some(Lifetime::new("'prov", r.and_token.span));
+            }
+            visit_mut::visit_type_reference_mut(self, r);
+        }
+        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+            if lifetime.ident == "_" {
+                *lifetime = Lifetime::new("'prov", lifetime.span());
+            }
+        }
+        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+        fn visit_parenthesized_generic_arguments_mut(
+            &mut self,
+            _: &mut syn::ParenthesizedGenericArguments,
+        ) {
+        }
+        fn visit_expr_mut(&mut self, _: &mut Expr) {}
+    }
+    let mut ty = ty.clone();
+    Elide.visit_type_mut(&mut ty);
+    ty
+}
+
+/// Fails if the struct declares a lifetime that the generated impls declare too.
+pub fn ensure_unreserved_lifetimes(generics: &syn::Generics) -> syn::Result<()> {
+    for param in &generics.params {
+        if let GenericParam::Lifetime(l) = param
+            && l.lifetime.ident == "prov"
+        {
+            return Err(syn::Error::new(
+                l.lifetime.span(),
+                "lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Shortens an explicit shared-reference output type (`&'long T` -> `&'short T` with
@@ -237,7 +284,7 @@ pub fn provided_type(ty: &Type) -> TokenStream {
 pub fn shorten_shared_ref(
     ty: &Type,
     value: TokenStream,
-    short: &syn::Lifetime,
+    short: &Lifetime,
 ) -> (TokenStream, TokenStream, TokenStream, TokenStream) {
     let mut output_ty = ty.clone();
     if let Type::Reference(r) = &mut output_ty
@@ -276,7 +323,7 @@ impl FieldFactoryExpr {
 
     /// The type and the value that the attribute gives, from the field at `path` (ex:
     /// `self.field`). A field holding a shared reference gives it directly; a mutable reference
-    /// is reborrowed as `&'prov`.
+    /// is reborrowed as `&'prov`. Elided lifetimes in a written type borrow the provider.
     pub fn field_value(&self, field: &Field, path: TokenStream) -> (TokenStream, TokenStream) {
         let (borrow, reference) = match &field.ty {
             Type::Reference(r) if r.mutability.is_none() => {
@@ -288,13 +335,14 @@ impl FieldFactoryExpr {
         };
         let ty = match self {
             Self::TypeExpr(ty, input, body) => {
+                let ty = elide_to_prov(ty);
                 return (quote! { #ty }, quote! { let #input = #borrow #path; #body });
             }
-            Self::Type(ty) => ty,
-            Self::None => &field.ty,
+            Self::Type(ty) => elide_to_prov(ty),
+            Self::None => field.ty.clone(),
         };
         let ty = match ty {
-            Type::Reference(r) => &*r.elem,
+            Type::Reference(r) => *r.elem,
             ty => ty,
         };
         (quote! { #reference #ty }, quote! { #borrow #path })
@@ -446,5 +494,39 @@ pub fn ensure_path_only_attr(attr: &Attribute, attr_name: &str) -> syn::Result<(
             attr.span(),
             format!("`#[{attr_name}]` does not take arguments"),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elide_to_prov;
+    use quote::ToTokens;
+
+    fn elided(ty: &str) -> String {
+        elide_to_prov(&syn::parse_str(ty).unwrap())
+            .to_token_stream()
+            .to_string()
+    }
+
+    fn same(ty: &str) -> String {
+        syn::parse_str::<syn::Type>(ty)
+            .unwrap()
+            .to_token_stream()
+            .to_string()
+    }
+
+    #[test]
+    fn elided_lifetimes_borrow_the_provider_except_in_higher_ranked_positions() {
+        assert_eq!(elided("&str"), same("&'prov str"));
+        assert_eq!(elided("&'_ str"), same("&'prov str"));
+        assert_eq!(elided("Option<&&'_ u8>"), same("Option<&'prov &'prov u8>"));
+        assert_eq!(elided("Wrapper<'_>"), same("Wrapper<'prov>"));
+        assert_eq!(elided("&'static str"), same("&'static str"));
+        assert_eq!(elided("&'a mut [u8; 2]"), same("&'a mut [u8; 2]"));
+        assert_eq!(elided("fn(&str) -> &str"), same("fn(&str) -> &str"));
+        assert_eq!(
+            elided("Box<dyn Fn(&str) -> &str + '_>"),
+            same("Box<dyn Fn(&str) -> &str + 'prov>")
+        );
     }
 }

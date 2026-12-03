@@ -840,3 +840,20 @@ fn scope_should_provide_itself() {
     assert!(core::ptr::eq(handler.root, &root));
     assert!(core::ptr::eq(provided_other_scope, &other_scope));
 }
+
+#[test]
+fn scoped_struct_provide_calling_union_reads_the_provider_field() {
+    use std::collections::BTreeSet;
+
+    // `union` is a method here, not a nested item: `self.0` is still the provider's field.
+    #[provider]
+    #[provide(Vec<u8>, |extra: &BTreeSet<u8>| extra.union(&self.0).copied().collect())]
+    #[provide(usize, { let union = self.0.len(); union + 1 })]
+    #[scope(#[arg] BTreeSet<u8>)]
+    struct Root(BTreeSet<u8>);
+
+    let root = Root(BTreeSet::from([1, 2]));
+    let scope = root.scope(BTreeSet::from([3]));
+    assert_eq!(scope.provide::<Vec<u8>>(), [1, 2, 3]);
+    assert_eq!(scope.provide::<usize>(), 3);
+}

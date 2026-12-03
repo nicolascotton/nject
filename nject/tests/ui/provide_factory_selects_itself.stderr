@@ -9,4 +9,4 @@ note: required by a bound in `P::provide`
    |
  9 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `P::provide`
-   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

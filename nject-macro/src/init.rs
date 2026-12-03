@@ -191,10 +191,10 @@ fn gen_chain(
         validate_module_lifetimes(written, &lifetimes, block, i > 0)?;
         let module = format_ident!("__nject_{}_m{}", name_prefix, i, span = Span::mixed_site());
         let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i, span = Span::mixed_site());
-        previous_fields.push(quote!(::nject::ModuleFamily::<()>::as_module(&#module)));
+        previous_fields.push(quote!(::nject::__private::AsModule::<()>::as_module(&#module)));
         let tree = pair_tree(&previous_fields);
         let_bindings.push(quote! {
-            let #module: #ty = ::nject::InitProvider::init(#last_ref);
+            let #module: #ty = ::nject::__private::InitProvider::init(#last_ref);
             let #var_ident = ::nject::WithModules::new(#tree);
         });
         last_ref = quote! { &#var_ident };
@@ -285,7 +285,7 @@ fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
     let output = quote! {
         {
             #(#let_bindings)*
-            ::nject::InitProvider::init(#last_ref)
+            ::nject::__private::InitProvider::init(#last_ref)
         }
     };
 
@@ -312,7 +312,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string(), true)?;
         all_tokens.push(quote! {
             #(#let_bindings)*
-            let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);
+            let #mutability #ident #ty_annotation = ::nject::__private::InitProvider::init(#last_ref);
         });
     }
 

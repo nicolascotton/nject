@@ -9,4 +9,4 @@ error[E0521]: borrowed data escapes outside of method
   | lifetime `'prov` defined here
   | argument requires that `'prov` must outlive `'static`
   |
-  = note: this error originates in the derive macro `::nject::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `::nject::__private::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

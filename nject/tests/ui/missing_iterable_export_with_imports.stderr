@@ -4,14 +4,14 @@ error[E0277]: `Provider` cannot iterate over `u8`
 14 |     let _ = provider.iter::<u8>().count();
    |                             ^^ no module imported by `Provider` exports `u8`
    |
-   = note: iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `Provider`
-help: the trait `Exported<Provider, u8>` is not implemented for `Bool<false>`
+   = note: iteration covers the types exported (`#[export]`) by the modules imported by `Provider`
+help: the trait `nject::__private::Exported<Provider, u8>` is not implemented for `Bool<false>`
       but it is implemented for `Bool<true>`
   --> src/type_selection.rs
    |
    | impl<P, T> Exported<P, T> for Bool<true> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: required for `ModuleLeaf<Module, 1>` to implement `IterateSources<'_, Provider, u8>`
+   = note: required for `nject::__private::ModuleLeaf<Module, 1>` to implement `nject::__private::IterateSources<'_, Provider, u8>`
 note: required for `Provider` to implement `Iterable<'_, u8>`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
    |
@@ -22,7 +22,7 @@ note: required by a bound in `Provider::iter`
    |
  9 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
   --> tests/ui/missing_iterable_export_with_imports.rs:14:35
@@ -40,7 +40,7 @@ error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8
   ::: src/type_selection.rs
    |
    | pub struct Bool<const B: bool>;
-   | ------------------------------ doesn't satisfy `nject::Bool<false>: Exported<Provider, u8>`
+   | ------------------------------ doesn't satisfy `_: Exported<Provider, u8>`
    |
 note: this returns `nject::Iter<'_, Provider, u8>`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
@@ -55,11 +55,11 @@ note: you might have meant to call `nject::Iterable::iter` instead
    |     fn iter(&'prov self) -> Self::Iter;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: the following trait bounds were not satisfied:
-           `nject::Bool<false>: Exported<Provider, u8>`
+           `nject::__private::Bool<false>: nject::__private::Exported<Provider, u8>`
            which is required by `nject::Iter<'_, Provider, u8>: Iterator`
-           `nject::Bool<false>: Exported<Provider, u8>`
+           `nject::__private::Bool<false>: nject::__private::Exported<Provider, u8>`
            which is required by `&mut nject::Iter<'_, Provider, u8>: Iterator`
-   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider calling `nject::Iterable::iter` using the fully-qualified path
    |
 14 -     let _ = provider.iter::<u8>().count();

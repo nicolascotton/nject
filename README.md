@@ -86,6 +86,7 @@ fn main() {
     let _facade: Facade = provider.provide();
 }
 ```
+In the types of `#[provide]` and `#[export]` attributes, `'prov` is the borrow of the provider (ex: `#[provide(&'prov DepOne, &self.shared)]`), and elided lifetimes default to it (ex: `#[provide(&DepOne, &self.shared)]`). It is reserved: nject structs can't declare a lifetime named `'prov`.
 ### Works with dyn traits
 ```rust
 use nject::{injectable, provider};
@@ -270,7 +271,7 @@ mod sub {
     #[injectable]
     #[module]
     pub struct Module {
-        // Field exports share these dependencies without adding them to iteration.
+        // Field exports share the fields, or values created from them.
         #[export]
         hidden: InternalType,
         #[export(dyn Greeter)]
@@ -293,8 +294,9 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
+Field exports can be any type, including types of other crates and generic parameters. Like [struct exports](#use-modules-to-export-public-dependencies), they are provided and iterated, and can name private types: a type only needs to be visible where the module declares its export, not where the provider imports the module.
 #### Limitations
-1. A type can only be field-exported by a single module. To export the same type from several modules, use [struct exports](#use-modules-to-export-public-dependencies). They can name private types: the type only needs to be visible where each module declares the export, not where the provider imports it.
+1. A provider imports each module once, including in its scopes. Importing a module again fails to compile, even through an alias, a re-export or generic args (ex: `App<M, M>` for `struct App<A, B>(#[import] A, #[import] B)`).
 
 ### Use modules to export public dependencies
 ```rust
@@ -326,7 +328,7 @@ mod sub {
 
     #[injectable]
     #[module]
-    // Struct exports can be both provided and iterated.
+    // Struct exports create their values, from the module and other dependencies.
     // Types are resolved where the module is defined.
     #[export(Box<dyn Greeter>, |x: GreeterOne| Box::new(x))]
     #[export(Rc<dyn Greeter>, self.public.clone())]
@@ -352,7 +354,7 @@ fn main() {
 ```
 `#[cfg]` and `#[cfg_attr]` on fields apply to injection, exports and provides. Disabled fields don't need their types or dependencies to be installed. To conditionally add a scope field, put `#[cfg_attr(condition, scope(...))]` on the provider.
 #### Limitations
-1. When several sources give a type, a provider uses its last `#[provide]` of the type (struct-level `#[provide]`s take precedence over field-level `#[provide]`s), otherwise the last struct export of the type among its modules (in import order), otherwise the type as an injectable (including field exports). Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
+1. When several sources give a type, the last one written wins: a provider uses its last `#[provide]` of the type, otherwise the last export of the type in the last module exporting it (in import order), otherwise the type as an injectable. Attributes on a struct are written before those on its fields. Iteration follows the same order. Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
 
 ### Use generic modules
 Imported modules can also be provider parameters—including multiple generic imports, mixed concrete and generic imports, or generic imports combined with scoped imports (ex: `#[provider] struct App<A, B>(#[import] A, #[import] B);`).
@@ -370,8 +372,8 @@ mod sub {
     // Generic parameters can be used in public exports.
     #[export(Vec<T>, |x: T| vec![x; self.repeat.0])]
     pub struct Module<T: Clone> {
-        // Internal exports don't need to use the generic parameters. When they don't and
-        // the module is imported with several generic args, they come from the last import.
+        // Field exports don't need to use the generic parameters. When the module is
+        // imported with several generic args, they come from the last import.
         #[export]
         repeat: Repeat,
         #[inject(core::marker::PhantomData)]
@@ -389,8 +391,6 @@ fn main() {
     assert_eq!(provider.provide::<Vec<i32>>(), vec![7, 7, 7]);
 }
 ```
-#### Limitations
-1. An internal export can't be a generic parameter (`#[export] value: T`): its implementation would cover types of other crates, which Rust doesn't allow. Export it on the struct instead (ex: `#[export(&'prov T, &self.value)]`).
 
 ### Use modules to export multiple implementations for a public type
 ```rust
@@ -433,9 +433,10 @@ mod two {
 
     #[injectable]
     #[module]
-    // Exports of the same type are merged, whatever the path or alias naming it.
-    #[export(&'prov dyn Greeter, &self.greeter)]
     pub struct TwoModule {
+        // Exports of the same type are merged, whatever the path or alias naming it, on the
+        // struct or on a field.
+        #[export(dyn Greeter)]
         greeter: GreeterTwo,
     }
 }
@@ -465,7 +466,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. Struct exports and `#[provide]`s written as shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be provided or iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
+1. Exports and `#[provide]`s of shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be provided or iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`).

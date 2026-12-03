@@ -14,7 +14,7 @@ note: requirement that the value outlives `'static` introduced here
    |
  7 | #[provider]
    | ^^^^^^^^^^^
-   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0597]: `m` does not live long enough
   --> tests/ui/borrowed_import_cannot_escape.rs:13:11
@@ -33,4 +33,4 @@ note: requirement that the value outlives `'static` introduced here
    |
  7 | #[provider]
    | ^^^^^^^^^^^
-   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

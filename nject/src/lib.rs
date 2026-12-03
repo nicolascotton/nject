@@ -17,13 +17,10 @@ use core::{fmt, iter::FusedIterator, marker::PhantomData};
 mod init_context;
 mod type_selection;
 pub use init_context::WithModules;
-// The items that the generated code names, or that compile errors show (`Bool`, `Exported`).
+/// For internal purposes only. Not part of the public API: its items can change in any release.
 #[doc(hidden)]
-pub use type_selection::{
-    At, Bool, Empty, ExportTree, Exported, FindFamily, HasExport, ImportAt, IterateModule,
-    IterateSources, IterateTree, Leaf, ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide,
-    Modules, Node, ProvideAt, Select,
-};
+#[path = "private.rs"]
+pub mod __private;
 
 /// The intermediate provider type of [`init!`] for a list of modules, for `where` bounds in
 /// generic code.
@@ -91,25 +88,8 @@ macro_rules! with_modules {
     };
 }
 
-/// For generated factory bounds. Writing the input as a function return type lets Rust elide
-/// even a hidden path lifetime (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`).
-#[doc(hidden)]
-pub trait FactoryInput {
-    type Value;
-}
-
-impl<A, R> FactoryInput for fn(A) -> R {
-    type Value = R;
-}
-
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
-
-#[cfg(feature = "macro")]
-#[doc(hidden)]
-pub use nject_macro::{
-    InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr, ScopeHelperAttr,
-};
 
 /// Provide a value for a specified type. Implemented by `#[provider]`, for the types it can provide
 /// (ex: the values given by its `#[provide]` attributes).
@@ -198,27 +178,8 @@ pub trait Injectable<'prov, Provider> {
     fn inject(provider: &'prov Provider) -> Self;
 }
 
-/// For internal purposes only. Should not be used.
-/// A module imported by a provider. Implemented by `#[provider]` for its fields marked
-/// `#[import]`: the exports on the module's fields get the module through it.
-#[doc(hidden)]
-pub trait Import<Module> {
-    /// The imported module.
-    fn reference(&self) -> &Module;
-}
-
-/// For internal purposes only. Should not be used.
-/// Creates the value of the `Key`-th type exported on a module struct (`At<N>` from 1).
-///
-/// `Key` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
-/// `u8` exported by a `Module<T>`).
-#[doc(hidden)]
-pub trait RefInjectable<'prov, Key, Value, Provider> {
-    fn inject(&'prov self, provider: &'prov Provider) -> Value;
-}
-
-/// Iterate over all the values of a type exported by the modules imported by a provider
-/// (`#[export(...)]` on the module struct), in import order.
+/// Iterate over all the values of a type exported (`#[export]`) by the modules imported by a
+/// provider, in import order, then in the order each module writes them.
 /// Providers expose it through their `iter` method; use the trait to write code generic over providers.
 /// ```rust
 /// use nject::{Iterable, init, injectable, module, provider};
@@ -258,13 +219,14 @@ pub trait RefInjectable<'prov, Key, Value, Provider> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
     label = "no module imported by `{Self}` exports `{T}`",
-    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
+    note = "iteration covers the types exported (`#[export]`) by the modules imported by `{Self}`"
 )]
 pub trait Iterable<'prov, T> {
     /// The iterator over the exported values. It is an [`Iter`] for providers.
     type Iter: Iterator<Item = T>;
 
-    /// Iterates over the exported values of type `T`, in import order.
+    /// Iterates over the exported values of type `T`, in import order, then in the order each
+    /// module writes them.
     fn iter(&'prov self) -> Self::Iter;
 
     /// For internal purposes only. Should not be used.
@@ -289,7 +251,8 @@ pub trait Iterable<'prov, T> {
     }
 }
 
-/// The iterator over the values of type `T` exported to a provider `P`, in import order.
+/// The iterator over the values of type `T` exported to a provider `P`, in import order, then in
+/// the order each module writes them.
 /// Created by [`Iterable::iter`] (or a provider's `iter` method).
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
@@ -400,72 +363,4 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
             .field("remaining", &(self.back - self.front))
             .finish_non_exhaustive()
     }
-}
-
-/// For internal purposes only. Should not be used.
-/// Creates the value of `init!` from its last intermediate provider. Its message explains
-/// how to list modules when one of them is created from the exports of another.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`init!` cannot create `{Value}`",
-    label = "cannot create `{Value}` from the modules listed here",
-    note = "`init!` creates the listed modules in order, each from the exports of the modules listed before it, then creates `{Value}`",
-    note = "if a module is created from the exports of another module, list both modules, dependencies first: `init!(FirstModule, SecondModule)`",
-    note = "if a module keeps references to the exports of another module, use the block form: `init! {{ let provider: Provider = FirstModule, SecondModule<'_>; }}`"
-)]
-pub trait InitProvider<'prov, Value> {
-    fn init(&'prov self) -> Value;
-}
-
-impl<'prov, Value, P> InitProvider<'prov, Value> for P
-where
-    P: Provider<'prov, Value>,
-{
-    #[inline(always)]
-    fn init(&'prov self) -> Value {
-        self.provide()
-    }
-}
-
-/// For internal purposes only. Should not be used.
-/// Associates a module type (whatever its generic args) to a unique marker type.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is not an nject module",
-    note = "mark the imported module struct with `#[module]`"
-)]
-pub trait ModuleFamily<P = ()> {
-    type Family;
-    /// Canonical module type, including for aliases to references. `P` makes this projection
-    /// local to the provider's crate for coherence, even when the module is external.
-    type Module;
-    fn as_module(&self) -> &Self::Module;
-}
-
-impl<P, M: ModuleFamily<P>> ModuleFamily<P> for &M {
-    type Family = M::Family;
-    type Module = M::Module;
-    #[inline]
-    fn as_module(&self) -> &Self::Module {
-        M::as_module(self)
-    }
-}
-
-impl<P, M: ModuleFamily<P>> ModuleFamily<P> for &mut M {
-    type Family = M::Family;
-    type Module = M::Module;
-    #[inline]
-    fn as_module(&self) -> &Self::Module {
-        M::as_module(self)
-    }
-}
-
-/// For internal purposes only. Should not be used.
-/// Like [`Import`], but keyed by the module family: the associated `Module` type determines the
-/// module's generic args. If a provider imports several modules of a family (ex: `Module<u8>` and
-/// `Module<u16>`), it is the last one.
-#[doc(hidden)]
-pub trait ImportFamily<Family> {
-    type Module;
-    fn reference(&self) -> &Self::Module;
 }
