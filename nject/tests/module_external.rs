@@ -14,6 +14,31 @@ fn a_borrowed_alias_to_an_external_module_can_be_imported_alongside_another_modu
 }
 
 #[test]
+fn external_field_exports_of_foreign_and_generic_types_are_provided_by_an_external_provider() {
+    use nject::module;
+    use nject_test_external::fields::{NamedModule, Pair};
+    #[module]
+    #[export(u8, 1)]
+    struct Local;
+
+    let pair: Pair<NamedModule<u32>, Local> = Pair(init!(), Local);
+    let scope = pair.scope(2);
+    assert_eq!(
+        (
+            pair.provide::<&String>().as_str(),
+            *pair.provide::<&u32>(),
+            pair.provide::<u8>(),
+            *scope.provide::<&u8>(),
+            scope.provide::<&String>().as_str(),
+        ),
+        ("external", 0, 1, 2, "external")
+    );
+    // Field exports are iterated too.
+    assert_eq!(pair.iter::<&u32>().copied().collect::<Vec<_>>(), [0]);
+    assert_eq!(pair.iter::<u8>().collect::<Vec<_>>(), [1]);
+}
+
+#[test]
 fn public_apis_can_provide_private_types_across_crates() {
     use nject_test_external::services::{self, Facade, LibraryModule};
     let p = services::provider();

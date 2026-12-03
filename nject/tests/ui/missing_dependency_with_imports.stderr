@@ -26,11 +26,11 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
    |
    | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-note: required for `Provider` to implement `ProvideAt<'_, NotInjectable, At<0>>`
+note: required for `Provider` to implement `nject::__private::ProvideAt<'_, NotInjectable, nject::__private::At<0>>`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |
 14 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `ProvideAt<'_, NotInjectable, At<0>>`
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::__private::ProvideAt<'_, NotInjectable, nject::__private::At<0>>`
 note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |
@@ -48,4 +48,4 @@ note: required by a bound in `Provider::provide`
    |
 14 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::provide`
-   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

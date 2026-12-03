@@ -9,7 +9,7 @@ help: the trait `Iterable<'_, u8>` is not implemented for `Provider`
   |
 4 | struct Provider;
   | ^^^^^^^^^^^^^^^
-  = note: iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `Provider`
+  = note: iteration covers the types exported (`#[export]`) by the modules imported by `Provider`
 help: the trait `Iterable<'p, T>` is implemented for `WithModules<S>`
  --> src/init_context.rs
   |
@@ -20,7 +20,7 @@ note: required by a bound in `Provider::iter`
   |
 3 | #[provider]
   | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-  = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
  --> tests/ui/missing_iterable_export.rs:7:35

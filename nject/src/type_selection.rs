@@ -4,8 +4,11 @@
 //! lifetimes behind a context type `C`) so `rustdoc` can evaluate impls in downstream crates.
 //! Type identity finds candidates (ignoring lifetimes); the selected factory must actually
 //! return the requested Rust type. No value is cast.
+//!
+//! The traits are hidden from the docs so that their impls on user types are too.
 
-use crate::{Injectable, ModuleFamily, Provider, RefInjectable};
+use crate::__private::{AsModule, RefInjectable};
+use crate::{Injectable, Provider};
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
@@ -15,7 +18,7 @@ pub(crate) const fn same<A, B>() -> bool {
 
 /// A source numbered from 1 (`0` selects the injectable fallback).
 pub struct At<const N: usize>;
-/// A `#[provide]` or struct export of type `V`.
+/// A `#[provide]` or module export of type `V`.
 pub struct Leaf<V, const N: usize>(PhantomData<fn() -> V>);
 /// An imported module in declaration order.
 pub struct ModuleLeaf<M, const N: usize>(PhantomData<fn() -> M>);
@@ -25,8 +28,8 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 pub struct Empty;
 
 /// Last source of type `T`. Context `C` is `()` for a module's exports, `&'prov P` for a
-/// provider's sources, `(P, Modules)` for finding an imported module, and `Families` when
-/// finding the last import of a module family.
+/// provider's sources, and `Modules` for finding an imported module.
+#[doc(hidden)]
 pub trait ExportTree<T, C> {
     /// Last matching source number, or zero.
     const LAST: usize;
@@ -44,14 +47,15 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L
     const LAST: usize = if R::LAST != 0 { R::LAST } else { L::LAST };
 }
 
-/// Exports on a module struct. Only the index, not the type of the export, escapes the impl.
-/// `C` is `&'prov P` so const selection passes only type parameters into `gca!`.
+/// Exports of a module, on its struct then its fields. Only the index, not the type of the export,
+/// escapes the impl. `C` is `&'prov P` so const selection passes only type parameters into `gca!`.
+#[doc(hidden)]
 pub trait ModuleExports<T, C> {
-    /// Last matching struct export number, or zero.
+    /// Last matching export number, in the order they are written, or zero.
     const LAST: usize;
 }
 
-impl<'prov, T, P, M: ModuleFamily<P>, const N: usize> ExportTree<T, &'prov P> for ModuleLeaf<M, N>
+impl<'prov, T, P, M: AsModule<P>, const N: usize> ExportTree<T, &'prov P> for ModuleLeaf<M, N>
 where
     M::Module: ModuleExports<T, &'prov P>,
 {
@@ -62,6 +66,7 @@ const LAST<T, C, E: ExportTree<T, C>>: usize = E::LAST;
 const ANY<T, C, E: ExportTree<T, C>>: bool = E::LAST != 0;
 
 /// A type key so a provider can delegate directly to `ProvideAt` without a `gca!` in user code.
+#[doc(hidden)]
 pub trait Select<T, C> {
     /// `At<N>` for the last matching source.
     type Key;
@@ -72,6 +77,7 @@ impl<T, C, E: ExportTree<T, C>> Select<T, C> for E {
 }
 
 /// The selected `#[provide]`, imported module, or injectable. Implemented per provider.
+#[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot provide `{T}`",
     label = "`{T}` is not provided by `{Self}`",
@@ -82,7 +88,8 @@ pub trait ProvideAt<'prov, T, Key> {
     fn provide_at(&'prov self) -> T;
 }
 
-/// The last matching struct export of a module, with its typed factory bounds.
+/// The last matching export of a module, with its typed factory bounds.
+#[doc(hidden)]
 pub trait ModuleProvide<'prov, T, P> {
     /// Constructs the selected module export.
     fn module_provide(&'prov self, provider: &'prov P) -> T;
@@ -90,7 +97,8 @@ pub trait ModuleProvide<'prov, T, P> {
 
 const MODULE_LAST<T, C, M: ModuleExports<T, C>>: usize = M::LAST;
 
-/// A lifetime-free key projection for a module's struct exports.
+/// A lifetime-free key projection for a module's exports.
+#[doc(hidden)]
 pub trait ModuleKey<T, C> {
     /// `At<N>` for the last matching export of `T`.
     type Key;
@@ -115,59 +123,70 @@ where
 /// Type-level bool for selecting a branch.
 pub struct Bool<const B: bool>;
 
-/// Lookup context for imported modules (used by `Import<M>`).
-pub struct Modules;
-
-impl<P, T, M: ModuleFamily<P>, const N: usize> ExportTree<T, (P, Modules)> for ModuleLeaf<M, N> {
-    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
-}
-
 /// The imported module at field index `Key` (`At<N>`, numbered from 1).
 /// `Module` is a type parameter rather than an associated type so private modules never leak
 /// into a public provider's interface.
+#[doc(hidden)]
 pub trait ImportAt<Key, Module> {
     /// Reference to the imported module at `Key`.
     fn reference_at(&self) -> &Module;
 }
 
-/// Lookup context for the generic module families used by field exports.
-pub struct Families;
+/// Lookup context for the imported modules themselves (to find a module imported twice).
+pub struct Modules;
 
-impl<P, F, M: ModuleFamily<P>, const N: usize> ExportTree<(P, F), Families> for ModuleLeaf<M, N> {
-    const LAST: usize = if same::<F, M::Family>() { N } else { 0 };
+impl<T, M: AsModule, const N: usize> ExportTree<T, Modules> for ModuleLeaf<M, N> {
+    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
 }
 
-/// The last module of a family. Providers use this in a bound: their public interfaces need
-/// not expose their list of modules. At a leaf, Rust checks the actual family type as well.
-pub trait FindFamily<F> {
-    /// Last imported member of `F`.
-    type Module;
-}
+/// The modules of a tree are different types, whatever the paths, aliases or generic args naming
+/// them. Checked where the macros can't compare them by name.
+#[doc(hidden)]
+pub trait DistinctImports {}
 
-impl<P, F, M: ModuleFamily<P, Family = F>, const N: usize> FindFamily<(P, F)> for ModuleLeaf<M, N> {
-    type Module = M::Module;
-}
+impl DistinctImports for Empty {}
 
-pub trait FamilyBranch<F, L, R> {
-    type Module;
-}
+impl<M, const N: usize> DistinctImports for ModuleLeaf<M, N> {}
 
-impl<F, L, R: FindFamily<F>> FamilyBranch<F, L, R> for Bool<true> {
-    type Module = R::Module;
-}
+impl<L: DistinctImports + ImportsDisjoint<R>, R: DistinctImports> DistinctImports for Node<L, R> {}
 
-impl<F, L: FindFamily<F>, R> FamilyBranch<F, L, R> for Bool<false> {
-    type Module = L::Module;
-}
+/// No module of `Self` is imported in `O`.
+#[doc(hidden)]
+pub trait ImportsDisjoint<O> {}
 
-impl<F, L, R: ExportTree<F, Families>> FindFamily<F> for Node<L, R>
-where
-    Bool<{ gca!(ANY::<F, Families, R>) }>: FamilyBranch<F, L, R>,
+impl<O> ImportsDisjoint<O> for Empty {}
+
+impl<M: AsModule, const N: usize, O: Imports<M::Module>> ImportsDisjoint<O> for ModuleLeaf<M, N> where
+    O::Found: ImportedOnce<M::Module>
 {
-    type Module = <Bool<{ gca!(ANY::<F, Families, R>) }> as FamilyBranch<F, L, R>>::Module;
 }
+
+impl<L: ImportsDisjoint<O>, R: ImportsDisjoint<O>, O> ImportsDisjoint<O> for Node<L, R> {}
+
+/// Whether a tree imports the module `X`. An associated type rather than a `gca!` in a bound: a
+/// blanket impl's bounds are evaluated by `rustdoc` for every type it documents.
+#[doc(hidden)]
+pub trait Imports<X> {
+    /// `Bool<true>` if a leaf imports `X`.
+    type Found;
+}
+
+impl<X, O: ExportTree<X, Modules>> Imports<X> for O {
+    type Found = Bool<{ gca!(ANY::<X, Modules, O>) }>;
+}
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "module `{M}` is imported more than once",
+    label = "`{M}` is imported more than once",
+    note = "a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it"
+)]
+pub trait ImportedOnce<M> {}
+
+impl<M> ImportedOnce<M> for Bool<false> {}
 
 /// In-order iteration over a module's exports (`C = (&M, &P)`) or a provider's imports (`C = &P`).
+#[doc(hidden)]
 pub trait IterateTree<T, C> {
     /// Number of matching values.
     const COUNT: usize;
@@ -212,6 +231,7 @@ where
 }
 
 /// Only matching leaves require a factory for the requested output type and lifetimes.
+#[doc(hidden)]
 pub trait IterateIf<'prov, M, const N: usize, P, T> {
     fn get(module: &'prov M, provider: &'prov P) -> Option<T>;
 }
@@ -232,7 +252,8 @@ impl<'prov, M, const N: usize, P, T> IterateIf<'prov, M, N, P, T> for Bool<false
     }
 }
 
-/// A module's struct exports of `T`. Its private tree is used only in its generated impl.
+/// A module's exports of `T`. Its private tree is used only in its generated impl.
+#[doc(hidden)]
 pub trait IterateModule<'prov, T, P> {
     /// Number of matching exports.
     const COUNT: usize;
@@ -240,7 +261,7 @@ pub trait IterateModule<'prov, T, P> {
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<'prov, T, P: ImportAt<At<N>, M::Module>, M: ModuleFamily<P>, const N: usize>
+impl<'prov, T, P: ImportAt<At<N>, M::Module>, M: AsModule<P>, const N: usize>
     IterateTree<T, &'prov P> for ModuleLeaf<M, N>
 where
     M::Module: IterateModule<'prov, T, P> + 'prov,
@@ -254,16 +275,18 @@ where
 }
 
 /// At least one imported module must export the requested type.
+#[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{P}` cannot iterate over `{T}`",
     label = "no module imported by `{P}` exports `{T}`",
-    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{P}`"
+    note = "iteration covers the types exported (`#[export]`) by the modules imported by `{P}`"
 )]
 pub trait Exported<P, T> {}
 
 impl<P, T> Exported<P, T> for Bool<true> {}
 
 /// Lifetime-free projection testing whether a tree exports `T`.
+#[doc(hidden)]
 pub trait HasExport<T, C> {
     /// `Bool<true>` if at least one leaf exports `T`.
     type Found;
@@ -274,6 +297,7 @@ impl<T, C, E: ExportTree<T, C>> HasExport<T, C> for E {
 }
 
 /// Iteration over the provider's module tree, with a compile error for missing exports.
+#[doc(hidden)]
 pub trait IterateSources<'prov, P, T> {
     /// Total number of matching exports.
     const LEN: usize;

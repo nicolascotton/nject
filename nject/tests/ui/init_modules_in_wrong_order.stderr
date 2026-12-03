@@ -6,12 +6,22 @@ error[E0277]: `u16` cannot be provided by `WithModules<()>`
    |
    = help: the trait `Injectable<'_, WithModules<()>>` is not implemented for `u16`
    = note: `WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = help: the following other types implement trait `Injectable<'prov, Provider>`:
-             `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-             `&'prov Pool` implements `Injectable<'prov, NjectProvider>`
-             `ConfigModule` implements `Injectable<'prov, NjectProvider>`
-             `PoolModule` implements `Injectable<'prov, NjectProvider>`
-             `Provider` implements `Injectable<'prov, NjectProvider>`
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/init_modules_in_wrong_order.rs:3:1
+   |
+ 3 | #[injectable]
+   | ^^^^^^^^^^^^^ `ConfigModule` implements `Injectable<'prov, NjectProvider>`
+...
+12 | #[injectable]
+   | ^^^^^^^^^^^^^ `PoolModule` implements `Injectable<'prov, NjectProvider>`
+...
+20 | #[injectable]
+   | ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
+   |
+  ::: src/type_selection.rs
+   |
+   | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
    = note: required for `WithModules<()>` to implement `nject::Provider<'_, u16>`
 note: required for `PoolModule` to implement `Injectable<'_, WithModules<()>>`
   --> tests/ui/init_modules_in_wrong_order.rs:12:1
@@ -20,5 +30,5 @@ note: required for `PoolModule` to implement `Injectable<'_, WithModules<()>>`
    | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, WithModules<()>>`
    = note: 1 redundant requirement hidden
    = note: required for `WithModules<()>` to implement `nject::Provider<'_, PoolModule>`
-   = note: required for `WithModules<()>` to implement `nject::InitProvider<'_, PoolModule>`
-   = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: required for `WithModules<()>` to implement `nject::__private::InitProvider<'_, PoolModule>`
+   = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

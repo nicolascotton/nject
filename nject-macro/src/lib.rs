@@ -7,7 +7,7 @@ mod inject;
 mod injectable;
 mod module;
 mod provider;
-use crate::core::{DeriveInput, item_with_error, with_lint_attrs};
+use crate::core::{DeriveInput, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs};
 use init::handle_init;
 use inject::handle_inject;
 use injectable::handle_injectable;
@@ -28,6 +28,8 @@ fn derive_impl(
         if let Some(bundle) = bundle {
             input.unpack_attrs(bundle)?;
         }
+        // Nothing can be generated with a conflicting lifetime, not even the fallback.
+        ensure_unreserved_lifetimes(&input.generics)?;
         Ok(generate(&input).unwrap_or_else(|e| {
             let extra = with_lint_attrs(&input, fallback(&input));
             let error = e.to_compile_error();
@@ -131,7 +133,7 @@ pub fn injectable(attr: TokenStream, item: TokenStream) -> TokenStream {
         "injectable",
         Some("to inject a custom value or factory, use `#[inject(...)]`"),
     );
-    quote! { #[derive(::nject::InjectableHelperAttr)] #item #error }.into()
+    quote! { #[derive(::nject::__private::InjectableHelperAttr)] #item #error }.into()
 }
 
 /// Use the given value to inject.
@@ -192,7 +194,7 @@ pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
         attr,
         item,
         "provider",
-        quote! { #[derive(::nject::ProviderHelperAttr)] },
+        quote! { #[derive(::nject::__private::ProviderHelperAttr)] },
         "__nject_sources",
         &["provide", "scope"],
     )
@@ -217,11 +219,11 @@ pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 ///     #[injectable]
 ///     #[module]
-///     // Public type exports must be made on the struct (not the fields).
+///     // Struct exports create their values.
 ///     // Types are resolved where the module is defined.
 ///     #[export(Rc<i32>, self.public.clone())]
 ///     pub struct Module {
-///         #[export] // Fields exports are for internal types.
+///         #[export] // Field exports share the fields.
 ///         hidden: InternalType,
 ///         #[inject(Rc::new(456))]
 ///         public: Rc<i32>,
@@ -246,7 +248,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         attr,
         item,
         "module",
-        quote! { #[derive(::nject::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
+        quote! { #[derive(::nject::__private::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
         "__nject_exports",
         &["export"],
     )

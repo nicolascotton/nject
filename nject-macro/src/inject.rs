@@ -1,10 +1,14 @@
-use crate::core::{DeriveInput, Factory, error, fresh_ident, provided_type, with_lint_attrs};
+use crate::core::{
+    DeriveInput, Factory, ensure_unreserved_lifetimes, error, fresh_ident, provided_type,
+    with_lint_attrs,
+};
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::Error;
 
 pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
+    ensure_unreserved_lifetimes(&input.generics)?;
     let attr_tokens = proc_macro2::TokenStream::from(attr.clone());
     let attributes: Factory = syn::parse(attr).map_err(|e| {
         error::combine(Error::new(e.span(), "Unable to parse inject attribute."), e)

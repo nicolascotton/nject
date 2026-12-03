@@ -92,7 +92,7 @@ pub mod services {
     #[export(&'prov Internal, &self.0)]
     pub struct LibraryModule(Internal);
 
-    // Field exports which don't use the module parameter are resolved by family.
+    // Imported twice with other generic args: the last import's field export wins.
     #[module]
     struct PrivateModule<T>(#[export] Field, T);
 
@@ -124,4 +124,26 @@ pub mod services {
     pub fn module() -> LibraryModule {
         LibraryModule(Internal(4))
     }
+}
+
+/// Field exports of a type of another crate and of a generic param, and a generic provider: their
+/// docs are built by `cargo doc --workspace`.
+pub mod fields {
+    use nject::{injectable, module, provider};
+
+    #[injectable]
+    #[module]
+    pub struct NamedModule<T: Default> {
+        #[export]
+        #[inject(String::from("external"))]
+        name: String,
+        #[export]
+        #[inject(T::default())]
+        value: T,
+    }
+
+    /// Imports two modules, which must be different.
+    #[provider]
+    #[scope(#[arg] u8)]
+    pub struct Pair<A, B>(#[import] pub A, #[import] pub B);
 }

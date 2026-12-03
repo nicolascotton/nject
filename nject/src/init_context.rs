@@ -2,13 +2,12 @@
 //! holds only references, in a balanced pair tree. In particular, no local *item* needs to
 //! capture the caller's type or const parameters.
 
+use crate::__private::AsModule;
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateModule, IterateSources, IterateTree, Node, same,
+    At, Bool, ExportTree, IterateModule, IterateSources, IterateTree, ModuleExports, ModuleProvide,
+    Node, same,
 };
-use crate::{
-    Import, ImportFamily, Injectable, Iter, Iterable, ModuleExports, ModuleFamily, ModuleProvide,
-    Provider,
-};
+use crate::{Injectable, Iter, Iterable, Provider};
 use core::marker::gca;
 
 /// Intermediate provider of `init!`. Generic code can use this type (or [`with_modules!`](crate::with_modules))
@@ -31,10 +30,14 @@ impl WithModules<()> {
     pub const EMPTY: Self = Self(());
 }
 
-// Lookup contexts: public exports use &'prov P, the rest identify the module itself.
+// Lookup contexts: exports use &'prov P, the rest identify the module itself.
 pub struct ByModule;
-pub struct ByFamily;
 pub struct ByReference;
+
+/// A listed module, for references to it and the iteration over its exports.
+pub trait Import<Module> {
+    fn reference(&self) -> &Module;
+}
 
 impl<'p, T: Injectable<'p, Self>> Provider<'p, T> for WithModules<()> {
     #[inline]
@@ -53,10 +56,6 @@ impl<'prov, T, P, M: ModuleExports<T, &'prov P>> ExportTree<T, &'prov P> for &M 
 
 impl<T, M> ExportTree<T, ByModule> for &M {
     const LAST: usize = same::<M, T>() as usize;
-}
-
-impl<T, M: ModuleFamily> ExportTree<T, ByFamily> for &M {
-    const LAST: usize = same::<M::Family, T>() as usize;
 }
 
 impl<T, M> ExportTree<T, ByReference> for &M {
@@ -112,9 +111,7 @@ where
     }
 }
 
-// Separate impls for `&M` and `(L, R)` rather than blanket `S`: `WithModules<()>` has no
-// matching `Import` impl, so missing field-export modules surface `InitProvider`'s diagnostic
-// instead of failing inside `Lookup`.
+// Separate impls for `&M` and `(L, R)` rather than blanket `S`: `WithModules<()>` lists no module.
 impl<M> Import<M> for WithModules<&M> {
     #[inline]
     fn reference(&self) -> &M {
@@ -126,25 +123,6 @@ impl<M, L, R> Import<M> for WithModules<(L, R)>
 where
     (L, R): Lookup<M, ByModule, Module = M>,
 {
-    #[inline]
-    fn reference(&self) -> &M {
-        self.0.get()
-    }
-}
-
-impl<F, M: ModuleFamily<Family = F>> ImportFamily<F> for WithModules<&M> {
-    type Module = M;
-    #[inline]
-    fn reference(&self) -> &M {
-        self.0
-    }
-}
-
-impl<F, M: ModuleFamily<Family = F>, L, R> ImportFamily<F> for WithModules<(L, R)>
-where
-    (L, R): Lookup<F, ByFamily, Module = M>,
-{
-    type Module = M;
     #[inline]
     fn reference(&self) -> &M {
         self.0.get()
@@ -223,7 +201,7 @@ impl<M, R: ExportTree<M, ByModule>> Disjoint<R> for &M where
 {
 }
 impl<L: Disjoint<S>, R: Disjoint<S>, S> Disjoint<S> for (L, R) {}
-impl<M: ModuleFamily> Valid for &M {}
+impl<M: AsModule> Valid for &M {}
 impl<L: Valid + Disjoint<R>, R: Valid> Valid for (L, R) {}
 
 impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<T, &'prov P>

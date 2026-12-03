@@ -1078,3 +1078,149 @@ fn provider_importing_more_than_128_modules_should_provide_and_iterate_them() {
         M199 = 199
     );
 }
+
+#[test]
+fn field_exports_of_foreign_types_generic_params_and_borrowed_fields_are_provided() {
+    #[module]
+    struct M<'a, T> {
+        #[export]
+        name: String,
+        #[export]
+        value: T,
+        #[export]
+        label: &'a str,
+    }
+    #[provider]
+    struct P<'a>(#[import] M<'a, u32>);
+
+    let p = P(M {
+        name: String::from("db"),
+        value: 7,
+        label: "static",
+    });
+    assert!(core::ptr::eq(p.provide::<&String>(), &p.0.name));
+    assert_eq!(*p.provide::<&u32>(), 7);
+    let label: &str = p.provide::<&str>();
+    assert_eq!(label, "static");
+}
+
+#[test]
+fn the_last_export_written_in_the_last_module_exporting_a_type_wins_and_all_are_iterated() {
+    struct Dep(u8);
+    #[module]
+    struct First(#[export] Dep);
+    #[module]
+    struct Second(#[export] Dep);
+    // The struct attributes are written before the fields: the field export comes last.
+    #[module]
+    #[export(&'prov Dep, &self.1)]
+    struct Both(#[export] Dep, Dep);
+
+    #[provider]
+    struct LastField(#[import] First, #[import] Second);
+    #[provider]
+    struct WithBoth(#[import] First, #[import] Both);
+    #[provider]
+    struct BothFirst(#[import] Both, #[import] First);
+
+    let last_field = LastField(First(Dep(1)), Second(Dep(2)));
+    let with_both = WithBoth(First(Dep(1)), Both(Dep(2), Dep(3)));
+    let both_first = BothFirst(Both(Dep(2), Dep(3)), First(Dep(1)));
+    fn values<'a>(iter: impl Iterator<Item = &'a Dep>) -> Vec<u8> {
+        iter.map(|d| d.0).collect()
+    }
+    assert_eq!(last_field.provide::<&Dep>().0, 2);
+    assert_eq!(values(last_field.iter()), [1, 2]);
+    assert_eq!(with_both.provide::<&Dep>().0, 2);
+    assert_eq!(values(with_both.iter()), [1, 3, 2]);
+    assert_eq!(both_first.provide::<&Dep>().0, 1);
+    assert_eq!(values(both_first.iter()), [3, 2, 1]);
+}
+
+#[test]
+fn the_last_provide_attr_written_wins_on_the_provider_and_its_scopes() {
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(&'prov u16, &self.2)]
+    #[scope(#[arg] u32)]
+    struct P(#[provide(u8, |x| *x)] u8, #[provide] u16, u16);
+
+    let p = P(2, 3, 4);
+    // Field attributes are written after the struct attributes.
+    assert_eq!((p.provide::<u8>(), *p.provide::<&u16>()), (2, 3));
+    let scope = p.scope(5);
+    assert_eq!((scope.provide::<u8>(), *scope.provide::<&u16>()), (2, 3));
+}
+
+#[test]
+fn provide_attr_wins_over_a_field_export_which_wins_over_an_injectable_type() {
+    #[derive(Debug, PartialEq)]
+    #[injectable]
+    struct Dep(#[inject(1)] u8);
+    #[module]
+    #[export(Dep, Dep(2))]
+    struct Exporting;
+    #[module]
+    struct Fielded(#[export(Dep, |d| Dep(d.0))] Dep);
+
+    #[provider]
+    struct FieldOverInjectable(#[import] Fielded);
+    #[provider]
+    #[provide(Dep, Dep(4))]
+    struct ProvideOverAll(#[import] Exporting, #[import] Fielded);
+
+    assert_eq!(
+        FieldOverInjectable(Fielded(Dep(3))).provide::<Dep>(),
+        Dep(3)
+    );
+    assert_eq!(
+        ProvideOverAll(Exporting, Fielded(Dep(3))).provide::<Dep>(),
+        Dep(4)
+    );
+}
+
+#[test]
+fn elided_lifetimes_in_export_and_provide_types_borrow_the_provider() {
+    struct Wrapper<'a>(&'a u8);
+    #[module]
+    #[export(&str, &self.0)]
+    #[export(Wrapper<'_>, Wrapper(&self.1))]
+    struct M(String, u8);
+
+    #[provider]
+    #[provide(&u16, &self.1)]
+    #[provide(Option<&'_ u32>, None)]
+    #[provide(fn(&str) -> usize, str::len)]
+    #[scope(#[arg] #[provide(Option<&i8>, |x| Some(x))] i8)]
+    struct P(#[import] M, u16);
+
+    let p = P(M(String::from("export"), 1), 2);
+    let measure = p.provide::<fn(&str) -> usize>();
+    assert_eq!(
+        (
+            p.provide::<&str>(),
+            *p.provide::<Wrapper>().0,
+            *p.provide::<&u16>(),
+            p.provide::<Option<&u32>>(),
+            measure("four"),
+            p.scope(5).provide::<Option<&i8>>().copied(),
+        ),
+        ("export", 1, 2, None, 4, Some(5))
+    );
+}
+
+#[test]
+fn generic_imports_of_different_modules_are_allowed() {
+    #[module]
+    #[export(u8, self.0)]
+    struct M<T>(u8, core::marker::PhantomData<T>);
+    #[provider]
+    struct P<A, B>(#[import] A, #[import] B);
+
+    // The same generic module with other generic args is another module.
+    let p = P(
+        M::<u8>(1, core::marker::PhantomData),
+        M::<u16>(2, core::marker::PhantomData),
+    );
+    assert_eq!(p.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+}

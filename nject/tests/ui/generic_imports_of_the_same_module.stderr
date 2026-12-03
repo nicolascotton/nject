@@ -1,0 +1,26 @@
+error[E0277]: module `NumberModule` is imported more than once
+  --> tests/ui/generic_imports_of_the_same_module.rs:13:18
+   |
+13 |     let _ = pair.provide::<u8>();
+   |                  ^^^^^^^ `NumberModule` is imported more than once
+   |
+   = note: a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it
+help: the trait `nject::__private::ImportedOnce<NumberModule>` is not implemented for `Bool<true>`
+      but it is implemented for `Bool<false>`
+  --> src/type_selection.rs
+   |
+   | impl<M> ImportedOnce<M> for Bool<false> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `nject::__private::ModuleLeaf<NumberModule, 1>` to implement `nject::__private::ImportsDisjoint<nject::__private::ModuleLeaf<NumberModule, 2>>`
+   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<NumberModule, 1>, nject::__private::ModuleLeaf<NumberModule, 2>>` to implement `nject::__private::DistinctImports`
+note: required for `Pair<NumberModule, NumberModule>` to implement `Provider<'_, u8>`
+  --> tests/ui/generic_imports_of_the_same_module.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, u8>`
+note: required by a bound in `Pair::<A, B>::provide`
+  --> tests/ui/generic_imports_of_the_same_module.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Pair::<A, B>::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

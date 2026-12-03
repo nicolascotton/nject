@@ -1,0 +1,64 @@
+error[E0277]: module `NumberModule` is imported more than once
+  --> tests/ui/module_imported_twice_by_type.rs:20:1
+   |
+20 | #[provider]
+   | ^^^^^^^^^^^ `NumberModule` is imported more than once
+   |
+   = note: a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it
+help: the trait `nject::__private::ImportedOnce<NumberModule>` is not implemented for `Bool<true>`
+      but it is implemented for `Bool<false>`
+  --> src/type_selection.rs
+   |
+   | impl<M> ImportedOnce<M> for Bool<false> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `nject::__private::ModuleLeaf<NumberModule, 1>` to implement `nject::__private::ImportsDisjoint<nject::__private::Node<nject::__private::ModuleLeaf<OtherModule, 2>, nject::__private::ModuleLeaf<NumberModule, 3>>>`
+   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<NumberModule, 1>, nject::__private::Node<nject::__private::ModuleLeaf<OtherModule, 2>, nject::__private::ModuleLeaf<NumberModule, 3>>>` to implement `nject::__private::DistinctImports`
+note: required by a bound in `_::check`
+  --> tests/ui/module_imported_twice_by_type.rs:20:1
+   |
+20 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `check`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: module `NumberModule` is imported more than once
+  --> tests/ui/module_imported_twice_by_type.rs:24:1
+   |
+24 | #[provider]
+   | ^^^^^^^^^^^ `NumberModule` is imported more than once
+   |
+   = note: a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it
+help: the trait `nject::__private::ImportedOnce<NumberModule>` is not implemented for `Bool<true>`
+      but it is implemented for `Bool<false>`
+  --> src/type_selection.rs
+   |
+   | impl<M> ImportedOnce<M> for Bool<false> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `nject::__private::ModuleLeaf<NumberModule, 1>` to implement `nject::__private::ImportsDisjoint<nject::__private::ModuleLeaf<NumberModule, 2>>`
+   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<NumberModule, 1>, nject::__private::ModuleLeaf<NumberModule, 2>>` to implement `nject::__private::DistinctImports`
+note: required by a bound in `_::check`
+  --> tests/ui/module_imported_twice_by_type.rs:24:1
+   |
+24 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `check`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: module `NumberModule` is imported more than once
+  --> tests/ui/module_imported_twice_by_type.rs:29:1
+   |
+29 | #[provider]
+   | ^^^^^^^^^^^ `NumberModule` is imported more than once
+   |
+   = note: a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it
+help: the trait `nject::__private::ImportedOnce<NumberModule>` is not implemented for `Bool<true>`
+      but it is implemented for `Bool<false>`
+  --> src/type_selection.rs
+   |
+   | impl<M> ImportedOnce<M> for Bool<false> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `nject::__private::ModuleLeaf<NumberModule, 1>` to implement `nject::__private::ImportsDisjoint<nject::__private::ModuleLeaf<NumberModule, 1>>`
+note: required by a bound in `_::check`
+  --> tests/ui/module_imported_twice_by_type.rs:29:1
+   |
+29 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `check`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
