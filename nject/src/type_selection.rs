@@ -7,7 +7,7 @@ use crate::{Import, Injectable, ModuleFamily, Provider, RefInjectable};
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
-const fn same<A, B>() -> bool {
+pub(crate) const fn same<A, B>() -> bool {
     core::mem::type_info::of::<A>() == core::mem::type_info::of::<B>()
 }
 
@@ -47,10 +47,11 @@ pub trait ModuleExports<'prov, T, P> {
     const LAST: usize;
 }
 
-impl<'prov, T, P, M: ModuleExports<'prov, T, P>, const N: usize> ExportTree<T, &'prov P>
-    for ModuleLeaf<M, N>
+impl<'prov, T, P, M: ModuleFamily<P>, const N: usize> ExportTree<T, &'prov P> for ModuleLeaf<M, N>
+where
+    M::Module: ModuleExports<'prov, T, P>,
 {
-    const LAST: usize = if M::LAST != 0 { N } else { 0 };
+    const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
 }
 
 const LAST<T, C, E: ExportTree<T, C>>: usize = E::LAST;
@@ -104,7 +105,7 @@ pub struct Bool<const B: bool>;
 /// Lookup context for the generic module families used by field exports.
 pub struct Families;
 
-impl<F, M: ModuleFamily, const N: usize> ExportTree<F, Families> for ModuleLeaf<M, N> {
+impl<P, F, M: ModuleFamily<P>, const N: usize> ExportTree<(P, F), Families> for ModuleLeaf<M, N> {
     const LAST: usize = if same::<F, M::Family>() { N } else { 0 };
 }
 
@@ -115,8 +116,8 @@ pub trait FindFamily<F> {
     type Module;
 }
 
-impl<F, M: ModuleFamily<Family = F>, const N: usize> FindFamily<F> for ModuleLeaf<M, N> {
-    type Module = M;
+impl<P, F, M: ModuleFamily<P, Family = F>, const N: usize> FindFamily<(P, F)> for ModuleLeaf<M, N> {
+    type Module = M::Module;
 }
 
 pub trait FamilyBranch<F, L, R> {
@@ -211,14 +212,16 @@ pub trait IterateModule<'prov, T, P> {
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov, const N: usize>
-    IterateTree<T, &'prov P> for ModuleLeaf<M, N>
+impl<'prov, T, P: Import<M::Module>, M: ModuleFamily<P>, const N: usize> IterateTree<T, &'prov P>
+    for ModuleLeaf<M, N>
+where
+    M::Module: IterateModule<'prov, T, P> + 'prov,
 {
-    const COUNT: usize = M::COUNT;
+    const COUNT: usize = M::Module::COUNT;
 
     #[inline]
     fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        M::nth(provider.reference(), provider, index)
+        M::Module::nth(provider.reference(), provider, index)
     }
 }
 

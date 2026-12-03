@@ -11,10 +11,7 @@ use syn::{
     spanned::Spanned,
 };
 
-pub(crate) fn handle_provider(
-    item: proc_macro::TokenStream,
-) -> syn::Result<proc_macro::TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     input.ensure_struct("provider", None)?;
     let ident = &input.ident;
     let fields = input.fields().iter().collect::<Vec<_>>();
@@ -102,28 +99,15 @@ pub(crate) fn handle_provider(
 
     // The provider's impl of `Provider` for every type comes with its sources.
     let core_output = gen_methods(ident, &generic_params, &generic_keys, &where_predicates);
-    let generated = with_lint_attrs(
-        &input,
+    Ok(with_lint_attrs(
+        input,
         quote! {
             #core_output
             #(#import_outputs)*
             #sources_output
             #scope_output
         },
-    );
-    // As for module exports, resolving already-consumed helper attributes on the struct would
-    // use one level of macro recursion per attribute.
-    let mut emitted: syn::DeriveInput = (*input).clone();
-    emitted
-        .attrs
-        .retain(|a| !a.path().is_ident("provide") && !a.path().is_ident("scope"));
-    let output = quote! {
-        #[derive(::nject::ProviderHelperAttr)]
-        #emitted
-
-        #generated
-    };
-    Ok(output.into())
+    ))
 }
 
 /// What a provider gets whatever its attributes: the values of injectable types and its
@@ -231,12 +215,12 @@ fn gen_import_impls(
         .iter()
         .map(|(module, path)| {
             quote! {
-                impl<#(#generic_params),*> ::nject::Import<#module> for #self_type
-                    where #where_predicates
+                impl<#(#generic_params),*> ::nject::Import<<#module as ::nject::ModuleFamily<#self_type>>::Module> for #self_type
+                    where #module: ::nject::ModuleFamily<#self_type>, #where_predicates
                 {
                     #[inline]
-                    fn reference(&self) -> &#module {
-                        &self.#path
+                    fn reference(&self) -> &<#module as ::nject::ModuleFamily<Self>>::Module {
+                        <#module as ::nject::ModuleFamily<Self>>::as_module(&self.#path)
                     }
                 }
             }
@@ -378,12 +362,13 @@ fn gen_sources(
                 where
                     Self: 'prov,
                     #where_predicates
-                    #module: ::nject::ModuleProvide<'prov, #requested, #provider_type>,
+                    #module: ::nject::ModuleFamily<Self>,
+                    <#module as ::nject::ModuleFamily<Self>>::Module: ::nject::ModuleProvide<'prov, #requested, #provider_type> + 'prov,
             {
                 #[inline]
                 fn provide_at(&'prov self) -> #requested {
-                    <#module as ::nject::ModuleProvide<'prov, #requested, #provider_type>>::module_provide(
-                        ::nject::Import::<#module>::reference(self),
+                    <<#module as ::nject::ModuleFamily<Self>>::Module as ::nject::ModuleProvide<'prov, #requested, #provider_type>>::module_provide(
+                        ::nject::Import::reference(self),
                         self,
                     )
                 }
@@ -430,7 +415,7 @@ fn gen_sources(
         let member = fresh_ident(format_ident!("NjectModule"), &names);
         quote! {
             impl<#(#provider_generics,)* #family, #member> ::nject::ImportFamily<#family> for #provider_type
-                where #modules_tree: ::nject::FindFamily<#family, Module = #member>,
+                where #modules_tree: ::nject::FindFamily<(Self,#family), Module = #member>,
                       Self: ::nject::Import<#member>, #where_predicates
             {
                 type Module = #member;

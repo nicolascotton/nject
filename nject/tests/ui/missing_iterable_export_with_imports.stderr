@@ -16,13 +16,13 @@ note: required for `Provider` to implement `Iterable<'_, u8>`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
    |
  9 | #[provider]
-   | ^^^^^^^^^^^
+   | ^^^^^^^^^^^ type parameter would need to implement `Iterable<'_, u8>`
 note: required by a bound in `Provider::iter`
   --> tests/ui/missing_iterable_export_with_imports.rs:9:1
    |
  9 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-   = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u8>`, but its trait bounds were not satisfied
   --> tests/ui/missing_iterable_export_with_imports.rs:14:35
@@ -59,7 +59,7 @@ note: you might have meant to call `nject::Iterable::iter` instead
            which is required by `nject::Iter<'_, Provider, u8>: Iterator`
            `nject::Bool<false>: Exported<Provider, u8>`
            which is required by `&mut nject::Iter<'_, Provider, u8>: Iterator`
-   = note: this error originates in the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider calling `nject::Iterable::iter` using the fully-qualified path
    |
 14 -     let _ = provider.iter::<u8>().count();

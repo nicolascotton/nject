@@ -6,7 +6,7 @@ use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
-    visit::Visit,
+    visit_mut::{self, VisitMut},
 };
 
 /// Two forms:
@@ -94,28 +94,16 @@ impl Parse for LetDecl {
     }
 }
 
-/// The lifetimes written in a type (ex: `'a` in `Module<'a>` or `Module<(&'a T, u8)>`), once each
-/// and in order, except those declared by `for<...>`.
-fn lifetimes_in_type(ty: &Type) -> Vec<Lifetime> {
+/// Turn the block form's free lifetime names into inference placeholders at the caller. Keep
+/// `'static` and `for<...>` binders intact. Return the original free names for diagnostics.
+fn module_type(ty: &Type) -> (Type, Vec<Lifetime>) {
     let mut collector = LifetimeCollector {
         bound: Vec::new(),
         lifetimes: Vec::new(),
     };
-    collector.visit_type(ty);
-    collector.lifetimes
-}
-
-/// Adds the lifetimes of a type that the intermediate providers declare as params: `'static` and
-/// `'_` can't be declared.
-fn collect_lifetimes_from_type(ty: &Type, lifetimes: &mut Vec<Lifetime>) {
-    for lifetime in lifetimes_in_type(ty) {
-        if lifetime.ident != "static"
-            && lifetime.ident != "_"
-            && !lifetimes.iter().any(|l| l.ident == lifetime.ident)
-        {
-            lifetimes.push(lifetime);
-        }
-    }
+    let mut ty = ty.clone();
+    collector.visit_type_mut(&mut ty);
+    (ty, collector.lifetimes)
 }
 
 struct LifetimeCollector {
@@ -138,164 +126,93 @@ impl LifetimeCollector {
     }
 }
 
-impl<'ast> Visit<'ast> for LifetimeCollector {
-    fn visit_type_fn_ptr(&mut self, i: &'ast syn::TypeFnPtr) {
-        self.with_bound(i.lifetimes.as_ref(), |v| {
-            syn::visit::visit_type_fn_ptr(v, i);
+impl VisitMut for LifetimeCollector {
+    fn visit_type_fn_ptr_mut(&mut self, i: &mut syn::TypeFnPtr) {
+        self.with_bound(i.lifetimes.clone().as_ref(), |v| {
+            visit_mut::visit_type_fn_ptr_mut(v, i);
         });
     }
 
-    fn visit_trait_bound(&mut self, i: &'ast syn::TraitBound) {
-        self.with_bound(i.lifetimes.as_ref(), |v| {
-            syn::visit::visit_trait_bound(v, i);
+    fn visit_trait_bound_mut(&mut self, i: &mut syn::TraitBound) {
+        self.with_bound(i.lifetimes.clone().as_ref(), |v| {
+            visit_mut::visit_trait_bound_mut(v, i);
         });
     }
 
-    fn visit_predicate_type(&mut self, i: &'ast syn::PredicateType) {
-        self.with_bound(i.lifetimes.as_ref(), |v| {
-            syn::visit::visit_predicate_type(v, i);
+    fn visit_predicate_type_mut(&mut self, i: &mut syn::PredicateType) {
+        self.with_bound(i.lifetimes.clone().as_ref(), |v| {
+            visit_mut::visit_predicate_type_mut(v, i);
         });
     }
 
-    fn visit_expr_closure(&mut self, i: &'ast syn::ExprClosure) {
-        self.with_bound(i.lifetimes.as_ref(), |v| {
-            syn::visit::visit_expr_closure(v, i);
+    fn visit_expr_closure_mut(&mut self, i: &mut syn::ExprClosure) {
+        self.with_bound(i.lifetimes.clone().as_ref(), |v| {
+            visit_mut::visit_expr_closure_mut(v, i);
         });
     }
 
-    fn visit_label(&mut self, _: &'ast syn::Label) {}
+    fn visit_label_mut(&mut self, _: &mut syn::Label) {}
 
-    fn visit_expr_break(&mut self, i: &'ast syn::ExprBreak) {
-        if let Some(expr) = &i.expr {
-            self.visit_expr(expr);
+    fn visit_expr_break_mut(&mut self, i: &mut syn::ExprBreak) {
+        if let Some(expr) = &mut i.expr {
+            self.visit_expr_mut(expr);
         }
     }
 
-    fn visit_expr_continue(&mut self, _: &'ast syn::ExprContinue) {}
+    fn visit_expr_continue_mut(&mut self, _: &mut syn::ExprContinue) {}
 
-    fn visit_lifetime(&mut self, lt: &'ast Lifetime) {
+    fn visit_lifetime_mut(&mut self, lt: &mut Lifetime) {
         let name = lt.ident.to_string();
-        if !self.bound.contains(&name) && !self.lifetimes.iter().any(|l| l.ident == name) {
-            self.lifetimes.push(lt.clone());
+        if !self.bound.contains(&name) {
+            if !self.lifetimes.iter().any(|l| l.ident == name) {
+                self.lifetimes.push(lt.clone());
+            }
+            if name != "static" {
+                *lt = Lifetime::new("'_", lt.span());
+            }
         }
     }
-}
-
-/// Name of the intermediate provider holding the modules listed before `modules[index]` (all of
-/// them if `index` is past the end). It appears in errors, ex: "`u16` cannot be provided by
-/// `ModulesListedBeforePoolModule`" when creating `PoolModule` requires an unlisted export.
-fn provider_name(modules: &[Type], index: usize) -> Ident {
-    let module_name = modules.get(index).map(|m| match m {
-        Type::Path(p) => p
-            .path
-            .segments
-            .last()
-            .map_or_else(|| format!("Module{index}"), |s| s.ident.unraw().to_string()),
-        _ => format!("Module{index}"),
-    });
-    let name = match module_name {
-        Some(name) => format_ident!("ModulesListedBefore{}", name),
-        None => format_ident!("ModulesListedInInit"),
-    };
-    // A module path (including any generic arguments) in the generated
-    // struct must still resolve to the user's type, not to the struct itself.
-    crate::core::fresh_ident(name, &quote! { #(#modules)* })
 }
 
 /// Generates the let-bindings of the intermediate providers, each creating the next module from
 /// the exports of the modules before it. The last one holds all the modules, to create the value.
 /// Returns them with a reference to the last provider.
-///
-/// Each provider type is declared in the block initializing its variable, so that the names
-/// never collide (ex: two `init!` blocks declaring a variable of the same name in one scope).
-fn gen_chain(modules: &[Type], name_prefix: &str) -> (Vec<TokenStream2>, TokenStream2) {
-    let init_ident = provider_name(modules, 0);
-    let init_var = format_ident!("__nject_init_{}", name_prefix);
-
-    // `&Unit` of a unit struct is promoted to `&'static`: values created from it can keep
-    // references to it (ex: a module borrowing an injectable from the provider).
-    let mut let_bindings = vec![quote! {
-        let #init_var = {
-            #[::nject::provider]
-            struct #init_ident;
-            &#init_ident
-        };
-    }];
-
-    let mut last_ref = quote! { #init_var };
+fn gen_chain(
+    modules: &[Type],
+    name_prefix: &str,
+    block: bool,
+) -> syn::Result<(Vec<TokenStream2>, TokenStream2)> {
+    let mut let_bindings = Vec::new();
+    let mut last_ref = quote! { &::nject::WithModules::EMPTY };
     let mut previous_fields = Vec::new();
 
-    for i in 0..modules.len() {
-        let step_ident = provider_name(modules, i + 1);
-        let step_modules = &modules[0..=i];
-        let chain_lifetime = Lifetime::new("'nject_init", Span::call_site());
-
-        // Collect unique lifetimes from all module types in this step
-        let mut lifetimes = Vec::new();
-        if i > 0 {
-            lifetimes.push(chain_lifetime.clone());
-        }
-        for m in step_modules {
-            collect_lifetimes_from_type(m, &mut lifetimes);
-        }
-
-        let generic_params = if lifetimes.is_empty() {
-            quote! {}
-        } else {
-            quote! { <#(#lifetimes),*> }
-        };
-
-        let import_fields = step_modules.iter().enumerate().map(|(module_index, m)| {
-            let ty = if module_index < i {
-                quote! { &#chain_lifetime #m }
-            } else {
-                quote! { #m }
-            };
-
-            quote! { #[import] #ty }
-        });
-
-        // Each listed module is provided by reference, unless it exports a reference to itself:
-        // the step provider gets it as an injectable, which the modules' exports win over.
-        let implicit_refs = step_modules.iter().enumerate().map(|(j, m)| {
-            let field = syn::Index::from(j);
-            let (lt, value) = if j < i {
-                (chain_lifetime.clone(), quote!(provider.#field))
-            } else {
-                (
-                    Lifetime::new("'prov", Span::call_site()),
-                    quote!(&provider.#field),
-                )
-            };
-            quote! {
-                impl<'prov, #(#lifetimes),*> ::nject::Injectable<'prov, #step_ident #generic_params> for &#lt #m {
-                    #[inline]
-                    fn inject(provider: &'prov #step_ident #generic_params) -> Self {
-                        #value
-                    }
-                }
-            }
-        });
-
-        let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i);
-
+    for (i, written) in modules.iter().enumerate() {
+        let (ty, lifetimes) = module_type(written);
+        validate_module_lifetimes(written, &lifetimes, block)?;
+        let module = format_ident!("__nject_{}_m{}", name_prefix, i, span = Span::mixed_site());
+        let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i, span = Span::mixed_site());
+        previous_fields.push(quote!(::nject::ModuleFamily::<()>::as_module(&#module)));
+        let tree = pair_tree(&previous_fields);
         let_bindings.push(quote! {
-            let #var_ident = {
-                #[::nject::provider]
-                struct #step_ident #generic_params (#(#import_fields),*);
-                #(#implicit_refs)*
-                #step_ident(#(#previous_fields,)* ::nject::InitProvider::init(#last_ref))
-            };
+            let #module: #ty = ::nject::InitProvider::init(#last_ref);
+            let #var_ident = ::nject::WithModules::new(#tree);
         });
-
-        // Carry the actual instance, even if its `&Self` export returns a
-        // different one. Only the new module needs dependency injection.
-        let field = syn::Index::from(i);
-        previous_fields.push(quote!(&#var_ident.#field));
         last_ref = quote! { &#var_ident };
     }
 
-    (let_bindings, last_ref)
+    Ok((let_bindings, last_ref))
+}
+
+fn pair_tree(fields: &[TokenStream2]) -> TokenStream2 {
+    match fields {
+        [] => quote!(()),
+        [one] => one.clone(),
+        _ => {
+            let (left, right) = fields.split_at(fields.len() / 2);
+            let (left, right) = (pair_tree(left), pair_tree(right));
+            quote!((#left,#right))
+        }
+    }
 }
 
 pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
@@ -318,18 +235,28 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
 /// Rejects the lifetimes the listed modules can't have. A module is created from an intermediate
 /// provider, which it borrows for its lifetimes: they can't be `'static`, since `init!` keeps the
 /// intermediate providers in local variables.
-fn validate_module_lifetimes(module: &Type, allow_elided: bool) -> syn::Result<()> {
-    for lifetime in lifetimes_in_type(module) {
+fn validate_module_lifetimes(
+    module: &Type,
+    lifetimes: &[Lifetime],
+    block: bool,
+) -> syn::Result<()> {
+    for lifetime in lifetimes {
         if lifetime.ident == "static" && has_static_module_arg(module) {
             return Err(syn::Error::new_spanned(
                 module,
                 "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'a>; }`",
             ));
         }
-        if lifetime.ident == "_" && !allow_elided {
+        if lifetime.ident == "_" && block {
             return Err(syn::Error::new_spanned(
                 module,
                 "name the lifetimes of the listed modules, of any name (ex: `SecondModule<'a>`): `init!` declares them",
+            ));
+        }
+        if !block && lifetime.ident != "static" {
+            return Err(syn::Error::new_spanned(
+                module,
+                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
             ));
         }
     }
@@ -351,22 +278,7 @@ fn has_static_module_arg(module: &Type) -> bool {
 
 /// Expression form: `init!(M1, M2)` or `init!()` -> block expression
 fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
-    // The intermediate providers are dropped when the expression returns, so the provider
-    // can't keep references to them: only the block form keeps them alive.
-    for module in modules {
-        validate_module_lifetimes(module, true)?;
-        if lifetimes_in_type(module)
-            .iter()
-            .any(|l| l.ident != "static")
-        {
-            return Err(syn::Error::new_spanned(
-                module,
-                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
-            ));
-        }
-    }
-
-    let (let_bindings, last_ref) = gen_chain(modules, "expr");
+    let (let_bindings, last_ref) = gen_chain(modules, "expr", false)?;
 
     let output = quote! {
         {
@@ -383,9 +295,6 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
     let mut all_tokens = Vec::new();
 
     for decl in declarations {
-        for module in &decl.modules {
-            validate_module_lifetimes(module, false)?;
-        }
         let mutability = if decl.is_mut {
             quote! { mut }
         } else {
@@ -398,7 +307,7 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string());
+        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string(), true)?;
         all_tokens.push(quote! {
             #(#let_bindings)*
             let #mutability #ident #ty_annotation = ::nject::InitProvider::init(#last_ref);
@@ -411,7 +320,10 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_lifetimes_from_type, lifetimes_in_type};
+    use super::module_type;
+    fn lifetimes_in_type(ty: &syn::Type) -> Vec<syn::Lifetime> {
+        module_type(ty).1
+    }
 
     fn names(lifetimes: &[syn::Lifetime]) -> Vec<String> {
         lifetimes.iter().map(|l| l.ident.to_string()).collect()
@@ -440,8 +352,10 @@ mod tests {
     #[test]
     fn static_and_elided_lifetimes_are_not_declared() {
         let ty = syn::parse_str("M<'static, '_, 'a>").unwrap();
-        let mut lifetimes = Vec::new();
-        collect_lifetimes_from_type(&ty, &mut lifetimes);
-        assert_eq!(names(&lifetimes), ["a"]);
+        let (actual, _) = module_type(&ty);
+        assert_eq!(
+            quote::quote!(#actual).to_string(),
+            quote::quote!(M<'static, '_, '_>).to_string()
+        );
     }
 }

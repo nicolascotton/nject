@@ -2,6 +2,18 @@ use nject::{init, injectable, provider};
 use nject_test_external::{Greeter, InternalDep};
 
 #[test]
+fn a_borrowed_alias_to_an_external_module_can_be_imported_alongside_another_module() {
+    use nject_test_external::api::{ConfigModule, InternalModule};
+    type Shared<'a> = &'a InternalModule<String>;
+    #[provider]
+    struct P<'a>(#[import] ConfigModule, #[import] Shared<'a>);
+    let m: InternalModule<String> = init!();
+    let p = P(init!(), &m);
+    assert_eq!(p.provide::<&InternalDep>().value(), 42);
+    assert_eq!(p.provide::<u16>(), 2);
+}
+
+#[test]
 fn public_apis_can_provide_private_types_across_crates() {
     use nject_test_external::services::{self, Facade, LibraryModule};
     let p = services::provider();

@@ -5,7 +5,7 @@ error: Unable to parse provide attribute.
   | ^^^^^^^^^^^^^^^
 
 error: expected `,`
- --> tests/ui/invalid_provide_attr_on_struct.rs:4:14
+ --> tests/ui/invalid_provide_attr_on_struct.rs:4:10
   |
 4 | #[provide(i32)]
-  |              ^
+  |          ^^^^^
