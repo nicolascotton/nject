@@ -2,16 +2,21 @@
 //! holds only references, in a balanced pair tree. In particular, no local *item* needs to
 //! capture the caller's type or const parameters.
 
-use crate::type_selection::{Bool, ExportTree, IterateSources, ModuleLeaf, Node, same};
+use crate::type_selection::{
+    At, Bool, ExportTree, IterateModule, IterateSources, IterateTree, Node, same,
+};
 use crate::{
     Import, ImportFamily, Injectable, Iter, Iterable, ModuleExports, ModuleFamily, ModuleProvide,
     Provider,
 };
 use core::marker::gca;
 
-/// Intermediate provider of `init!`. Generic code can use this type in a `Provider` bound
-/// when selection depends on a generic argument. `S` is a module reference, or a balanced
-/// pair of subtrees of references in declaration order (`()` for no modules).
+/// Intermediate provider of `init!`. Generic code can use this type (or [`with_modules!`](crate::with_modules))
+/// in a [`Provider`] bound when selection depends on a generic argument.
+///
+/// `S` is `()` for no modules, `&'p M` for one module, `(&'p M1, &'p M2)` for two modules,
+/// or a bottom-up balanced pair tree of module references for three or more modules. Prefer
+/// [`with_modules!`](crate::with_modules) when bounding three or more modules.
 pub struct WithModules<S>(S);
 
 impl<S> WithModules<S> {
@@ -42,7 +47,7 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for (L, R)
     const LAST: usize = Node::<L, R>::LAST;
 }
 
-impl<'prov, T, P, M: ModuleExports<'prov, T, P>> ExportTree<T, &'prov P> for &M {
+impl<'prov, T, P, M: ModuleExports<T, &'prov P>> ExportTree<T, &'prov P> for &M {
     const LAST: usize = M::LAST;
 }
 
@@ -107,9 +112,19 @@ where
     }
 }
 
-impl<M, S> Import<M> for WithModules<S>
+// Separate impls for `&M` and `(L, R)` rather than blanket `S`: `WithModules<()>` has no
+// matching `Import` impl, so missing field-export modules surface `InitProvider`'s diagnostic
+// instead of failing inside `Lookup`.
+impl<M> Import<M> for WithModules<&M> {
+    #[inline]
+    fn reference(&self) -> &M {
+        self.0
+    }
+}
+
+impl<M, L, R> Import<M> for WithModules<(L, R)>
 where
-    S: Lookup<M, ByModule, Module = M>,
+    (L, R): Lookup<M, ByModule, Module = M>,
 {
     #[inline]
     fn reference(&self) -> &M {
@@ -117,8 +132,17 @@ where
     }
 }
 
-impl<F, M: ModuleFamily<Family = F>, S: Lookup<F, ByFamily, Module = M>> ImportFamily<F>
-    for WithModules<S>
+impl<F, M: ModuleFamily<Family = F>> ImportFamily<F> for WithModules<&M> {
+    type Module = M;
+    #[inline]
+    fn reference(&self) -> &M {
+        self.0
+    }
+}
+
+impl<F, M: ModuleFamily<Family = F>, L, R> ImportFamily<F> for WithModules<(L, R)>
+where
+    (L, R): Lookup<F, ByFamily, Module = M>,
 {
     type Module = M;
     #[inline]
@@ -127,8 +151,8 @@ impl<F, M: ModuleFamily<Family = F>, S: Lookup<F, ByFamily, Module = M>> ImportF
     }
 }
 
-const SOURCE<'p, T, S: 'p + ExportTree<T, &'p WithModules<S>> + ExportTree<T, ByReference>>: usize =
-    if <S as ExportTree<T, &'p WithModules<S>>>::LAST != 0 {
+const SOURCE<T, C, S: ExportTree<T, C> + ExportTree<T, ByReference>>: usize =
+    if <S as ExportTree<T, C>>::LAST != 0 {
         2
     } else if <S as ExportTree<T, ByReference>>::LAST != 0 {
         1
@@ -136,18 +160,26 @@ const SOURCE<'p, T, S: 'p + ExportTree<T, &'p WithModules<S>> + ExportTree<T, By
         0
     };
 
-pub trait InitAt<'p, T, const N: usize> {
+pub trait InitKey<T, C> {
+    type Key;
+}
+
+impl<T, C, S: ExportTree<T, C> + ExportTree<T, ByReference>> InitKey<T, C> for S {
+    type Key = At<{ gca!(SOURCE::<T, C, S>) }>;
+}
+
+pub trait InitAt<'p, T, Key> {
     fn value(&'p self) -> T;
 }
 
-impl<'p, T: Injectable<'p, Self>, S> InitAt<'p, T, 0> for WithModules<S> {
+impl<'p, T: Injectable<'p, Self>, S> InitAt<'p, T, At<0>> for WithModules<S> {
     #[inline]
     fn value(&'p self) -> T {
         T::inject(self)
     }
 }
 
-impl<'p: 'out, 'out, M, S> InitAt<'p, &'out M, 1> for WithModules<S>
+impl<'p: 'out, 'out, M, S> InitAt<'p, &'out M, At<1>> for WithModules<S>
 where
     Self: Import<M>,
 {
@@ -157,7 +189,7 @@ where
     }
 }
 
-impl<'p, T, S: 'p, M: 'p + ModuleProvide<'p, T, Self>> InitAt<'p, T, 2> for WithModules<S>
+impl<'p, T, S: 'p, M: 'p + ModuleProvide<'p, T, Self>> InitAt<'p, T, At<2>> for WithModules<S>
 where
     S: Lookup<T, &'p Self, Module = M>,
 {
@@ -167,14 +199,13 @@ where
     }
 }
 
-impl<'p, T, S: 'p + Valid + ExportTree<T, &'p Self> + ExportTree<T, ByReference>> Provider<'p, T>
-    for WithModules<S>
+impl<'p, T, S: 'p + Valid + InitKey<T, &'p Self>> Provider<'p, T> for WithModules<S>
 where
-    Self: InitAt<'p, T, { gca!(SOURCE::<'p, T, S>) }>,
+    Self: InitAt<'p, T, <S as InitKey<T, &'p Self>>::Key>,
 {
     #[inline]
     fn provide(&'p self) -> T {
-        <Self as InitAt<'p, T, { gca!(SOURCE::<'p, T, S>) }>>::value(self)
+        <Self as InitAt<'p, T, <S as InitKey<T, &'p Self>>::Key>>::value(self)
     }
 }
 
@@ -195,28 +226,41 @@ impl<L: Disjoint<S>, R: Disjoint<S>, S> Disjoint<S> for (L, R) {}
 impl<M: ModuleFamily> Valid for &M {}
 impl<L: Valid + Disjoint<R>, R: Valid> Valid for (L, R) {}
 
-pub trait Shape {
-    type Tree;
-}
-impl<M> Shape for &M {
-    type Tree = ModuleLeaf<M, 1>;
-}
-impl<L: Shape, R: Shape> Shape for (L, R) {
-    type Tree = Node<L::Tree, R::Tree>;
+impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<T, &'prov P>
+    for &M
+{
+    const COUNT: usize = M::COUNT;
+
+    #[inline]
+    fn nth(provider: &'prov P, index: usize) -> Option<T> {
+        M::nth(provider.reference(), provider, index)
+    }
 }
 
-impl<'p, T, S: Valid + Shape + 'p> Iterable<'p, T> for WithModules<S>
-where
-    S::Tree: IterateSources<'p, Self, T>,
+impl<'prov, T, P, L: IterateTree<T, &'prov P>, R: IterateTree<T, &'prov P>> IterateTree<T, &'prov P>
+    for (L, R)
 {
+    const COUNT: usize = L::COUNT + R::COUNT;
+
+    #[inline]
+    fn nth(provider: &'prov P, index: usize) -> Option<T> {
+        if index < L::COUNT {
+            L::nth(provider, index)
+        } else {
+            R::nth(provider, index - L::COUNT)
+        }
+    }
+}
+
+impl<'p, T, S: Valid + IterateSources<'p, Self, T> + 'p> Iterable<'p, T> for WithModules<S> {
     type Iter = Iter<'p, Self, T>;
     #[inline]
     fn iter(&'p self) -> Self::Iter {
         Iter::new(self)
     }
-    const LEN: usize = S::Tree::LEN;
+    const LEN: usize = S::LEN;
     #[inline]
     fn nth_export(&'p self, index: usize) -> Option<T> {
-        S::Tree::nth_export(self, index)
+        S::nth_export(self, index)
     }
 }

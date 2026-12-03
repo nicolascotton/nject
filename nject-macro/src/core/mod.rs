@@ -231,6 +231,31 @@ pub fn provided_type(ty: &Type) -> TokenStream {
     quote! { <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
 }
 
+/// Shortens an explicit shared-reference output type (`&'long T` -> `&'short T` with
+/// `'long: 'short`), keeping the written type on the value expression via `identity::<#ty>`
+/// so no lifetime can ever be extended.
+pub fn shorten_shared_ref(
+    ty: &Type,
+    value: TokenStream,
+    short: &syn::Lifetime,
+) -> (TokenStream, TokenStream, TokenStream, TokenStream) {
+    let mut output_ty = ty.clone();
+    if let Type::Reference(r) = &mut output_ty
+        && r.mutability.is_none()
+        && let Some(long) = &r.lifetime
+    {
+        let outlives = quote! { #long: #short, };
+        r.lifetime = Some(short.clone());
+        return (
+            quote! { #short, },
+            outlives,
+            quote! { #output_ty },
+            quote! { ::core::convert::identity::<#ty>({ #value }) },
+        );
+    }
+    (quote! {}, quote! {}, quote! { #ty }, value)
+}
+
 /// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a
 /// reference to the field, `Type` a reference of another type (ex: `#[export(dyn Trait)]`), and
 /// `TypeExpr` the value of a factory taking the reference.
@@ -250,13 +275,15 @@ impl FieldFactoryExpr {
     }
 
     /// The type and the value that the attribute gives, from the field at `path` (ex:
-    /// `self.field`). A field holding a reference gives it, rather than a reference to it.
+    /// `self.field`). A field holding a shared reference gives it directly; a mutable reference
+    /// is reborrowed as `&'prov`.
     pub fn field_value(&self, field: &Field, path: TokenStream) -> (TokenStream, TokenStream) {
         let (borrow, reference) = match &field.ty {
-            Type::Reference(r) => {
+            Type::Reference(r) if r.mutability.is_none() => {
                 let lifetime = &r.lifetime;
                 (quote! {}, quote! { &#lifetime })
             }
+            Type::Reference(_) => (quote! { &* }, quote! { &'prov }),
             _ => (quote! { & }, quote! { &'prov }),
         };
         let ty = match self {
@@ -408,4 +435,16 @@ pub fn validate_attrs<'a, T: Parse>(
         })?;
     }
     Ok(())
+}
+
+/// Ensures a marker attribute (such as `#[import]` or `#[arg]`) has no arguments.
+pub fn ensure_path_only_attr(attr: &Attribute, attr_name: &str) -> syn::Result<()> {
+    if matches!(attr.meta, syn::Meta::Path(_)) {
+        Ok(())
+    } else {
+        Err(syn::Error::new(
+            attr.span(),
+            format!("`#[{attr_name}]` does not take arguments"),
+        ))
+    }
 }

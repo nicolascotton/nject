@@ -47,6 +47,93 @@ fn init_in_generic_functions_uses_callers_type_and_const_arguments() {
 }
 
 #[test]
+fn with_modules_macro_bounds_three_and_five_modules_in_generic_init() {
+    use nject::{Provider, with_modules};
+
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct M1<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+    #[injectable]
+    #[module]
+    #[export(u16, 2)]
+    struct M2;
+    #[injectable]
+    #[module]
+    #[export(u32, 3)]
+    struct M3;
+    #[injectable]
+    #[module]
+    #[export(u64, 4)]
+    struct M4;
+    #[injectable]
+    #[module]
+    #[export(i8, 5)]
+    struct M5;
+    #[injectable]
+    struct Three(u8, u16, u32);
+    #[injectable]
+    struct Five(u8, u16, u32, u64, i8);
+
+    fn three<T>() -> Three
+    where
+        for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
+        for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
+        for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, Three>,
+    {
+        init!(M1<T>, M2, M3)
+    }
+
+    fn five<T>() -> Five
+    where
+        for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
+        for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
+        for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, M4>,
+        for<'p> with_modules!('p, M1<T>, M2, M3, M4): Provider<'p, M5>,
+        for<'p> with_modules!('p, M1<T>, M2, M3, M4, M5): Provider<'p, Five>,
+    {
+        init!(M1<T>, M2, M3, M4, M5)
+    }
+
+    let t = three::<String>();
+    assert_eq!((t.0, t.1, t.2), (1, 2, 3));
+    let f = five::<String>();
+    assert_eq!((f.0, f.1, f.2, f.3, f.4), (1, 2, 3, 4, 5));
+}
+
+#[test]
+fn init_block_accepts_elided_lifetimes_and_first_module_can_be_static() {
+    #[injectable]
+    struct Config(#[inject(5432)] u16);
+
+    #[injectable]
+    #[module]
+    struct ConfigModule(#[export] Config);
+
+    #[injectable]
+    #[module]
+    #[export(u16, self.0.0)]
+    struct PortModule<'a>(&'a Config);
+
+    #[injectable]
+    #[provider]
+    struct BorrowingProvider<'a>(#[import] PortModule<'a>);
+
+    init! {
+        let borrowing: BorrowingProvider = ConfigModule, PortModule<'_>;
+    }
+    assert_eq!(borrowing.provide::<u16>(), 5432);
+
+    #[injectable]
+    #[module]
+    #[export(&'a str, self.0)]
+    struct StaticModule<'a>(#[inject("static")] &'a str);
+
+    let value: &'static str = init!(StaticModule<'static>);
+    assert_eq!(value, "static");
+}
+
+#[test]
 fn init_expr_without_modules_should_provide_target() {
     #[derive(Debug, PartialEq)]
     #[injectable]

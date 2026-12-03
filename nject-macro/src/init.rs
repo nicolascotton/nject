@@ -188,7 +188,7 @@ fn gen_chain(
 
     for (i, written) in modules.iter().enumerate() {
         let (ty, lifetimes) = module_type(written);
-        validate_module_lifetimes(written, &lifetimes, block)?;
+        validate_module_lifetimes(written, &lifetimes, block, i > 0)?;
         let module = format_ident!("__nject_{}_m{}", name_prefix, i, span = Span::mixed_site());
         let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i, span = Span::mixed_site());
         previous_fields.push(quote!(::nject::ModuleFamily::<()>::as_module(&#module)));
@@ -203,16 +203,23 @@ fn gen_chain(
     Ok((let_bindings, last_ref))
 }
 
+/// Bottom-up balanced pair tree, matching `nject::with_modules!`.
 fn pair_tree(fields: &[TokenStream2]) -> TokenStream2 {
-    match fields {
-        [] => quote!(()),
-        [one] => one.clone(),
-        _ => {
-            let (left, right) = fields.split_at(fields.len() / 2);
-            let (left, right) = (pair_tree(left), pair_tree(right));
-            quote!((#left,#right))
-        }
+    if fields.is_empty() {
+        return quote!(());
     }
+    let mut nodes = fields.to_vec();
+    while nodes.len() > 1 {
+        nodes = nodes
+            .chunks(2)
+            .map(|chunk| match chunk {
+                [a, b] => quote!((#a, #b)),
+                [last] => last.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+    }
+    nodes.pop().unwrap()
 }
 
 pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
@@ -232,31 +239,26 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
     }
 }
 
-/// Rejects the lifetimes the listed modules can't have. A module is created from an intermediate
-/// provider, which it borrows for its lifetimes: they can't be `'static`, since `init!` keeps the
-/// intermediate providers in local variables.
+/// Rejects the lifetimes the listed modules can't have. A module after earlier modules borrows
+/// their intermediate provider, which `init!` keeps in local variables, so it can't require
+/// `'static`. The first module is created from `&WithModules::EMPTY`, which is `'static`.
 fn validate_module_lifetimes(
     module: &Type,
     lifetimes: &[Lifetime],
     block: bool,
+    has_previous: bool,
 ) -> syn::Result<()> {
     for lifetime in lifetimes {
-        if lifetime.ident == "static" && has_static_module_arg(module) {
+        if has_previous && lifetime.ident == "static" && has_static_module_arg(module) {
             return Err(syn::Error::new_spanned(
                 module,
-                "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'a>; }`",
-            ));
-        }
-        if lifetime.ident == "_" && block {
-            return Err(syn::Error::new_spanned(
-                module,
-                "name the lifetimes of the listed modules, of any name (ex: `SecondModule<'a>`): `init!` declares them",
+                "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named or elided lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'_>; }`",
             ));
         }
         if !block && lifetime.ident != "static" {
             return Err(syn::Error::new_spanned(
                 module,
-                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'a>; }`",
+                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'_>; }`",
             ));
         }
     }

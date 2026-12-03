@@ -352,10 +352,10 @@ fn main() {
 ```
 `#[cfg]` and `#[cfg_attr]` on fields apply to injection, exports and provides. Disabled fields don't need their types or dependencies to be installed. To conditionally add a scope field, put `#[cfg_attr(condition, scope(...))]` on the provider.
 #### Limitations
-1. When several sources give a type, a provider uses its last `#[provide]` of the type, otherwise the last struct export of the type among its modules (in import order), otherwise the type as an injectable (including field exports). Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
+1. When several sources give a type, a provider uses its last `#[provide]` of the type (struct-level `#[provide]`s take precedence over field-level `#[provide]`s), otherwise the last struct export of the type among its modules (in import order), otherwise the type as an injectable (including field exports). Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
 
 ### Use generic modules
-The imported module itself can also be a provider parameter: `#[provider] struct App<M>(#[import] M);` provides and iterates the exports of the concrete `M`.
+Imported modules can also be provider parameters—including multiple generic imports, mixed concrete and generic imports, or generic imports combined with scoped imports (ex: `#[provider] struct App<A, B>(#[import] A, #[import] B);`).
 ```rust
 use nject::{init, injectable, provider};
 
@@ -465,10 +465,10 @@ fn main() {
 }
 ```
 #### Limitations
-1. Struct exports written as shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
+1. Struct exports and `#[provide]`s written as shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be provided or iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
 
 ### Initialize modules created from other modules
-`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with its lifetime argument, of any name (ex: `PortModule<'a>`).
+`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`).
 ```rust
 use nject::{init, injectable, module, provider};
 
@@ -517,15 +517,15 @@ fn main() {
     assert_eq!(provider.provide::<&Pool>().port, 5432);
 
     init! {
-        let borrowing: BorrowingProvider = ConfigModule, PortModule<'a>;
+        let borrowing: BorrowingProvider = ConfigModule, PortModule<'_>;
     }
     assert_eq!(borrowing.provide::<u16>(), 5432);
 }
 ```
-Listed module types can use the enclosing function's type and const parameters. When selection must be checked at the call site, bound the intermediate provider. Here `WithModules<&M<T>>` is the provider after listing `M<T>`:
+Listed module types can use the enclosing function's type and const parameters. When selection must be checked at the call site, bound the intermediate provider with `WithModules<&'p M<T>>` (or `with_modules!('p, M1<T>, M2, ...)` for several modules):
 
 ```rust
-use nject::{init, injectable, module, Provider, WithModules};
+use nject::{init, injectable, module, Provider, with_modules};
 
 #[injectable]
 #[module]
@@ -535,7 +535,7 @@ struct M<T: Default>(#[inject(core::marker::PhantomData)] core::marker::PhantomD
 
 fn value<T: Default>() -> T
 where
-    for<'p> WithModules<&'p M<T>>: Provider<'p, T>,
+    for<'p> with_modules!('p, M<T>): Provider<'p, T>,
 {
     init!(M<T>)
 }

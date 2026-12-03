@@ -1,14 +1,17 @@
-use crate::core::{DeriveInput, Factory, error, provided_type, with_lint_attrs};
+use crate::core::{DeriveInput, Factory, error, fresh_ident, provided_type, with_lint_attrs};
 use proc_macro::TokenStream;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::Error;
 
 pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
+    let attr_tokens = proc_macro2::TokenStream::from(attr.clone());
     let attributes: Factory = syn::parse(attr).map_err(|e| {
         error::combine(Error::new(e.span(), "Unable to parse inject attribute."), e)
     })?;
     let ident = &input.ident;
+    let names = quote! { #input #attr_tokens };
+    let provider_param = fresh_ident(format_ident!("NjectProvider"), &names);
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     let lifetime_keys = input.lifetime_keys();
@@ -33,13 +36,13 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
        #factory
     };
     let impl_output = quote! {
-        impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
         {
             #[inline]
-            fn inject(provider: &'prov NjectProvider) -> #ident<#(#generic_keys),*> {
+            fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
                 #creation_output
             }
         }
