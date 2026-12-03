@@ -118,39 +118,10 @@ pub trait Injectable<'prov, Provider> {
     fn inject(provider: &'prov Provider) -> Self;
 }
 
-/// Import exportations made from a module. Implemented by `#[provider]` for its fields marked
-/// `#[import]`.
-/// ```rust
-/// use nject::{init, injectable, provider};
-///
-/// mod sub {
-///     use nject::{injectable, module};
-///
-///     #[injectable]
-///     struct InternalType(#[inject(123)] i32); // Not visible outside of module.
-///
-///     #[injectable]
-///     pub struct Facade<'a> {
-///         hidden: &'a InternalType
-///     }
-///
-///     #[injectable]
-///     #[module]
-///     pub struct SubModule {
-///         #[export]
-///         hidden: InternalType
-///     }
-/// }
-///
-/// #[injectable]
-/// #[provider]
-/// struct Provider(#[import] sub::SubModule);
-///
-/// fn main() {
-///     let provider: Provider = init!();
-///     let facade = provider.provide::<sub::Facade>();
-/// }
-/// ```
+/// For internal purposes only. Should not be used.
+/// A module imported by a provider. Implemented by `#[provider]` for its fields marked
+/// `#[import]`: the exports on the module's fields get the module through it.
+#[doc(hidden)]
 pub trait Import<Module> {
     /// The imported module.
     fn reference(&self) -> &Module;
