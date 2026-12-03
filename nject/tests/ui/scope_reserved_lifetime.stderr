@@ -1,0 +1,5 @@
+error: lifetime name `'scope` is reserved for `#[scope]` on this provider
+ --> tests/ui/scope_reserved_lifetime.rs:5:25
+  |
+5 | struct ReservedLifetime<'scope>(&'scope str);
+  |                         ^^^^^^

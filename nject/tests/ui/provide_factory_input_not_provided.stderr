@@ -1,0 +1,28 @@
+error[E0277]: `&'prov Config` cannot be provided by `P`
+ --> tests/ui/provide_factory_input_not_provided.rs:7:29
+  |
+7 | #[provide(String, |_config: &Config| String::new())]
+  |                             ^ `&'prov Config` is not provided by `P`
+  |
+  = help: the trait `Injectable<'_, P>` is not implemented for `&'prov Config`
+  = note: `P` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: `P` implements trait `Provider<'prov, Value>`
+ --> tests/ui/provide_factory_input_not_provided.rs:6:1
+  |
+6 | #[provider]
+  | ^^^^^^^^^^^
+  | |
+  | `Provider<'_, &dyn Provider<'_, Njecty>>`
+  | `Provider<'_, Njecty>`
+  | `Provider<'_, String>`
+note: required for `P` to implement `Provider<'_, &'prov Config>`
+ --> tests/ui/provide_factory_input_not_provided.rs:6:1
+  |
+6 | #[provider]
+  | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &'prov Config>`
+note: required by a bound in `P::provide`
+ --> tests/ui/provide_factory_input_not_provided.rs:6:1
+  |
+6 | #[provider]
+  | ^^^^^^^^^^^ required by this bound in `P::provide`
+  = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

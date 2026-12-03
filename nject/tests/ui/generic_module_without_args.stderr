@@ -5,7 +5,7 @@ error: `PortModule` is generic: write its generic arguments where it is imported
   | ^^^^^^^^^
 ...
 8 | #[provider]
-  | ----------- in this attribute macro expansion
+  | ----------- in this derive macro expansion
 
 error[E0106]: missing lifetime specifier
  --> tests/ui/generic_module_without_args.rs:9:27

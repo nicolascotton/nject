@@ -769,3 +769,114 @@ fn scope_should_provide_itself() {
     assert!(core::ptr::eq(handler.root, &root));
     assert!(core::ptr::eq(provided_other_scope, &other_scope));
 }
+
+#[test]
+fn provide_attr_with_an_input_only_given_by_the_scope_should_be_provided_by_the_scope() {
+    // Given
+    #[provider]
+    #[provide(String, |value: &u8| value.to_string())]
+    #[scope(#[arg] u8)]
+    struct Provider;
+    // When
+    let value = Provider.scope(42).provide::<String>();
+    // Then
+    assert_eq!(value, "42");
+}
+
+#[test]
+fn raw_identifier_named_scope_and_nested_items_in_scoped_provide_attr_should_compile() {
+    // Given
+    #[provider]
+    #[provide(u8, 10)]
+    // The input has the name of the variable holding the provider in the scope.
+    #[provide(u16, |__nject_provider: u8| {
+        // The nested items have their own `Self`, even after a const generic default.
+        struct Helper<const N: usize = { 1 }> {
+            x: Option<Box<Self>>,
+        }
+        #[allow(dead_code)]
+        union U {
+            a: u8,
+        }
+        impl U {
+            fn make(v: u8) -> Self {
+                Self { a: v }
+            }
+        }
+        mod inner {
+            #[allow(unused_qualifications)]
+            pub fn offset() -> u8 {
+                self::one()
+            }
+            fn one() -> u8 {
+                1
+            }
+        }
+        let h = Helper::<1> { x: None };
+        let _: Option<Box<Helper<1>>> = h.x;
+        let _ = U::make(self.0);
+        u16::from(__nject_provider) + u16::from(self.0) + u16::from(inner::offset())
+    })]
+    #[scope(r#type: #[arg] u32)]
+    struct Root(u8);
+    let root = Root(5);
+    let scope = root.type_scope(99);
+    // When
+    let values = (
+        root.provide::<u16>(),
+        scope.provide::<u16>(),
+        *scope.provide::<&u32>(),
+    );
+    // Then
+    assert_eq!(values, (16, 16, 99));
+    let _: &RootTypeScope = &scope;
+}
+
+#[test]
+fn scoped_provide_attr_calling_union_should_read_the_provider_field() {
+    // Given
+    use std::collections::BTreeSet;
+    // `union` is a method here, not a nested item: `self.0` is still the provider's field.
+    #[provider]
+    #[provide(Vec<u8>, |extra: &BTreeSet<u8>| extra.union(&self.0).copied().collect())]
+    #[provide(usize, { let union = self.0.len(); union + 1 })]
+    #[scope(#[arg] BTreeSet<u8>)]
+    struct Root(BTreeSet<u8>);
+    let root = Root(BTreeSet::from([1, 2]));
+    let scope = root.scope(BTreeSet::from([3]));
+    // When
+    let values = (scope.provide::<Vec<u8>>(), scope.provide::<usize>());
+    // Then
+    assert_eq!(values, (vec![1, 2, 3], 3));
+}
+
+#[test]
+fn scope_args_should_reborrow_mutable_references_and_shorten_shared_ones() {
+    // Given
+    use core::cell::Cell;
+    #[injectable]
+    struct Service<'a>(&'a str, &'a u8);
+    // Invariant in `'scope`: `&'scope str` can't be shortened by subtyping the scope.
+    #[provider]
+    #[scope(#[arg] &'scope str)]
+    #[scope(#[arg] u8)]
+    #[scope(#[arg] Cell<&'scope ()>)]
+    #[scope(#[arg] &'scope mut u32)]
+    #[scope(#[arg] #[provide(Option<&i8>, |x| Some(x))] i8)]
+    struct Provider;
+    fn from_invariant_scope<'s, 'p>(scope: &'p ProviderScope<'s>) -> Service<'p> {
+        scope.provide()
+    }
+    let text = String::from("abc");
+    let mut word = 9u32;
+    let scope = Provider.scope(&text, 11, Cell::new(&()), &mut word, 5);
+    // When
+    let service = from_invariant_scope(&scope);
+    let values = (
+        *scope.provide::<&u32>(),
+        scope.provide::<Option<&i8>>().copied(),
+    );
+    // Then
+    assert_eq!((service.0, *service.1), ("abc", 11));
+    assert_eq!(values, (9, Some(5)));
+}

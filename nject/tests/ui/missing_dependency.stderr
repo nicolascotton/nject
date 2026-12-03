@@ -19,12 +19,12 @@ note: required for `Provider` to implement `nject::Provider<'_, Config>`
   --> tests/ui/missing_dependency.rs:10:1
    |
 10 | #[provider]
-   | ^^^^^^^^^^^
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, Config>`
 note: required for `Service` to implement `Injectable<'_, Provider>`
   --> tests/ui/missing_dependency.rs:5:1
    |
  5 | #[injectable]
-   | ^^^^^^^^^^^^^
+   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, Provider>`
    = note: 1 redundant requirement hidden
    = note: required for `Provider` to implement `nject::Provider<'_, Service>`
 note: required by a bound in `Provider::provide`
@@ -32,4 +32,4 @@ note: required by a bound in `Provider::provide`
    |
 10 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::provide`
-   = note: this error originates in the attribute macro `injectable` which comes from the expansion of the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

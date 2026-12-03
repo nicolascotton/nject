@@ -128,7 +128,10 @@ impl Parse for Entry {
 /// provider_type = [...],
 /// where_clause = [...],
 /// fields_prefix = [...],
+/// attrs = [...],
 /// ```
+///
+/// `attrs` are the provider's lint attributes, for the generated impls.
 struct FinalizeInput {
     exports: Vec<ExportEntry>,
     families: Vec<FamilyEntry>,
@@ -136,6 +139,7 @@ struct FinalizeInput {
     provider_type: TokenStream2,
     where_clause: TokenStream2,
     fields_prefix: TokenStream2,
+    attrs: TokenStream2,
 }
 
 impl Parse for FinalizeInput {
@@ -170,9 +174,13 @@ impl Parse for FinalizeInput {
         input.parse::<Token![,]>()?;
 
         let fields_prefix = parse_named_bracketed_tokens(input, "fields_prefix")?;
+        input.parse::<Token![,]>()?;
+
+        let attrs = parse_named_bracketed_tokens(input, "attrs")?;
         let _ = input.parse::<Token![,]>();
 
         Ok(FinalizeInput {
+            attrs,
             exports,
             families,
             provider_generics,
@@ -417,5 +425,17 @@ pub(crate) fn handle_finalize_imports(item: TokenStream) -> syn::Result<TokenStr
     }
 
     let result = quote! { #(#outputs)* };
+    // Each item gets the provider's lint attributes.
+    let attrs = &input.attrs;
+    if attrs.is_empty() {
+        return Ok(result.into());
+    }
+    let result = match syn::parse2::<syn::File>(result.clone()) {
+        Ok(file) => {
+            let items = file.items;
+            quote! { #(#attrs #items)* }
+        }
+        Err(_) => result,
+    };
     Ok(result.into())
 }

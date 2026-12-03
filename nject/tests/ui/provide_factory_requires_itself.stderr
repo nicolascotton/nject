@@ -1,0 +1,41 @@
+error[E0275]: overflow evaluating the requirement `fn(&()) -> u8: nject::FactoryInput`
+ --> tests/ui/provide_factory_requires_itself.rs:7:22
+  |
+7 | #[provide(u8, |base: Base| base + 1)]
+  |                      ^^^^
+  |
+  = help: consider increasing the recursion limit by adding a `#![recursion_limit = "256"]` attribute to your crate (`$CRATE`)
+note: required for `P` to implement `Provider<'_, u8>`
+ --> tests/ui/provide_factory_requires_itself.rs:6:1
+  |
+6 | #[provider]
+  | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, u8>`
+  = note: 128 redundant requirements hidden
+  = note: required for `P` to implement `Provider<'_, u8>`
+note: required by a bound in `P::provide`
+ --> tests/ui/provide_factory_requires_itself.rs:6:1
+  |
+6 | #[provider]
+  | ^^^^^^^^^^^ required by this bound in `P::provide`
+  = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0275]: overflow evaluating the requirement `fn(&()) -> u8: nject::FactoryInput`
+  --> tests/ui/provide_factory_requires_itself.rs:11:15
+   |
+11 |     let _ = P.provide::<u8>();
+   |               ^^^^^^^
+   |
+   = help: consider increasing the recursion limit by adding a `#![recursion_limit = "256"]` attribute to your crate (`$CRATE`)
+note: required for `P` to implement `Provider<'_, u8>`
+  --> tests/ui/provide_factory_requires_itself.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, u8>`
+   = note: 128 redundant requirements hidden
+   = note: required for `P` to implement `Provider<'_, u8>`
+note: required by a bound in `P::provide`
+  --> tests/ui/provide_factory_requires_itself.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `P::provide`
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

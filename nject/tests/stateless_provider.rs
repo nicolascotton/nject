@@ -225,3 +225,170 @@ fn provide_enum_with_inject_attr_should_provide_the_injected_value() {
     // Then
     assert_eq!(mode, Mode::Safe);
 }
+
+#[test]
+fn inject_factories_with_elided_lifetimes_should_get_values_from_the_provider() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    #[injectable]
+    struct Config(#[inject(5)] u16);
+    #[injectable]
+    struct Wrapper<'a>(&'a Config);
+    fn length(value: &str) -> usize {
+        value.len()
+    }
+    #[injectable]
+    struct Field(#[inject(|config: &Config| config.0)] u16);
+    #[inject(|wrapper: Wrapper<'_>, config: &Config| Self(wrapper.0.0 + config.0))]
+    struct Struct(u16);
+    // `&str` is higher-ranked in `fn(&str)`: the input is the same type as the `#[provide]`.
+    #[injectable]
+    struct FnPointer(#[inject(|f: fn(&str) -> usize| f("abc"))] usize);
+    #[provider]
+    #[provide(&'prov Config, &self.0)]
+    #[provide(fn(&str) -> usize, length)]
+    struct Provider(Config);
+    let provider = Provider(Config(5));
+    // When
+    let values = (
+        provider.provide::<Field>().0,
+        provider.provide::<Struct>().0,
+        provider.provide::<FnPointer>().0,
+    );
+    // Then
+    assert_eq!(values, (5, 10, 3));
+}
+
+#[test]
+fn factory_inputs_with_a_lifetime_hidden_in_a_path_should_get_values_from_the_provider() {
+    // Given
+    #[injectable]
+    struct Shared<'a>(&'a u8);
+    // `Shared` without `<'_>`: the input's lifetime is elided in a path.
+    #[inject(|s: Shared| Self(*s.0))]
+    struct OnStruct(u8);
+    #[injectable]
+    struct OnField(#[inject(|s: Shared| *s.0)] u8);
+    #[provider]
+    #[provide(u16, |s: Shared| u16::from(*s.0))]
+    struct Provider<T>(#[provide] u8, T);
+    let provider = Provider(17, ());
+    // When
+    let values = (
+        provider.provide::<OnStruct>().0,
+        provider.provide::<OnField>().0,
+        provider.provide::<u16>(),
+    );
+    // Then
+    assert_eq!(values, (17, 17, 17));
+}
+
+#[test]
+fn struct_params_named_like_the_generated_params_should_not_collide() {
+    // Given
+    use nject::module;
+    #[injectable]
+    struct A<NjectProvider>(NjectProvider);
+    #[inject(Self(42, core::marker::PhantomData))]
+    struct B<NjectProvider>(u8, core::marker::PhantomData<NjectProvider>);
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct Module<NjectProvider>(
+        #[inject(core::marker::PhantomData)] core::marker::PhantomData<NjectProvider>,
+    );
+    #[provider]
+    struct Provider<NjectProvider>(#[import] Module<NjectProvider>);
+    #[provider]
+    struct GenericProvider<Njecty>(core::marker::PhantomData<Njecty>);
+    // A type named like the generated params.
+    struct Njecty(u8);
+    #[provider]
+    #[provide(Njecty, Njecty(3))]
+    struct NjectyProvider;
+    let provider = Provider::<u16>(Module(core::marker::PhantomData));
+    let generic_provider = GenericProvider::<u8>(core::marker::PhantomData);
+    // When
+    let values = (
+        provider.provide::<A<u8>>().0,
+        provider.provide::<B<u16>>().0,
+        provider.provide::<u8>(),
+        generic_provider.provide::<B<u8>>().0,
+        NjectyProvider.provide::<Njecty>().0,
+    );
+    // Then
+    assert_eq!(values, (1, 42, 1, 42, 3));
+}
+
+#[test]
+fn provide_attr_types_with_elided_lifetimes_should_borrow_the_provider() {
+    // Given
+    #[provider]
+    #[provide(&u16, &self.0)]
+    #[provide(Option<&'_ u32>, None)]
+    // `&str` is higher-ranked in `fn(&str)`: it is kept.
+    #[provide(fn(&str) -> usize, str::len)]
+    struct Provider(u16);
+    let provider = Provider(2);
+    // When
+    let measure = provider.provide::<fn(&str) -> usize>();
+    let values = (
+        *provider.provide::<&u16>(),
+        provider.provide::<Option<&u32>>(),
+        measure("four"),
+    );
+    // Then
+    assert_eq!(values, (2, None, 4));
+}
+
+#[test]
+fn provided_shared_references_should_be_given_for_shorter_lifetimes() {
+    // Given
+    use core::cell::Cell;
+    #[injectable]
+    struct Service<'a>(&'a str, &'a u8);
+    // `&'static str` and `&'prov u8` give a `Service<'a>` for the shorter lifetime.
+    #[provider]
+    #[provide(&'static str, "hello")]
+    struct StaticAndField(#[provide] u8);
+    // Invariant in `'a`: `&'a str` can't be shortened by subtyping the provider.
+    #[provider]
+    struct InvariantProvider<'a>(
+        #[provide] &'a str,
+        #[provide] u8,
+        #[allow(dead_code)] Cell<&'a ()>,
+    );
+    fn from_invariant_provider<'a, 'p>(provider: &'p InvariantProvider<'a>) -> Service<'p> {
+        provider.provide()
+    }
+    fn shorter<'long: 'short, 'short>(provider: &'long StaticAndField) -> &'short u8 {
+        nject::Provider::<'long, &'short u8>::provide(provider)
+    }
+    let static_and_field = StaticAndField(42);
+    let text = String::from("abc");
+    let invariant = InvariantProvider(&text, 9, Cell::new(&()));
+    // When
+    let service = static_and_field.provide::<Service>();
+    let invariant_service = from_invariant_provider(&invariant);
+    // Then
+    assert_eq!((service.0, *service.1), ("hello", 42));
+    assert_eq!((invariant_service.0, *invariant_service.1), ("abc", 9));
+    assert_eq!(*shorter(&static_and_field), 42);
+}
+
+#[test]
+fn provide_attr_on_a_mutable_reference_field_should_reborrow_it() {
+    // Given
+    #[provider]
+    struct Provider<'a>(
+        #[provide]
+        #[provide(u16, |x| u16::from(*x) + 1)]
+        &'a mut u8,
+    );
+    let mut byte = 4u8;
+    let provider = Provider(&mut byte);
+    // When
+    let values = (*provider.provide::<&u8>(), provider.provide::<u16>());
+    // Then
+    assert_eq!(values, (4, 5));
+}

@@ -5,7 +5,7 @@ error[E0277]: `http::Config` and `db::Config` are different types exported with 
    |              ^^^^^^ exports `http::Config`, a different type than `db::Config` with the same name
 ...
 22 | #[provider]
-   | ----------- in this attribute macro expansion
+   | ----------- in this derive macro expansion
    |
 help: the trait `nject::SameExport<db::Config>` is not implemented for `http::Config`
   --> tests/ui/same_name_different_types.rs:13:5
@@ -14,4 +14,4 @@ help: the trait `nject::SameExport<db::Config>` is not implemented for `http::Co
    |     ^^^^^^^^^^^^^^^^^
    = note: exports are merged by type name, ignoring paths (`crate::model::User` and `User` are merged), so exports with the same name must be the same type
    = note: give one of the types a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name
-   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the attribute macro `provider` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,14 +1,15 @@
 pub mod collection;
 pub mod error;
 pub mod type_key;
-use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use proc_macro2::{TokenStream, TokenTree};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::ops::Deref;
 use syn::Token;
 use syn::{
-    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Pat, PatType, Type,
+    Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Lifetime, Pat, PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
+    visit_mut::{self, VisitMut},
 };
 
 pub struct DeriveInput {
@@ -57,6 +58,34 @@ impl ToTokens for DeriveInput {
 }
 
 impl DeriveInput {
+    /// Bundles the struct attributes named `names` (ex: `#[export(...)]`) into one inert attribute
+    /// `#[bundle(...)]`, for the derive generating the code. rustc resolves each inert attribute
+    /// of an item as a helper attribute, one level of macro recursion each (the limit is 128 by
+    /// default): a struct with many of them would otherwise fail to compile.
+    pub fn pack_attrs(&mut self, bundle: &Ident, names: &[&str]) {
+        let (helpers, mut rest): (Vec<_>, _) = std::mem::take(&mut self.input.attrs)
+            .into_iter()
+            .partition(|a| names.iter().any(|name| a.path().is_ident(name)));
+        if !helpers.is_empty() {
+            rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
+        }
+        self.input.attrs = rest;
+    }
+
+    /// Restores the attributes bundled by `pack_attrs`, in their order.
+    pub fn unpack_attrs(&mut self, bundle: &str) -> syn::Result<()> {
+        let mut attrs = Vec::new();
+        for attr in std::mem::take(&mut self.input.attrs) {
+            if attr.path().is_ident(bundle) {
+                attrs.extend(attr.parse_args_with(Attribute::parse_outer)?);
+            } else {
+                attrs.push(attr);
+            }
+        }
+        self.input.attrs = attrs;
+        Ok(())
+    }
+
     /// Fails unless the input is a struct, which `fields` requires.
     pub fn ensure_struct(&self, macro_name: &str, hint: Option<&str>) -> syn::Result<()> {
         let span = match &self.data {
@@ -119,6 +148,103 @@ impl DeriveInput {
     }
 }
 
+/// A generated name that doesn't collide with the names written in `tokens` (ex: a generic param
+/// `NjectProvider` of the struct): `name`, followed by as many `_` as needed.
+pub fn fresh_ident(mut name: Ident, tokens: &TokenStream) -> Ident {
+    use syn::ext::IdentExt;
+    fn contains(tokens: TokenStream, name: &Ident) -> bool {
+        tokens.into_iter().any(|token| match token {
+            TokenTree::Ident(i) => i.unraw() == *name,
+            TokenTree::Group(g) => contains(g.stream(), name),
+            _ => false,
+        })
+    }
+    while contains(tokens.clone(), &name) {
+        name = format_ident!("{name}_");
+    }
+    name
+}
+
+/// The type of a factory input (ex: `|config: &Config| ...`), for the bound requiring the provider
+/// to provide it: a bound can't elide lifetimes. Written as the return type of a function taking
+/// `&'prov ()`, its elided lifetimes become `'prov` (`&Config`, `Wrapper<'_>`, and `Wrapper` for
+/// `Wrapper<'a>`), while higher-ranked ones are kept (`&str` in `fn(&str)`).
+pub fn provided_type(ty: &Type) -> TokenStream {
+    // Errors about the bound point at the input type.
+    quote_spanned! {ty.span()=> <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
+}
+
+/// The type of an export or a `#[provide]`, with its elided lifetimes (`&T`, `'_`) borrowing the
+/// provider (`'prov`), like factory inputs. Function pointers and `Fn(..)` arguments keep their
+/// own elision (ex: `fn(&str)` is higher-ranked).
+pub fn elide_to_prov(ty: &Type) -> Type {
+    struct Elide;
+    impl VisitMut for Elide {
+        fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
+            if r.lifetime.is_none() {
+                r.lifetime = Some(Lifetime::new("'prov", r.and_token.span));
+            }
+            visit_mut::visit_type_reference_mut(self, r);
+        }
+        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+            if lifetime.ident == "_" {
+                *lifetime = Lifetime::new("'prov", lifetime.span());
+            }
+        }
+        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+        fn visit_parenthesized_generic_arguments_mut(
+            &mut self,
+            _: &mut syn::ParenthesizedGenericArguments,
+        ) {
+        }
+        fn visit_expr_mut(&mut self, _: &mut Expr) {}
+    }
+    let mut ty = ty.clone();
+    Elide.visit_type_mut(&mut ty);
+    ty
+}
+
+/// Fails if the struct declares a lifetime that the generated impls declare too.
+pub fn ensure_unreserved_lifetimes(generics: &syn::Generics) -> syn::Result<()> {
+    for param in &generics.params {
+        if let GenericParam::Lifetime(l) = param {
+            if l.lifetime.ident == "prov" {
+                return Err(syn::Error::new(
+                    l.lifetime.span(),
+                    "lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The output type and value of a `#[provide]` giving `ty`. A shared reference is given for any
+/// shorter lifetime (`&'long T` as `&'short T`, with `'long: 'short`), like Rust's subtyping
+/// would: ex: a `&'static str` for a `Facade<'a>(&'a str)`. The value keeps the written type
+/// (`identity::<#ty>`), so no lifetime can be extended.
+///
+/// Returns the declaration of the shorter lifetime, its bound, the output type and the value.
+pub fn shorten_shared_ref(
+    ty: &Type,
+    value: TokenStream,
+    short: &Lifetime,
+) -> (TokenStream, TokenStream, TokenStream, TokenStream) {
+    if let Type::Reference(r) = ty {
+        if let (None, Some(long)) = (&r.mutability, &r.lifetime) {
+            let mut shortened = r.clone();
+            shortened.lifetime = Some(short.clone());
+            return (
+                quote! { #short, },
+                quote! { #long: #short, },
+                quote! { #shortened },
+                quote! { ::core::convert::identity::<#ty>({ #value }) },
+            );
+        }
+    }
+    (quote! {}, quote! {}, quote! { #ty }, value)
+}
+
 pub struct FactoryExpr {
     pub inputs: Vec<PatType>,
     pub body: Box<Expr>,
@@ -146,10 +272,50 @@ impl Parse for FactoryExpr {
     }
 }
 
+/// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a
+/// reference to the field, `Type` a reference of another type (ex: `#[export(dyn Trait)]`), and
+/// `TypeExpr` the value of a factory taking the reference.
 pub enum FieldFactoryExpr {
     None,
     Type(Type),
     TypeExpr(Type, Ident, Box<Expr>),
+}
+
+impl FieldFactoryExpr {
+    /// The arguments of a field attribute, validated by `validate_attrs`.
+    pub fn of(attr: &Attribute) -> Self {
+        match attr.meta {
+            syn::Meta::Path(_) => Self::None,
+            _ => attr.parse_args().expect("validated by `validate_attrs`"),
+        }
+    }
+
+    /// The type and the value that the attribute gives, from the field at `path` (ex:
+    /// `self.field`). A field holding a shared reference gives it directly; a mutable reference
+    /// is reborrowed as `&'prov`. Elided lifetimes in a written type borrow the provider.
+    pub fn field_value(&self, field_ty: &Type, path: TokenStream) -> (TokenStream, TokenStream) {
+        let (borrow, reference) = match field_ty {
+            Type::Reference(r) if r.mutability.is_none() => {
+                let lifetime = &r.lifetime;
+                (quote! {}, quote! { &#lifetime })
+            }
+            Type::Reference(_) => (quote! { &* }, quote! { &'prov }),
+            _ => (quote! { & }, quote! { &'prov }),
+        };
+        let ty = match self {
+            Self::TypeExpr(ty, input, body) => {
+                let ty = elide_to_prov(ty);
+                return (quote! { #ty }, quote! { let #input = #borrow #path; #body });
+            }
+            Self::Type(ty) => elide_to_prov(ty),
+            Self::None => field_ty.clone(),
+        };
+        let ty = match ty {
+            Type::Reference(r) => *r.elem,
+            ty => ty,
+        };
+        (quote! { #reference #ty }, quote! { #borrow #path })
+    }
 }
 impl Parse for FieldFactoryExpr {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -197,7 +363,7 @@ pub fn item_with_error(
     let error = error.to_compile_error();
     match syn::parse::<DeriveInput>(item) {
         Ok(input) => {
-            let extra = extra(&input);
+            let extra = with_lint_attrs(&input, extra(&input));
             let derive = (!helper.is_empty()).then(|| quote! { #[derive(#helper)] });
             quote! {
                 #derive
@@ -211,6 +377,74 @@ pub fn item_with_error(
     }
 }
 
+/// The generated `items` of a struct, with its lint attributes: the items repeat its types and
+/// contain the expressions of its attributes, which the struct's lint attributes should cover.
+///
+/// Only `allow`s are added, and `expect`s as `allow`s: the struct's own code fulfills them, where
+/// copies could be left unfulfilled. `warn`, `deny` and `forbid` aren't: they would apply to code
+/// that the user can't change.
+pub fn with_lint_attrs(input: &syn::DeriveInput, items: TokenStream) -> TokenStream {
+    let lint_attrs = lint_attrs(input);
+    if lint_attrs.is_empty() {
+        return items;
+    }
+    let Ok(mut file) = syn::parse2::<syn::File>(items.clone()) else {
+        return items;
+    };
+    for item in &mut file.items {
+        let attrs = match item {
+            syn::Item::Const(i) => &mut i.attrs,
+            syn::Item::Enum(i) => &mut i.attrs,
+            syn::Item::Fn(i) => &mut i.attrs,
+            syn::Item::Impl(i) => &mut i.attrs,
+            // `macro_rules!`, but not macro calls: rustc ignores their lint attributes.
+            syn::Item::Macro(i) if i.ident.is_some() => &mut i.attrs,
+            syn::Item::Mod(i) => &mut i.attrs,
+            syn::Item::Static(i) => &mut i.attrs,
+            syn::Item::Struct(i) => &mut i.attrs,
+            syn::Item::Trait(i) => &mut i.attrs,
+            syn::Item::Type(i) => &mut i.attrs,
+            syn::Item::Union(i) => &mut i.attrs,
+            // Not `use` items (ex: the re-export of a module's macro): lint attributes are
+            // useless there.
+            _ => continue,
+        };
+        attrs.splice(0..0, lint_attrs.iter().cloned());
+    }
+    file.into_token_stream()
+}
+
+/// The lint attributes of a struct to apply to its generated code (see `with_lint_attrs`): its
+/// `allow`s, and its `expect`s as `allow`s.
+pub fn lint_attrs(input: &syn::DeriveInput) -> Vec<Attribute> {
+    input
+        .attrs
+        .iter()
+        .filter_map(|attr| match &attr.meta {
+            syn::Meta::List(list) if list.path.is_ident("allow") => Some(attr.clone()),
+            syn::Meta::List(list) if list.path.is_ident("expect") => {
+                let mut attr = attr.clone();
+                if let syn::Meta::List(list) = &mut attr.meta {
+                    list.path = Ident::new("allow", list.path.span()).into();
+                }
+                Some(attr)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Fails if a marker attribute (ex: `#[import]` or `#[arg]`) has arguments.
+pub fn ensure_path_only_attr(attr: &Attribute, attr_name: &str) -> syn::Result<()> {
+    match attr.meta {
+        syn::Meta::Path(_) => Ok(()),
+        _ => Err(syn::Error::new_spanned(
+            attr,
+            format!("`#[{attr_name}]` does not take arguments"),
+        )),
+    }
+}
+
 /// Parses the arguments of each attribute as `T`, so that invalid attributes are reported as
 /// compile errors before the macro generates any code.
 pub fn validate_attrs<'a, T: Parse>(
@@ -220,13 +454,44 @@ pub fn validate_attrs<'a, T: Parse>(
     for attr in attrs {
         attr.parse_args::<T>().map_err(|e| {
             error::combine(
-                syn::Error::new(
-                    attr.span(),
-                    format!("Unable to parse {attr_name} attribute."),
-                ),
+                syn::Error::new_spanned(attr, format!("Unable to parse {attr_name} attribute.")),
                 e,
             )
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elide_to_prov;
+    use quote::ToTokens;
+
+    fn elided(ty: &str) -> String {
+        elide_to_prov(&syn::parse_str(ty).unwrap())
+            .to_token_stream()
+            .to_string()
+    }
+
+    fn same(ty: &str) -> String {
+        syn::parse_str::<syn::Type>(ty)
+            .unwrap()
+            .to_token_stream()
+            .to_string()
+    }
+
+    #[test]
+    fn elided_lifetimes_borrow_the_provider_except_in_higher_ranked_positions() {
+        assert_eq!(elided("&str"), same("&'prov str"));
+        assert_eq!(elided("&'_ str"), same("&'prov str"));
+        assert_eq!(elided("Option<&&'_ u8>"), same("Option<&'prov &'prov u8>"));
+        assert_eq!(elided("Wrapper<'_>"), same("Wrapper<'prov>"));
+        assert_eq!(elided("&'static str"), same("&'static str"));
+        assert_eq!(elided("&'a mut [u8; 2]"), same("&'a mut [u8; 2]"));
+        assert_eq!(elided("fn(&str) -> &str"), same("fn(&str) -> &str"));
+        assert_eq!(
+            elided("Box<dyn Fn(&str) -> &str + '_>"),
+            same("Box<dyn Fn(&str) -> &str + 'prov>")
+        );
+    }
 }

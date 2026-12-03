@@ -1,7 +1,9 @@
-use crate::core::{DeriveInput, FactoryExpr, FieldFactoryExpr, error, type_key::tokens_key};
-use proc_macro::TokenStream;
+use crate::core::{
+    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident, provided_type,
+    type_key::tokens_key,
+};
 use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::collections::HashSet;
 use syn::{
     Expr, GenericParam, PatType, Token, Type,
@@ -17,7 +19,8 @@ enum ExportStructInput {
 }
 impl Parse for ExportStructInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let parsed_type = input.parse()?;
+        // Elided lifetimes borrow the provider (`&str` is `&'prov str`).
+        let parsed_type = elide_to_prov(&input.parse()?);
         input.parse::<Token![,]>()?;
         if input.peek(Token![|]) {
             let expr = FactoryExpr::parse(input)?;
@@ -30,10 +33,10 @@ impl Parse for ExportStructInput {
 
 type ExportFieldInput = FieldFactoryExpr;
 
-pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    let input = syn::parse::<DeriveInput>(item)?;
+pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     input.ensure_struct("module", None)?;
     let ident = &input.ident;
+    let provider_param = fresh_ident(format_ident!("NjectProvider"), &input.to_token_stream());
     let fields = input.fields().iter().collect::<Vec<_>>();
     let struct_exports = input
         .attrs
@@ -42,7 +45,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
         .map(|a| {
             a.parse_args::<ExportStructInput>().map_err(|e| {
                 error::combine(
-                    syn::Error::new(a.span(), "Unable to parse struct export attribute."),
+                    syn::Error::new_spanned(a, "Unable to parse struct export attribute."),
                     e,
                 )
             })
@@ -149,18 +152,18 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
                     },
                 }
             });
-            let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &i.ty));
+            let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| provided_type(&i.ty)));
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).
             let export_index = proc_macro2::Literal::usize_unsuffixed(export_index);
             let iter_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefIterable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefIterable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
-                    fn inject(&'prov self, provider: &'prov NjectProvider, index: usize) -> #ty {
+                    fn inject(&'prov self, provider: &'prov #provider_param, index: usize) -> #ty {
                         match index {
                             #( #iter_match_outputs )*
                             _ => ::core::unreachable!("Invalid index {index}"),
@@ -172,7 +175,7 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`).
             // This holds wherever a `&'prov` reference to the module exists.
             let export_output = quote! {
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Export<'prov, #export_index, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*#provider_param> ::nject::Export<'prov, #export_index, #provider_param> for #ident<#(#generic_keys),*>
                     where
                         #(#lifetime_keys: 'prov,)*
                         #(#export_type_params: 'prov,)*
@@ -184,16 +187,16 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 
             let (_, inputs, value) = values.last().unwrap();
             let ty = &group_ty;
-            let prov_types = inputs.iter().map(|i| &i.ty);
+            let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
             quote!{
                 #export_output
 
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::RefInjectable<'prov, #export_index, #ty, NjectProvider> for #ident<#(#generic_keys),*>
+                impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefInjectable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        NjectProvider: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
-                    fn inject(&'prov self, provider: &'prov NjectProvider) -> #ty {
+                    fn inject(&'prov self, provider: &'prov #provider_param) -> #ty {
                         #(let #inputs = provider.provide();)*
                         #value
                     }
@@ -226,44 +229,13 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
 
     let export_outputs = export_attr_indexes.iter().flat_map(|(i, attrs)| {
         let field = fields[*i];
-        let ref_prefix = if let Type::Reference(r) = &field.ty {
-            let lifetime = &r.lifetime;
-             quote! { &#lifetime }
-        } else {
-            quote! { &'prov }
-        };
-        let inputs = attrs.iter().map(|a| match a.meta {
-            syn::Meta::Path(_) => ExportFieldInput::Type(field.ty.to_owned()),
-            // Validated in `handle_module`.
-            _ => a.parse_args::<ExportFieldInput>().unwrap()
-        });
         let index = syn::Index::from(*i);
-    	let field_key = match &field.ident {
-    		Some(i) => quote!{ #i },
-    		None => quote!{ #index },
-    	};
-        let outputs = inputs.map(|input| -> (TokenStream2, bool) {
-            let ty = match &input {
-                ExportFieldInput::None =>  match &field.ty {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => {
-                        let ty = &field.ty;
-                        quote! { #ref_prefix #ty }
-                    },
-                },
-                ExportFieldInput::Type(t) => match t {
-                    Type::Reference(r) => {
-                        let inner_ty = &r.elem;
-                        quote! { #ref_prefix #inner_ty }
-                    },
-                    _ => quote! { #ref_prefix #t },
-                },
-                ExportFieldInput::TypeExpr(t, _, _) => quote! { #t },
-            };
-
+        let field_key = match &field.ident {
+            Some(i) => quote!{ #i },
+            None => quote!{ #index },
+        };
+        let outputs = attrs.iter().map(|a| -> (TokenStream2, bool) {
+            let input = FieldFactoryExpr::of(a);
             let written_type = match &input {
                 ExportFieldInput::None => &field.ty,
                 ExportFieldInput::Type(t) | ExportFieldInput::TypeExpr(t, _, _) => t,
@@ -272,40 +244,27 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
             let (provider_bound, module_ref) = if use_family {
                 (
                     quote! {
-                        NjectProvider: ::nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
+                        #provider_param: ::nject::ImportFamily<#family_ident, Module = #ident<#(#generic_keys),*>>,
                     },
                     quote! { ::nject::ImportFamily::<#family_ident>::reference(provider) },
                 )
             } else {
                 (
-                    quote! { NjectProvider: ::nject::Import<#ident<#(#generic_keys),*>>, },
+                    quote! { #provider_param: ::nject::Import<#ident<#(#generic_keys),*>>, },
                     quote! { ::nject::Import::<#ident<#(#generic_keys),*>>::reference(provider) },
                 )
             };
-            let body = match &input {
-                ExportFieldInput::TypeExpr(_, i, e) => {
-                    let ref_prefix = match & field.ty {
-                        Type::Reference(_) => quote!{},
-                        _ => quote!{&},
-                    };
-                    quote!{
-                        let #i = #ref_prefix #module_ref. #field_key;
-                        #e
-                    }
-                },
-                _ if matches!(field.ty, Type::Reference(_)) => quote!{ #module_ref. #field_key },
-                _ => quote!{ & #module_ref. #field_key }
-            };
+            let (ty, body) = input.field_value(&field.ty, quote! { #module_ref.#field_key });
             let output = quote! {
                 #[allow(non_local_definitions)]
-                impl<'prov, #(#generic_params,)*NjectProvider> ::nject::Injectable<'prov, NjectProvider> for #ty
+                impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ty
                     where
                         #(#lifetime_keys: 'prov,)*
                         #(#type_param_idents: 'prov,)*
                         #provider_bound #where_predicates
                 {
                     #[inline]
-                    fn inject(provider: &'prov NjectProvider) -> #ty {
+                    fn inject(provider: &'prov #provider_param) -> #ty {
                         #body
                     }
                 }
@@ -337,18 +296,14 @@ pub(crate) fn handle_module(_attr: TokenStream, item: TokenStream) -> syn::Resul
     };
 
     // Generate the macro_rules! for this module
-    let module_macro_output = gen_module_macro(&input, ident, &struct_type_exports, needs_family);
+    let module_macro_output = gen_module_macro(input, ident, &struct_type_exports, needs_family);
 
-    let output = quote! {
-        #[derive(::nject::ModuleHelperAttr)]
-        #[allow(clippy::duplicated_attributes)]
-        #input
+    Ok(quote! {
         #(#struct_export_outputs)*
         #(#export_outputs)*
         #family_output
         #module_macro_output
-    };
-    Ok(output.into())
+    })
 }
 
 /// The value of an export, as the type of its group. Exports spelled differently than their
@@ -650,7 +605,8 @@ fn gen_module_macro(
                 provider_generics = [#d(#d __nject_pg:tt)*],
                 provider_type = [#d(#d __nject_pt:tt)*],
                 where_clause = [#d(#d __nject_wc:tt)*],
-                fields_prefix = [#d(#d __nject_fp:tt)*] #d(,)?
+                fields_prefix = [#d(#d __nject_fp:tt)*],
+                attrs = [#d(#d __nject_attrs:tt)*] #d(,)?
             ) => {
                 #d __nject_next_macro! {
                     @nject_collect
@@ -663,6 +619,7 @@ fn gen_module_macro(
                     provider_type = [#d(#d __nject_pt)*],
                     where_clause = [#d(#d __nject_wc)*],
                     fields_prefix = [#d(#d __nject_fp)*],
+                    attrs = [#d(#d __nject_attrs)*],
                 }
             };
         }
