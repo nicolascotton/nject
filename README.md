@@ -188,7 +188,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. In generic code, a provider with sources (`#[provide]`s or imports) needs a bound for the requested type when that type, or the type of a source, uses a generic type or const parameter: ex: `where MyProvider: nject::Provider<'prov, T>` for a generic request (`nject::Iterable<'prov, T>` to iterate), or `where Self: nject::Provider<'prov, Dep>` in a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins: the bound moves the check to the caller, where the types are known. Generic code needs no bound otherwise, ex: requesting `Facade` from the `Provider<'a, T>` above, whose source is a `&'a dyn Greeter`.
+1. A provider with sources (`#[provide]`s or imports) chooses between them once their generic parameters are known. In code generic over a type that the requested type or a source uses, request it with a bound, which is checked where the types are known: ex: a method of `Provider<T>(#[provide] T)` requesting `Facade<'prov, T>` from `&'prov self` needs `where Self: nject::Provider<'prov, Facade<'prov, T>>` (`nject::Iterable` to iterate). The same goes for a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). Requests with known types (ex: in `main` above) need no bound.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
@@ -233,9 +233,8 @@ fn main() {
     let _facade = Provider.provide::<Facade>();
 }
 ```
-Factory inputs can elide the provider borrow, including in a path (ex: `|config: &Config|` or `|wrapper: Wrapper|` for `Wrapper<'a>`).
 
-### Use modules to export internal shared dependencies
+### Use modules to export their fields
 ```rust
 use nject::{init, injectable, provider};
 
@@ -294,11 +293,11 @@ fn main() {
     let _facade = provider.provide::<sub::Facade>();
 }
 ```
-Field exports can be any type, including types of other crates and generic parameters. Like [struct exports](#use-modules-to-export-public-dependencies), they are provided and iterated, and can name private types: a type only needs to be visible where the module declares its export, not where the provider imports the module.
+Field exports can be any type, including types of other crates and generic parameters. Like [struct exports](#use-modules-to-export-dependencies), they are provided and iterated, and can name private types: a type only needs to be visible where the module declares its export, not where the provider imports the module.
 #### Limitations
 1. A provider imports each module once, including in its scopes. Importing a module again fails to compile, even through an alias, a re-export or generic args (ex: `App<M, M>` for `struct App<A, B>(#[import] A, #[import] B)`).
 
-### Use modules to export public dependencies
+### Use modules to export dependencies
 ```rust
 use nject::{init, injectable, provider};
 
@@ -370,7 +369,7 @@ mod sub {
 
     #[injectable]
     #[module]
-    // Generic parameters can be used in public exports.
+    // Generic parameters can be used in struct exports.
     #[export(Vec<T>, |x: T| vec![x; self.repeat.0])]
     pub struct Module<T: Clone> {
         // Field exports don't need to use the generic parameters. When the module is
@@ -393,7 +392,7 @@ fn main() {
 }
 ```
 
-### Use modules to export multiple implementations for a public type
+### Use modules to export multiple implementations of a type
 ```rust
 use nject::{init, injectable, provider};
 
@@ -534,29 +533,7 @@ fn main() {
     assert_eq!(borrowing.provide::<u16>(), 5432);
 }
 ```
-Listed module types can use the enclosing function's type and const parameters. When selection must be checked at the call site, bound the intermediate provider with `WithModules<&'p M<T>>` (or `with_modules!('p, M1<T>, M2, ...)` for several modules):
-
-```rust
-use nject::{init, injectable, module, Provider, with_modules};
-
-#[injectable]
-#[module]
-#[export(T, T::default())]
-#[export(u8, 42)]
-struct M<T: Default>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
-
-fn value<T: Default>() -> T
-where
-    for<'p> with_modules!('p, M<T>): Provider<'p, T>,
-{
-    init!(M<T>)
-}
-
-assert_eq!(value::<u8>(), 42); // The last export wins when T is u8.
-assert_eq!(value::<u16>(), 0);
-```
 #### Limitations
-1. A bound for every provider borrow (`for<'p>` above) can require the module's type arguments to be `'static` on current Rust. Borrowing a local module in a concrete `init!` block doesn't require it to be `'static`.
 1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
 
 ### Use scopes to scope dependencies
