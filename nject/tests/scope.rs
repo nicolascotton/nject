@@ -22,7 +22,9 @@ fn scoped_import_honors_its_explicit_provides() {
     let scope = Root.scope(M(41));
     assert_eq!(Root.provide::<u8>(), 1);
     assert_eq!(scope.provide::<u8>(), 42);
-    assert_eq!(scope.iter::<u8>().collect::<Vec<_>>(), [41]);
+    // The module's export, then the provider's `#[provide]`, then the scope's.
+    assert_eq!(scope.iter::<u8>().collect::<Vec<_>>(), [41, 1, 42]);
+    assert_eq!(Root.iter::<u8>().collect::<Vec<_>>(), [1]);
 }
 
 #[test]

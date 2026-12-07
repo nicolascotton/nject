@@ -187,7 +187,8 @@ pub trait ImportedOnce<M> {}
 
 impl<M> ImportedOnce<M> for Bool<false> {}
 
-/// In-order iteration over a module's exports (`C = (&M, &P)`) or a provider's imports (`C = &P`).
+/// In-order iteration over a module's exports (`C = (&M, &P)`) or a provider's imports and
+/// `#[provide]`s (`C = &P`).
 #[doc(hidden)]
 pub trait IterateTree<T, C> {
     /// Number of matching values.
@@ -254,6 +255,41 @@ impl<'prov, M, const N: usize, P, T> IterateIf<'prov, M, N, P, T> for Bool<false
     }
 }
 
+/// A provider's `#[provide]` of type `V`, iterated with the exports of its modules.
+impl<'prov, T, P, V, const N: usize> IterateTree<T, &'prov P> for Leaf<V, N>
+where
+    Bool<{ gca!(SAME::<T, V>) }>: ProvideIf<'prov, N, P, T>,
+{
+    const COUNT: usize = same::<T, V>() as usize;
+
+    #[inline]
+    fn nth(provider: &'prov P, _: usize) -> Option<T> {
+        <Bool<{ gca!(SAME::<T, V>) }> as ProvideIf<'prov, N, P, T>>::get(provider)
+    }
+}
+
+/// Only matching `#[provide]`s require a factory for the requested output type and lifetimes.
+#[doc(hidden)]
+pub trait ProvideIf<'prov, const N: usize, P, T> {
+    fn get(provider: &'prov P) -> Option<T>;
+}
+
+impl<'prov, P: ProvideAt<'prov, T, At<N>>, const N: usize, T> ProvideIf<'prov, N, P, T>
+    for Bool<true>
+{
+    #[inline]
+    fn get(provider: &'prov P) -> Option<T> {
+        Some(provider.provide_at())
+    }
+}
+
+impl<'prov, const N: usize, P, T> ProvideIf<'prov, N, P, T> for Bool<false> {
+    #[inline]
+    fn get(_: &'prov P) -> Option<T> {
+        None
+    }
+}
+
 /// A module's exports of `T`. Its private tree is used only in its generated impl.
 #[doc(hidden)]
 pub trait IterateModule<'prov, T, P> {
@@ -276,12 +312,12 @@ where
     }
 }
 
-/// At least one imported module must export the requested type.
+/// At least one `#[provide]` or imported module must give the requested type.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{P}` cannot iterate over `{T}`",
-    label = "no module imported by `{P}` exports `{T}`",
-    note = "iteration covers the types exported (`#[export]`) by the modules imported by `{P}`"
+    label = "`{T}` is not given by a `#[provide]` of `{P}` or exported by the modules it imports",
+    note = "iteration covers the types given by the `#[provide]` attributes of `{P}` and exported (`#[export]`) by the modules it imports"
 )]
 pub trait Exported<P, T> {}
 
@@ -298,13 +334,14 @@ impl<T, C, E: ExportTree<T, C>> HasExport<T, C> for E {
     type Found = Bool<{ gca!(ANY::<T, C, E>) }>;
 }
 
-/// Iteration over the provider's module tree, with a compile error for missing exports.
+/// Iteration over the provider's sources (its imports, then its `#[provide]`s), with a compile
+/// error when none gives the type.
 #[doc(hidden)]
 pub trait IterateSources<'prov, P, T> {
-    /// Total number of matching exports.
+    /// Total number of matching sources.
     const LEN: usize;
-    /// Constructs the export at `index`.
-    fn nth_export(provider: &'prov P, index: usize) -> Option<T>;
+    /// Constructs the value at `index`.
+    fn nth_value(provider: &'prov P, index: usize) -> Option<T>;
 }
 
 impl<'prov, P: 'prov, T, E> IterateSources<'prov, P, T> for E
@@ -315,7 +352,7 @@ where
     const LEN: usize = E::COUNT;
 
     #[inline]
-    fn nth_export(provider: &'prov P, index: usize) -> Option<T> {
+    fn nth_value(provider: &'prov P, index: usize) -> Option<T> {
         E::nth(provider, index)
     }
 }

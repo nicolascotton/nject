@@ -165,8 +165,11 @@ fn gen_methods(
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
-            /// Iterates over the values of the requested type exported by the imported modules, in import order,
-            /// then in the order each module writes them.
+            /// Iterates over the values of the requested type exported by the imported modules, in
+            /// import order and in the order each module writes them, then over those given by the
+            /// `#[provide]` attributes, in the order they are written. In a scope, the scope's modules
+            /// and `#[provide]`s come after its provider's. The last value is the one `provide`
+            /// returns.
             ///
             /// The provider implements `nject::Iterable` for each type it iterates over: generic
             /// code can require them in bounds.
@@ -462,34 +465,40 @@ fn gen_sources(
     // used. Concrete imports are checked where they're declared (see `distinct_imports_check`).
     let distinct_bound = (modules.len() > 1 && modules.iter().any(|m| m.is_generic))
         .then(|| quote! { #modules_tree: ::nject::__private::DistinctImports, });
-    // Only providers with imports implement `Iterable`. Putting the import tree in bounds (never
-    // associated types) keeps private modules private.
-    let iterable = (!modules.is_empty()).then(|| {
-        quote! {
-            #[doc(hidden)]
-            impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov, #requested> for #provider_type
-                where
-                    Self: 'prov,
-                    #modules_tree: ::nject::__private::IterateSources<'prov, Self, #requested>,
-                    #distinct_bound
-                    #where_predicates
-            {
-                type Iter = ::nject::Iter<'prov, Self, #requested>;
+    // Iteration covers the sources in selection order, imports then `#[provide]`s: the last
+    // value is the provided one. Putting the source tree in bounds (never associated types)
+    // keeps private modules and types private. With only imports or only `#[provide]`s, that tree
+    // is iterated alone: in a `Node` with an empty tree, rustc would report a missing dependency
+    // of a single source as a missing source (see `nject::Iterable`).
+    let iterated = match (modules.is_empty(), entries.is_empty()) {
+        (false, true) => modules_tree.clone(),
+        (true, false) => provides_tree.clone(),
+        _ => sources.clone(),
+    };
+    let iterable = quote! {
+        #[doc(hidden)]
+        impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov, #requested> for #provider_type
+            where
+                Self: 'prov,
+                #iterated: ::nject::__private::IterateSources<'prov, Self, #requested>,
+                #distinct_bound
+                #where_predicates
+        {
+            type Iter = ::nject::Iter<'prov, Self, #requested>;
 
-                #[inline]
-                fn iter(&'prov self) -> Self::Iter {
-                    ::nject::Iter::new(self)
-                }
+            #[inline]
+            fn iter(&'prov self) -> Self::Iter {
+                ::nject::Iter::new(self)
+            }
 
-                const LEN: usize = <#modules_tree as ::nject::__private::IterateSources<'prov, Self, #requested>>::LEN;
+            const LEN: usize = <#iterated as ::nject::__private::IterateSources<'prov, Self, #requested>>::LEN;
 
-                #[inline]
-                fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                    <#modules_tree as ::nject::__private::IterateSources<'prov, Self, #requested>>::nth_export(self, index)
-                }
+            #[inline]
+            fn nth_value(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <#iterated as ::nject::__private::IterateSources<'prov, Self, #requested>>::nth_value(self, index)
             }
         }
-    });
+    };
     quote! {
         #fallback
         #(#module_impls)*

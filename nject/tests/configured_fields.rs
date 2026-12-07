@@ -80,5 +80,6 @@ fn mutually_exclusive_tuple_fields_keep_their_actual_indices_and_precedence() {
     let s = p.scope(0);
     assert_eq!(p.provide::<u8>(), 2);
     assert_eq!(s.provide::<u8>(), 2);
-    assert_eq!(s.iter::<u8>().collect::<Vec<_>>(), [1]);
+    assert_eq!(p.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(s.iter::<u8>().collect::<Vec<_>>(), [1, 2]);
 }

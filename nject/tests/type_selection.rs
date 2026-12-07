@@ -593,7 +593,7 @@ fn provide_attr_should_win_over_an_export_of_the_same_type() {
     let iterated = provider.iter::<u8>().collect::<Vec<_>>();
     // Then
     assert_eq!(provided, 2);
-    assert_eq!(iterated, vec![1]);
+    assert_eq!(iterated, vec![1, 2]);
 }
 
 #[test]

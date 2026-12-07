@@ -2,14 +2,14 @@ error[E0277]: `Provider` cannot iterate over `u8`
  --> tests/ui/missing_iterable_export.rs:7:29
   |
 7 |     let _ = Provider.iter::<u8>().count();
-  |                             ^^ no module imported by `Provider` exports `u8`
+  |                             ^^ `u8` is not given by a `#[provide]` of `Provider` or exported by the modules it imports, or one of its sources misses a dependency
   |
 help: the trait `Iterable<'_, u8>` is not implemented for `Provider`
  --> tests/ui/missing_iterable_export.rs:4:1
   |
 4 | struct Provider;
   | ^^^^^^^^^^^^^^^
-  = note: iteration covers the types exported (`#[export]`) by the modules imported by `Provider`
+  = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported (`#[export]`) by the modules it imports, created with their dependencies
 help: the trait `Iterable<'p, T>` is implemented for `WithModules<S>`
  --> src/init_context.rs
   |

@@ -238,7 +238,7 @@ impl<'p, T, S: Valid + IterateSources<'p, Self, T> + 'p> Iterable<'p, T> for Wit
     }
     const LEN: usize = S::LEN;
     #[inline]
-    fn nth_export(&'p self, index: usize) -> Option<T> {
-        S::nth_export(self, index)
+    fn nth_value(&'p self, index: usize) -> Option<T> {
+        S::nth_value(self, index)
     }
 }
