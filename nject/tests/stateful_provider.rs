@@ -216,6 +216,19 @@ fn provide_factories_borrowing_params_of_a_generic_provider_should_get_values_fr
 }
 
 #[test]
+fn provide_factory_taking_self_should_get_the_provider() {
+    // Given
+    #[provider]
+    #[provide(&'prov Self, self)]
+    #[provide(u32, |provider: &Self| provider.0 + 1)]
+    struct Provider(u32);
+    // When
+    let value = Provider(7).provide::<u32>();
+    // Then
+    assert_eq!(value, 8);
+}
+
+#[test]
 fn generic_provider_with_type_param_named_value_should_provide_and_iterate() {
     use core::marker::PhantomData;
     use nject::module;
