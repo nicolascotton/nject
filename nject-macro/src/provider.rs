@@ -168,8 +168,8 @@ fn gen_methods(
             /// Iterates over the values of the requested type exported by the imported modules, in
             /// import order and in the order each module writes them, then over those given by the
             /// `#[provide]` attributes, in the order they are written. In a scope, the scope's modules
-            /// and `#[provide]`s come after its provider's. The last value is the one `provide`
-            /// returns.
+            /// come after its provider's modules, and its fields and `#[provide]`s after its
+            /// provider's `#[provide]`s. The last value is the one `provide` returns.
             ///
             /// The provider implements `nject::Iterable` for each type it iterates over: generic
             /// code can require them in bounds.
@@ -981,13 +981,20 @@ fn gen_scope_output(
             }
         }
     }
-    crate::core::validate_attrs::<FieldFactoryExpr>(
-        scope_fields
-            .iter()
-            .flat_map(|f| &f.attrs)
-            .filter(|a| a.path().is_ident("provide") && !matches!(a.meta, syn::Meta::Path(_))),
-        "provide",
-    )?;
+    // The `#[provide]`s of the scope fields are generated with the provider's. An invalid one is
+    // reported and skipped: the provider and its scopes are still generated, so their uses don't
+    // add misleading errors.
+    let provide_errors = scope_fields
+        .iter()
+        .flat_map(|f| &f.attrs)
+        .filter(|a| a.path().is_ident("provide") && !matches!(a.meta, syn::Meta::Path(_)))
+        .filter_map(|a| crate::core::validate_attrs::<FieldFactoryExpr>([a], "provide").err())
+        .map(|e| e.to_compile_error())
+        .collect::<Vec<_>>();
+    let is_valid_provide = |a: &syn::Attribute| {
+        a.path().is_ident("provide")
+            && (matches!(a.meta, syn::Meta::Path(_)) || a.parse_args::<FieldFactoryExpr>().is_ok())
+    };
     let grouped_fields = group_by(scope_fields.iter(), |k| {
         k.ident.as_ref().map(|i| i.unraw().to_string())
     });
@@ -1056,18 +1063,18 @@ fn gen_scope_output(
         // The scope's own fields, after its provider's `#[provide]`s: they win. Imported modules
         // are not implicitly provided, matching root providers (and avoiding conflicts with
         // `#[export(&'prov Self, ...)]`). Other fields give their reference, and what their own
-        // `#[provide]`s give.
+        // `#[provide]`s give. A bare `#[provide]` gives the reference, rather than giving it
+        // twice.
         let scope_fields_without_names = scope_fields.iter().map(|f| Field { ident: None, ..(*f).clone() }).collect::<Vec<_>>();
         let scope_fields_without_names = scope_fields_without_names.iter().collect::<Vec<_>>();
         let provide_attr: syn::Attribute = syn::parse_quote! { #[provide] };
         let scope_provide_indexes = scope_fields_without_names.iter().enumerate()
             .map(|(i, f)| {
-                let mut attrs = Vec::new();
-                if !f.attrs.iter().any(|a| a.path().is_ident("import")) {
-                    attrs.push(&provide_attr);
-                }
-                attrs.extend(f.attrs.iter().filter(|a| a.path().is_ident("provide")));
-                (i, attrs)
+                let provides = f.attrs.iter().filter(|a| is_valid_provide(a)).collect::<Vec<_>>();
+                let is_import = f.attrs.iter().any(|a| a.path().is_ident("import"));
+                let has_bare_provide = provides.iter().any(|a| matches!(a.meta, syn::Meta::Path(_)));
+                let implicit = (!is_import && !has_bare_provide).then_some(&provide_attr);
+                (i, implicit.into_iter().chain(provides).collect::<Vec<_>>())
             })
             .collect::<Vec<_>>();
         provide_entries.extend(provide_entries_on_fields(&quote! {}, &scope_fields_without_names, &scope_provide_indexes));
@@ -1164,7 +1171,7 @@ fn gen_scope_output(
             #self_injectable
         })
     }).collect::<syn::Result<Vec<_>>>()?;
-    Ok(quote! {#(#scope_outputs)*})
+    Ok(quote! {#(#scope_outputs)* #(#provide_errors)*})
 }
 
 // Converts a snake case string to a pascal case string
