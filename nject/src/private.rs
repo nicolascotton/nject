@@ -2,6 +2,7 @@
 //! They are not part of the public API: they can change in any release.
 
 use crate::Provider;
+pub use crate::init_context::WithModules;
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
     ImportsDisjoint, IterateModule, IterateSources, IterateTree, Leaf, ModuleExports, ModuleKey,

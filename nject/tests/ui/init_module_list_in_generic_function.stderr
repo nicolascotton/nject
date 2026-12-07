@@ -1,0 +1,11 @@
+error[E0283]: type annotations needed: cannot satisfy `M<T>: nject::__private::ModuleProvide<'_, u8, nject::__private::WithModules<&M<T>>>`
+  --> tests/ui/init_module_list_in_generic_function.rs:11:5
+   |
+11 |     init!(M<T>)
+   |     ^^^^^^^^^^^
+   |
+   = note: cannot satisfy `M<T>: nject::__private::ModuleProvide<'_, u8, nject::__private::WithModules<&M<T>>>`
+   = note: required for `nject::__private::WithModules<&M<T>>` to implement `nject::init_context::InitAt<'_, u8, nject::__private::At<2>>`
+   = note: required for `nject::__private::WithModules<&M<T>>` to implement `Provider<'_, u8>`
+   = note: required for `nject::__private::WithModules<&M<T>>` to implement `nject::__private::InitProvider<'_, u8>`
+   = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)

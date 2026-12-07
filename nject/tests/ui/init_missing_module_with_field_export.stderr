@@ -1,24 +1,24 @@
-error[E0277]: `&Config` cannot be provided by `WithModules<()>`
+error[E0277]: `&Config` cannot be provided by `nject::__private::WithModules<()>`
   --> tests/ui/init_missing_module_with_field_export.rs:31:31
    |
 31 |     let _provider: Provider = init!();
-   |                               ^^^^^^^ `&Config` is not provided by `WithModules<()>`
+   |                               ^^^^^^^ `&Config` is not provided by `nject::__private::WithModules<()>`
    |
-   = note: `WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the trait `Injectable<'_, WithModules<()>>` is not implemented for `&Config`
+   = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Injectable<'_, nject::__private::WithModules<()>>` is not implemented for `&Config`
       but it is implemented for `Config`
   --> tests/ui/init_missing_module_with_field_export.rs:3:1
    |
  3 | #[injectable]
    | ^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Config`, found `&Config`
-   = note: required for `WithModules<()>` to implement `nject::Provider<'_, &Config>`
-note: required for `PoolModule` to implement `Injectable<'_, WithModules<()>>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, &Config>`
+note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_missing_module_with_field_export.rs:17:1
    |
 17 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, WithModules<()>>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, nject::__private::WithModules<()>>`
    = note: 3 redundant requirements hidden
-   = note: required for `WithModules<()>` to implement `nject::Provider<'_, Provider>`
-   = note: required for `WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, Provider>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
    = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -378,36 +378,13 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 ///
-/// # Generic code
+/// # Limitations
 ///
-/// Listed modules can use the type and const parameters of the enclosing function. When creating
-/// a value from them depends on these parameters, bound the intermediate provider of `init!` for
-/// the value: `nject::WithModules<&'p M<T>>` for one module, or
-/// `nject::with_modules!('p, M1<T>, M2, ...)` for several modules.
-///
-/// ```rust
-/// use nject::{Provider, init, injectable, module, with_modules};
-///
-/// #[injectable]
-/// #[module]
-/// #[export(T, T::default())]
-/// #[export(u8, 42)]
-/// struct M<T: Default>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
-///
-/// fn value<T: Default>() -> T
-/// where
-///     for<'p> with_modules!('p, M<T>): Provider<'p, T>,
-/// {
-///     init!(M<T>)
-/// }
-///
-/// assert_eq!(value::<u8>(), 42); // The last export wins when T is u8.
-/// assert_eq!(value::<u16>(), 0);
-/// ```
-///
-/// A bound for every provider borrow (`for<'p>` above) can require the type arguments of the
-/// modules to be `'static` on current Rust. Borrowing a local module in a concrete `init!` block
-/// doesn't require it to be `'static`.
+/// `init!` is meant to be called with specified types. In a generic function, the listed modules,
+/// and the value created from them, can't use its generic parameters (ex: `init!(M<T>)`): `init!`
+/// chooses between the exports of the modules by comparing types, which must be known. Otherwise,
+/// compilation fails with "type annotations needed". Without a list, `init!()` doesn't choose
+/// between exports: the value it creates, and the modules it imports, can use generic parameters.
 #[proc_macro]
 pub fn init(item: TokenStream) -> TokenStream {
     handle_init(item).unwrap_or_else(|e| e.to_compile_error().into())

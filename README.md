@@ -535,6 +535,7 @@ fn main() {
 ```
 #### Limitations
 1. The listed modules are only used to create the modules after them and the provider: the provider creates its own instance of each module it imports.
+1. `init!` is meant to be called with specified types. In a generic function, the listed modules, and the value created from them, can't use its generic parameters (ex: `init!(M<T>)`): `init!` chooses between the exports of the modules by comparing types, which must be known. Otherwise, compilation fails with "type annotations needed". Without a list, `init!()` doesn't choose between exports: the value it creates, and the modules it imports, can use generic parameters.
 
 ### Use scopes to scope dependencies
 ```rust

@@ -1,11 +1,11 @@
-error[E0277]: `u16` cannot be provided by `WithModules<()>`
+error[E0277]: `u16` cannot be provided by `nject::__private::WithModules<()>`
   --> tests/ui/init_missing_module.rs:26:31
    |
 26 |     let _provider: Provider = init!();
-   |                               ^^^^^^^ `u16` is not provided by `WithModules<()>`
+   |                               ^^^^^^^ `u16` is not provided by `nject::__private::WithModules<()>`
    |
-   = help: the trait `Injectable<'_, WithModules<()>>` is not implemented for `u16`
-   = note: `WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = help: the trait `Injectable<'_, nject::__private::WithModules<()>>` is not implemented for `u16`
+   = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
 help: the following other types implement trait `Injectable<'prov, Provider>`
   --> tests/ui/init_missing_module.rs:3:1
    |
@@ -22,13 +22,13 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
    |
    | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-   = note: required for `WithModules<()>` to implement `nject::Provider<'_, u16>`
-note: required for `PoolModule` to implement `Injectable<'_, WithModules<()>>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, u16>`
+note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_missing_module.rs:12:1
    |
 12 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, WithModules<()>>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, nject::__private::WithModules<()>>`
    = note: 3 redundant requirements hidden
-   = note: required for `WithModules<()>` to implement `nject::Provider<'_, Provider>`
-   = note: required for `WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, Provider>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
    = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

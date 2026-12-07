@@ -10,12 +10,11 @@ use crate::type_selection::{
 use crate::{Injectable, Iter, Iterable, Provider};
 use core::marker::gca;
 
-/// Intermediate provider of `init!`. Generic code can use this type (or [`with_modules!`](crate::with_modules))
-/// in a [`Provider`] bound when selection depends on a generic argument.
+/// Intermediate provider of `init!`, creating each listed module, then the value, from the exports
+/// of the modules listed before it.
 ///
 /// `S` is `()` for no modules, `&'p M` for one module, `(&'p M1, &'p M2)` for two modules,
-/// or a bottom-up balanced pair tree of module references for three or more modules. Prefer
-/// [`with_modules!`](crate::with_modules) when bounding three or more modules.
+/// or a bottom-up balanced pair tree of module references for three or more modules.
 pub struct WithModules<S>(S);
 
 impl<S> WithModules<S> {

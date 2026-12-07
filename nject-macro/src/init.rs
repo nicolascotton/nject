@@ -183,7 +183,7 @@ fn gen_chain(
     block: bool,
 ) -> syn::Result<(Vec<TokenStream2>, TokenStream2)> {
     let mut let_bindings = Vec::new();
-    let mut last_ref = quote! { &::nject::WithModules::EMPTY };
+    let mut last_ref = quote! { &::nject::__private::WithModules::EMPTY };
     let mut previous_fields = Vec::new();
 
     for (i, written) in modules.iter().enumerate() {
@@ -195,7 +195,7 @@ fn gen_chain(
         let tree = pair_tree(&previous_fields);
         let_bindings.push(quote! {
             let #module: #ty = ::nject::__private::InitProvider::init(#last_ref);
-            let #var_ident = ::nject::WithModules::new(#tree);
+            let #var_ident = ::nject::__private::WithModules::new(#tree);
         });
         last_ref = quote! { &#var_ident };
     }
@@ -203,7 +203,7 @@ fn gen_chain(
     Ok((let_bindings, last_ref))
 }
 
-/// Bottom-up balanced pair tree, matching `nject::with_modules!`.
+/// Bottom-up balanced pair tree of the modules, in the shape of `nject::__private::WithModules`.
 fn pair_tree(fields: &[TokenStream2]) -> TokenStream2 {
     if fields.is_empty() {
         return quote!(());

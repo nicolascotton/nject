@@ -14,79 +14,12 @@
 
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
-mod init_context;
-mod type_selection;
-pub use init_context::WithModules;
 /// For internal purposes only. Not part of the public API: its items can change in any release.
 #[doc(hidden)]
 #[path = "private.rs"]
 pub mod __private;
-
-/// The intermediate provider type of [`init!`] for a list of modules, for `where` bounds in
-/// generic code.
-///
-/// Using this macro insulates generic bounds from the internal tree shape inside
-/// [`WithModules`], especially when listing three or more modules.
-/// ```rust
-/// use nject::{Provider, init, injectable, module, with_modules};
-///
-/// #[injectable]
-/// #[module]
-/// #[export(u8, 1)]
-/// struct M1<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
-///
-/// #[injectable]
-/// #[module]
-/// #[export(u16, 2)]
-/// struct M2;
-///
-/// #[injectable]
-/// #[module]
-/// #[export(u32, 3)]
-/// struct M3;
-///
-/// #[injectable]
-/// struct Out(u8, u16, u32);
-///
-/// fn build<T>() -> Out
-/// where
-///     for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
-///     for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
-///     for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, Out>,
-/// {
-///     init!(M1<T>, M2, M3)
-/// }
-///
-/// let out = build::<String>();
-/// assert_eq!((out.0, out.1, out.2), (1, 2, 3));
-/// ```
-#[macro_export]
-macro_rules! with_modules {
-    ($lt:lifetime $(,)?) => {
-        $crate::WithModules<()>
-    };
-    ($lt:lifetime, $($m:ty),+ $(,)?) => {
-        $crate::WithModules<$crate::with_modules!(@fold [$($crate::with_modules!(@ref $lt, $m)),+])>
-    };
-    (@ref $lt:lifetime, $m:ty) => {
-        &$lt $m
-    };
-    (@fold [$one:ty]) => {
-        $one
-    };
-    (@fold [$($items:ty),+]) => {
-        $crate::with_modules!(@pair [] [$($items),+])
-    };
-    (@pair [$($acc:ty),*] [$a:ty, $b:ty $(, $rest:ty)*]) => {
-        $crate::with_modules!(@pair [$($acc,)* ($a, $b)] [$($rest),*])
-    };
-    (@pair [$($acc:ty),*] [$last:ty]) => {
-        $crate::with_modules!(@fold [$($acc,)* $last])
-    };
-    (@pair [$($acc:ty),*] []) => {
-        $crate::with_modules!(@fold [$($acc),*])
-    };
-}
+mod init_context;
+mod type_selection;
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
