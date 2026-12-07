@@ -231,7 +231,6 @@ fn main() {
     let _facade = Provider.provide::<Facade>();
 }
 ```
-Factory inputs can elide the provider borrow, including in a path (ex: `|config: &Config|`, or `|wrapper: Wrapper|` for `Wrapper<'a>`).
 ### Use modules to export internal shared dependencies
 ```rust
 use nject::{init, injectable, provider};
