@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, ensure_unreserved_lifetimes, error, fresh_ident, provided_type,
-    with_lint_attrs,
+    DeriveInput, FactoryExpr, ensure_unreserved_lifetimes, error, fresh_ident, input_param_bounds,
+    provided_type, with_lint_attrs,
 };
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
@@ -45,6 +45,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         .iter()
         .map(|x| provided_type(&x.ty))
         .collect::<Vec<_>>();
+    let input_bounds = input_param_bounds(&generic_params, attributes.1.iter().map(|x| &*x.ty));
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
             let predicates = &w.predicates;
@@ -66,6 +67,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
+                #input_bounds
                 #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
         {
             #[inline]
