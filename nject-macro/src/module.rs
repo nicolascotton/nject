@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, elide_to_prov, error, fresh_ident, member,
-    provided_type, shorten_shared_ref, with_lint_attrs,
+    DeriveInput, FieldFactoryExpr, TypedFactory, elide_to_prov, error, fresh_ident,
+    input_param_bounds, member, provided_type, shorten_shared_ref, with_lint_attrs,
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
@@ -69,6 +69,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             Export {
                 ty: elide_to_prov(&export.ty),
                 bounds: inputs.iter().map(|i| provided_type(&i.ty)).collect(),
+                input_bounds: input_param_bounds(&generic_params, inputs.iter().map(|i| &*i.ty)),
                 body: quote! {
                     #(let #inputs = provider.provide();)*
                     #value
@@ -83,6 +84,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         exports.push(Export {
             ty: syn::parse2(ty)?,
             bounds: Vec::new(),
+            input_bounds: TokenStream2::new(),
             body,
         });
     }
@@ -99,7 +101,12 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     );
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
-        let Export { ty, bounds, body } = export;
+        let Export {
+            ty,
+            bounds,
+            input_bounds,
+            body,
+        } = export;
         let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
         // A shared reference may be shortened to the caller's lifetime. Keep the written
         // type on the value: in particular an export declared `'static` must really be static.
@@ -108,7 +115,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote! {
             impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                 where
-                    #outlives #provider_param: #(::nject::Provider<'prov, #bounds>)+*, #where_predicates
+                    #outlives #input_bounds #provider_param: #(::nject::Provider<'prov, #bounds>)+*, #where_predicates
             {
                 #[inline]
                 fn inject(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -163,6 +170,8 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 struct Export {
     ty: Type,
     bounds: Vec<TokenStream2>,
+    /// The bounds making the types in `bounds` valid (see `input_param_bounds`).
+    input_bounds: TokenStream2,
     body: TokenStream2,
 }
 

@@ -621,6 +621,24 @@ fn provide_on_struct_with_factory_should_resolve_inputs_with_the_scope() {
     assert_eq!(scope_value, "user:request");
 }
 
+#[test]
+fn provide_on_struct_with_factory_borrowing_a_param_of_a_generic_root_should_work_in_scopes() {
+    // Given
+    struct Wrapper<T>(T);
+
+    #[provider]
+    #[provide(String, |wrapper: &Wrapper<T>| format!("{}:{}", wrapper.0, self.1))]
+    #[scope(#[arg] &'scope str)]
+    struct Root<T: std::fmt::Display>(#[provide] Wrapper<T>, &'static str);
+
+    let root = Root(Wrapper(7), "user");
+    let scope = root.scope("request");
+    // When
+    let values = (root.provide::<String>(), scope.provide::<String>());
+    // Then
+    assert_eq!(values, ("7:user".to_owned(), "7:user".to_owned()));
+}
+
 mod describe {
     pub fn value(value: i32) -> String {
         format!("value {value}")

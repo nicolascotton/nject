@@ -227,6 +227,35 @@ fn provide_enum_with_inject_attr_should_provide_the_injected_value() {
 }
 
 #[test]
+fn inject_factories_borrowing_params_of_a_generic_injectable_should_get_values_from_the_provider() {
+    // Given
+    use std::marker::PhantomData;
+    struct Wrapper<T>(T);
+    struct Holder<'a>(&'a u8);
+    #[injectable]
+    struct Field<T: Copy>(
+        #[inject(|wrapper: &Wrapper<T>| wrapper.0)] T,
+        #[inject(PhantomData)] PhantomData<T>,
+    );
+    #[inject(|wrapper: &Wrapper<T>| Self(wrapper.0))]
+    struct Struct<T: Copy>(T);
+    #[inject(|holder: &Holder<'a>| Self(holder.0))]
+    struct Borrowed<'a>(&'a u8);
+    #[provider]
+    struct Provider<'a>(#[provide] Wrapper<u16>, #[provide] Holder<'a>);
+    let byte = 3;
+    let provider = Provider(Wrapper(7), Holder(&byte));
+    // When
+    let values = (
+        provider.provide::<Field<u16>>().0,
+        provider.provide::<Struct<u16>>().0,
+        *provider.provide::<Borrowed>().0,
+    );
+    // Then
+    assert_eq!(values, (7, 7, 3));
+}
+
+#[test]
 fn inject_factories_with_elided_lifetimes_should_get_values_from_the_provider() {
     // Given
     #[derive(Debug, PartialEq)]
