@@ -188,7 +188,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. A provider with sources (`#[provide]`s or imports) chooses between them once their generic parameters are known. In code generic over a type that the requested type or a source uses, request it with a bound, which is checked where the types are known: ex: a method of `Provider<T>(#[provide] T)` requesting `Facade<'prov, T>` from `&'prov self` needs `where Self: nject::Provider<'prov, Facade<'prov, T>>` (`nject::Iterable` to iterate). The same goes for a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). Requests with known types (ex: in `main` above) need no bound.
+1. A provider with sources (`#[provide]`s or imports) is meant to be requested with specified types: it chooses between its sources by comparing types, which must be known. In generic code, a request needs a bound when its type, or the type of a source, uses a generic parameter. The bound is checked where the types are known: ex: a method of `Provider<T>(#[provide] T)` requesting `Facade<'prov, T>` from `&'prov self` needs `where Self: nject::Provider<'prov, Facade<'prov, T>>` (`nject::Iterable` to iterate). The same goes for a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). Without the bound, compilation fails.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
