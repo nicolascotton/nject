@@ -207,8 +207,19 @@ where
     }
 }
 
-/// Iterate over all the values of a type exported by the modules imported by a provider
-/// (`#[export(...)]` on the module struct), in import order.
+/// For internal purposes only. Should not be used.
+/// Creates the value of the `N`-th `#[provide]` of a provider. The provider implements
+/// [`Provider`] for the last source of each type, and iterates over all of them (see
+/// [`Iterable`]).
+#[doc(hidden)]
+pub trait ProvideAt<'prov, const N: usize, Value> {
+    fn provide_at(&'prov self) -> Value;
+}
+
+/// Iterate over all the values of a type given to a provider: those exported by the modules it
+/// imports (`#[export(...)]` on the module struct), in import order, then those given by its
+/// `#[provide]` attributes, in the order they are written. The last value is the one the provider
+/// provides.
 /// Providers expose it through their `iter` method; use the trait to write code generic over providers.
 /// ```rust
 /// use nject::{Iterable, init, injectable, module, provider};
@@ -225,6 +236,7 @@ where
 ///
 /// #[injectable]
 /// #[provider]
+/// #[provide(u8, 3)]
 /// struct Provider(#[import] One, #[import] Two);
 ///
 /// fn sum<'prov>(provider: &'prov impl Iterable<'prov, u8>) -> u8 {
@@ -238,27 +250,29 @@ where
 /// }
 ///
 /// let provider: Provider = init!();
-/// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2]);
+/// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2, 3]);
+/// assert_eq!(provider.provide::<u8>(), 3);
 /// // Providers iterate with an [`Iter`]: it knows its length, and iterates from both ends.
-/// assert_eq!(provider.iter::<u8>().len(), 2);
-/// assert_eq!(provider.iter::<u8>().rev().collect::<Vec<_>>(), vec![2, 1]);
-/// assert_eq!(sum(&provider), 3);
-/// assert_eq!(sum_in_thread(&provider), 3);
+/// assert_eq!(provider.iter::<u8>().len(), 3);
+/// assert_eq!(provider.iter::<u8>().rev().collect::<Vec<_>>(), vec![3, 2, 1]);
+/// assert_eq!(sum(&provider), 6);
+/// assert_eq!(sum_in_thread(&provider), 6);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
-    label = "no module imported by `{Self}` exports `{T}`",
-    note = "iteration covers the types exported with `#[export(...)]` on the struct of the modules imported by `{Self}`"
+    label = "`{T}` is not given by a `#[provide]` of `{Self}` or exported by the modules it imports",
+    note = "iteration covers the types given by the `#[provide]` attributes of `{Self}` and exported with `#[export(...)]` on the struct of the modules it imports"
 )]
 pub trait Iterable<'prov, T> {
-    /// The iterator over the exported values. It is an [`Iter`] for providers.
+    /// The iterator over the values. It is an [`Iter`] for providers.
     type Iter: Iterator<Item = T>;
 
-    /// Iterates over the exported values of type `T`, in import order.
+    /// Iterates over the values of type `T`: the exports of the imported modules, in import
+    /// order, then the `#[provide]`s, in the order they are written.
     fn iter(&'prov self) -> Self::Iter;
 
     /// For internal purposes only. Should not be used.
-    /// The number of exported values of type `T`, for [`Iter`].
+    /// The number of values of type `T`, for [`Iter`].
     ///
     /// Only evaluated when used: a hand-written implementation iterated by the `iter` method of
     /// a provider fails to compile, rather than iterating over nothing.
@@ -268,18 +282,19 @@ pub trait Iterable<'prov, T> {
     );
 
     /// For internal purposes only. Should not be used.
-    /// Creates the exported value at `index`, or `None` from `LEN`, for [`Iter`].
+    /// Creates the value at `index`, or `None` from `LEN`, for [`Iter`].
     ///
-    /// Part of `Iterable` rather than of a separate trait so that errors about a missing export
+    /// Part of `Iterable` rather than of a separate trait so that errors about a missing source
     /// only mention `Iterable`. Never panics: iterating over unused values can be optimized out.
     #[doc(hidden)]
-    fn nth_export(&'prov self, index: usize) -> Option<T> {
+    fn nth_value(&'prov self, index: usize) -> Option<T> {
         let _ = index;
         None
     }
 }
 
-/// The iterator over the values of type `T` exported to a provider `P`, in import order.
+/// The iterator over the values of type `T` given to a provider `P`: the exports of its imported
+/// modules, then its `#[provide]`s (see [`Iterable`]).
 /// Created by [`Iterable::iter`] (or a provider's `iter` method).
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
@@ -321,7 +336,7 @@ where
             return None;
         }
         self.front += 1;
-        self.provider.nth_export(self.front - 1)
+        self.provider.nth_value(self.front - 1)
     }
 
     #[inline]
@@ -357,7 +372,7 @@ where
             return None;
         }
         self.back -= 1;
-        self.provider.nth_export(self.back)
+        self.provider.nth_value(self.back)
     }
 
     #[inline]
@@ -406,8 +421,9 @@ pub trait Export<'prov, const N: usize, Provider> {
 }
 
 /// For internal purposes only. Should not be used.
-/// Implemented only when `Self` and `Other` are the same type. Exports are merged by type name
-/// (paths are ignored), so exports with the same name must be the same type.
+/// Implemented only when `Self` and `Other` are the same type. Exports and `#[provide]`s written on
+/// different structs are merged by type name (paths are ignored), so those with the same name must
+/// be the same type.
 /// ```compile_fail,E0277
 /// use nject::{init, injectable, provider};
 ///
@@ -444,10 +460,10 @@ pub trait Export<'prov, const N: usize, Provider> {
 /// ```
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` and `{Other}` are different types exported with the same name",
-    label = "exports `{Self}`, a different type than `{Other}` with the same name",
-    note = "exports are merged by type name, ignoring paths (`crate::model::User` and `User` are merged), so exports with the same name must be the same type",
-    note = "give one of the types a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name"
+    message = "`{Self}` and `{Other}` are different types given with the same name",
+    label = "gives `{Self}`, a different type than `{Other}` with the same name",
+    note = "exports and `#[provide]`s written on different structs (modules, provider) are merged by type name, ignoring paths (`crate::model::User` and `User` are merged), so those with the same name must be the same type",
+    note = "give one of the types a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export or provide it with that name"
 )]
 pub trait SameExport<Other> {
     fn into_same(self) -> Other;

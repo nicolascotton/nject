@@ -355,7 +355,9 @@ fn main() {
 ```
 #### Limitations
 1. Public exported types must be at least as visible as the module struct. For instance, a module exporting a `pub(crate)` type must be declared `pub(crate)` (or less visible).
-1. A provider gets each type in a single way: a type exported on the struct can't also be `#[injectable]` or given by the provider's `#[provide]` attributes. Otherwise, compilation fails with conflicting implementations of `Provider`.
+1. When several sources give a type, the last one written wins: a provider uses its last `#[provide]` of the type, otherwise the last export of the type in the last module exporting it (in import order). Attributes on a struct are written before those on its fields. In a scope, the scope's modules come after its provider's, and the scope's fields and `#[provide]`s after its provider's `#[provide]`s, whatever the order of the attributes. Iteration returns every source of the type, in the same order: the exports of the imported modules, then the `#[provide]`s, so the last value is the provided one. Sources are matched by how their type is written: by name across structs, and by written type on the same struct (see the [limitations of exports](#use-modules-to-export-multiple-implementations-for-a-public-type)).
+1. Cycles through the body of a `#[provide]` aren't detected: they compile, and overflow the stack at runtime. A body calls its own `#[provide]` when it iterates over its type (ex: `#[provide(u32, self.iter::<u32>().sum())]`), or provides it while being the selected source (ex: `#[provide(u32, self.provide::<u32>() + 1)]`), directly or through other types and functions (ex: `self.provide::<Doubled>()`, where `Doubled` is injected with the `u32`). Dependencies declared as factory inputs are checked instead: a cycle through them is rejected at compile time. To combine the values of a type, give the result another type (ex: `#[provide(Total, Total(self.iter::<u32>().sum()))]`).
+1. A type exported on a module struct can't also be `#[injectable]`, and a type exported on a module field can't also be given by a `#[provide]`. Otherwise, compilation fails with conflicting implementations of `Provider`.
 
 ### Use generic modules
 ```rust
@@ -436,7 +438,8 @@ mod two {
 
     #[injectable]
     #[module]
-    // Exports of the same type name are merged, whatever their path (ex: `crate::Greeter`).
+    // Exports of different modules with the same type name are merged, whatever their path
+    // (ex: `crate::Greeter`).
     #[export(&'prov dyn Greeter, &self.greeter)]
     pub(crate) struct TwoModule {
         greeter: GreeterTwo,
@@ -447,8 +450,18 @@ trait Greeter {
     fn greet(&self) -> &str;
 }
 
+struct GreeterThree;
+
+impl Greeter for GreeterThree {
+    fn greet(&self) -> &str {
+        "Three"
+    }
+}
+
 #[injectable]
 #[provider]
+// Iterated after the exports of the imported modules, and provided as the last source.
+#[provide(&'prov dyn Greeter, &GreeterThree)]
 struct Provider {
     #[import]
     one: one::OneModule,
@@ -463,16 +476,16 @@ fn main() {
         .collect::<Vec<_>>();
     let greeter = provider.provide::<&dyn Greeter>();
 
-    assert_eq!(greetings, vec!["One", "Two"]);
-    assert_eq!(greeter.greet(), "Two");
+    assert_eq!(greetings, vec!["One", "Two", "Three"]);
+    assert_eq!(greeter.greet(), "Three");
 }
 ```
 #### Limitations
-1. Exports are merged by type name: paths are ignored (`&'prov dyn crate::Greeter` and `&'prov dyn Greeter` are merged), as well as the order of trait object bounds (`dyn Greeter + Send` and `dyn Send + Greeter`).
-1. Exports with the same name must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types exported with the same name". To export both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export it with that name.
-1. A type alias is a different name: exports of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
+1. Macros can't resolve types, so exports and `#[provide]`s are merged by how their type is written. Those written on different structs (each imported module, and the provider with its scopes) are merged by type name: paths are ignored (`&'prov dyn crate::Greeter` and `&'prov dyn Greeter` are merged). Those written on the same struct are merged by written type, unless another struct gives the same type name: a module can export both `db::Config` and `http::Config`, but the same type written with two paths (ex: `Config` and `crate::Config`) fails to compile with conflicting implementations. The generic args of an import and `Self` are written where the module is imported, so a module's exports using them are merged by name with its other exports (ex: `Vec<T>`, imported as `Module<crate::Config>`, and `Vec<Config>`). Merging never depends on the order of trait object bounds (`dyn Greeter + Send` and `dyn Send + Greeter`).
+1. Exports and `#[provide]`s with the same name written on different structs must be the same type. Otherwise, compilation fails with "`http::Config` and `db::Config` are different types given with the same name". To give both, give one of them a distinct name with a type alias (ex: `pub type HttpConfig = http::Config;`) and export or provide it with that name.
+1. A type alias is a different name: exports and `#[provide]`s of `Handler` and of an alias to it (ex: `type MyHandler = Handler;`) are not merged, and fail to compile with conflicting implementations.
 1. An associated type is a different name too: an export of `T::Item` is not merged with exports of the type it resolves to (ex: `i32`). To merge them, make it a generic parameter of the module, given where the module is imported (ex: `Module<T: Source<Item = I>, I>` exporting `I`, imported as `Module<Tag, i32>`).
-1. Exports of a type must use the same lifetimes in every module: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
+1. Exports and `#[provide]`s of a type must use the same lifetimes: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`). Only the first listed module can have a `'static` lifetime: nothing is listed before it.
