@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, member, provided_type, shorten_shared_ref,
-    type_key::import_key, with_lint_attrs,
+    ensure_path_only_attr, error, fresh_ident, input_param_bounds, member, provided_type,
+    shorten_shared_ref, type_key::import_key, with_lint_attrs,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -423,7 +423,16 @@ fn gen_sources(
         },
     );
     let provide_impls = entries.iter().zip(provide_numbers).map(
-        |(ProvideEntry { ty, body, inputs }, number)| {
+        |(
+            ProvideEntry {
+                ty,
+                body,
+                inputs,
+                input_tys,
+            },
+            number,
+        )| {
+            let input_bounds = input_param_bounds(provider_generics, input_tys);
             let (output_param, outlives, output_ty, result) =
                 match syn::parse2::<Type>(ty.clone()) {
                     Ok(parsed) => shorten_shared_ref(&parsed, body.clone(), &short),
@@ -431,7 +440,7 @@ fn gen_sources(
                 };
             quote! {
                 impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                    where #outlives #where_predicates #(Self: ::nject::Provider<'prov, #inputs>,)*
+                    where #outlives #input_bounds #where_predicates #(Self: ::nject::Provider<'prov, #inputs>,)*
                 {
                     #[inline]
                     fn provide_at(&'prov self) -> #output_ty {
@@ -681,6 +690,9 @@ struct ProvideEntry {
     /// Bounds for declared factory inputs. Even concrete providers need these: otherwise a
     /// factory which selects itself compiles into unbounded runtime recursion.
     inputs: Vec<proc_macro2::TokenStream>,
+    /// The written types of the factory inputs, for the bounds making `inputs` valid (see
+    /// `input_param_bounds`).
+    input_tys: Vec<Type>,
 }
 
 /// The `#[provide]`s on the fields of a provider (`fields_path_prefix`: the path to them from
@@ -702,6 +714,7 @@ fn provide_entries_on_fields(
                     ty,
                     body,
                     inputs: Vec::new(),
+                    input_tys: Vec::new(),
                 }
             })
         })
@@ -742,6 +755,7 @@ fn provide_entries_on_struct(
                     }
                 })
                 .collect();
+            let input_tys = inputs.iter().map(|i| (*i.ty).clone()).collect();
             let (ty, inputs, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -779,6 +793,7 @@ fn provide_entries_on_struct(
                     #value
                 },
                 inputs: input_types,
+                input_tys,
             }
         });
     input_provide_outputs.collect()

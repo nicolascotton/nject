@@ -157,6 +157,29 @@ fn provide_with_module_with_factory_internal_export_should_provide_its_members_c
 }
 
 #[test]
+fn export_factory_borrowing_a_param_of_a_generic_module_should_get_values_from_the_provider() {
+    // Given
+    struct Wrapper<T>(T);
+
+    #[module]
+    #[export(&'prov Self, self)]
+    #[export(String, |wrapper: &Wrapper<T>| wrapper.0.to_string())]
+    // `Self` uses every param of the module.
+    #[export(u32, |module: &Self| module.0.0.into())]
+    struct Module<T: std::fmt::Display + Copy + Into<u32>>(#[export] Wrapper<T>);
+
+    #[provider]
+    struct Provider(#[import] Module<u8>);
+    let provider = Provider(Module(Wrapper(7)));
+    // When
+    let provided = (provider.provide::<String>(), provider.provide::<u32>());
+    let iterated = provider.iter::<String>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(provided, ("7".to_owned(), 7));
+    assert_eq!(iterated, vec!["7"]);
+}
+
+#[test]
 fn export_factory_with_elided_lifetimes_should_get_values_from_the_provider() {
     // Given
     #[injectable]

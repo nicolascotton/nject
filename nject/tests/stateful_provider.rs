@@ -186,6 +186,36 @@ mod qualified_scope {
 }
 
 #[test]
+fn provide_factories_borrowing_params_of_a_generic_provider_should_get_values_from_it() {
+    // Given
+    struct Wrapper<T>(T);
+    struct Holder<'a>(&'a u8);
+    // `T: 'a` is inferred: an input `Ref<T>`, `Ref<'prov, T>`, requires `T: 'prov`.
+    struct Ref<'a, T>(&'a T);
+
+    #[provider]
+    #[provide(&'prov Self, self)]
+    #[provide(Ref<'prov, T>, Ref(&self.0.0))]
+    #[provide(u32, |wrapper: &Wrapper<T>| wrapper.0.into())]
+    #[provide(u8, |holder: &Holder<'a>| *holder.0)]
+    #[provide(u64, |r: Ref<T>| u64::from(Into::<u32>::into(*r.0)) * 10)]
+    // `Self` uses every param of the provider.
+    #[provide(u16, |provider: &Self| u16::from(*provider.1.0) * 10)]
+    struct Provider<'a, T: Copy + Into<u32>>(#[provide] Wrapper<T>, #[provide] Holder<'a>);
+    let byte = 3;
+    let provider = Provider(Wrapper(7u16), Holder(&byte));
+    // When
+    let values = (
+        provider.provide::<u32>(),
+        provider.provide::<u8>(),
+        provider.provide::<u64>(),
+        provider.provide::<u16>(),
+    );
+    // Then
+    assert_eq!(values, (7, 3, 70, 30));
+}
+
+#[test]
 fn generic_provider_with_type_param_named_value_should_provide_and_iterate() {
     use core::marker::PhantomData;
     use nject::module;

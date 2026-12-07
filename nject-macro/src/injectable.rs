@@ -1,4 +1,6 @@
-use crate::core::{DeriveInput, Factory, error, fresh_ident, provided_type, with_lint_attrs};
+use crate::core::{
+    DeriveInput, Factory, error, fresh_ident, input_param_bounds, provided_type, with_lint_attrs,
+};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
@@ -94,10 +96,18 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         }
     }
     prov_types.dedup_by(|a, b| a.to_string() == b.to_string());
+    let input_bounds = input_param_bounds(
+        &generic_params,
+        attributes
+            .iter()
+            .flatten()
+            .flat_map(|a| a.inputs.iter().map(|i| &*i.ty)),
+    );
     let impl_output = quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
+                #input_bounds
                 #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
         {
             #[inline]
