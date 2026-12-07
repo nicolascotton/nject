@@ -194,10 +194,13 @@ fn provide_factories_borrowing_params_of_a_generic_provider_should_get_values_fr
     struct Ref<'a, T>(&'a T);
 
     #[provider]
+    #[provide(&'prov Self, self)]
     #[provide(Ref<'prov, T>, Ref(&self.0.0))]
     #[provide(u32, |wrapper: &Wrapper<T>| wrapper.0.into())]
     #[provide(u8, |holder: &Holder<'a>| *holder.0)]
     #[provide(u64, |r: Ref<T>| u64::from(Into::<u32>::into(*r.0)) * 10)]
+    // `Self` uses every param of the provider.
+    #[provide(u16, |provider: &Self| u16::from(*provider.1.0) * 10)]
     struct Provider<'a, T: Copy + Into<u32>>(#[provide] Wrapper<T>, #[provide] Holder<'a>);
     let byte = 3;
     let provider = Provider(Wrapper(7u16), Holder(&byte));
@@ -206,9 +209,23 @@ fn provide_factories_borrowing_params_of_a_generic_provider_should_get_values_fr
         provider.provide::<u32>(),
         provider.provide::<u8>(),
         provider.provide::<u64>(),
+        provider.provide::<u16>(),
     );
     // Then
-    assert_eq!(values, (7, 3, 70));
+    assert_eq!(values, (7, 3, 70, 30));
+}
+
+#[test]
+fn provide_factory_taking_self_should_get_the_provider() {
+    // Given
+    #[provider]
+    #[provide(&'prov Self, self)]
+    #[provide(u32, |provider: &Self| provider.0 + 1)]
+    struct Provider(u32);
+    // When
+    let value = Provider(7).provide::<u32>();
+    // Then
+    assert_eq!(value, 8);
 }
 
 #[test]

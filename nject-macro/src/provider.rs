@@ -836,7 +836,8 @@ fn gen_factory_input_checks(
             ProvideStructInput::TypeExpr(_, _) => Vec::new(),
         })
         .map(|input| {
-            let ty = provided_type(&input.ty);
+            // `Self` is the provider, which this function names: it isn't in an `impl`.
+            let ty = replace_self(provided_type(&input.ty), &provider_type, None);
             // Errors point at the input type, the turbofish argument.
             quote_spanned! {input.ty.span()=>
                 let _ = provider.provide::<#ty>();
