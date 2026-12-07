@@ -859,3 +859,20 @@ fn scoped_struct_provide_calling_union_reads_the_provider_field() {
     assert_eq!(scope.provide::<Vec<u8>>(), [1, 2, 3]);
     assert_eq!(scope.provide::<usize>(), 3);
 }
+
+#[test]
+fn scope_field_with_a_bare_provide_attr_should_give_its_reference_once() {
+    // Given
+    #[injectable]
+    struct BareDep(#[inject(1)] u8);
+    #[injectable]
+    #[provider]
+    #[scope(#[provide] BareDep)]
+    struct Root;
+    let root: Root = init!();
+    let scope = root.scope();
+    // When
+    let values = scope.iter::<&BareDep>().map(|d| d.0).collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1]);
+}
