@@ -1,0 +1,49 @@
+error[E0119]: conflicting implementations of trait `nject::Provider<'_, Config>` for type `Provider`
+  --> tests/ui/same_type_written_differently.rs:23:11
+   |
+21 | #[provider]
+   | ----------- in this derive macro expansion
+22 | #[provide(Config, Config(1))]
+   |           ------ first implementation here
+23 | #[provide(crate::Config, Config(2))]
+   |           ^^^^^ conflicting implementation for `Provider`
+   |
+   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `nject::Provider<'_, Config>` for type `ModuleProvider`
+  --> tests/ui/same_type_written_differently.rs:13:14
+   |
+12 |     #[export(Config, Config(1))]
+   |              ------ first implementation here
+13 |     #[export(crate::Config, Config(2))]
+   |              ^^^^^ conflicting implementation for `ModuleProvider`
+...
+18 | #[provider]
+   | ----------- in this derive macro expansion
+   |
+   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `Iterable<'_, Config>` for type `Provider`
+  --> tests/ui/same_type_written_differently.rs:23:11
+   |
+21 | #[provider]
+   | ----------- in this derive macro expansion
+22 | #[provide(Config, Config(1))]
+   |           ------ first implementation here
+23 | #[provide(crate::Config, Config(2))]
+   |           ^^^^^ conflicting implementation for `Provider`
+   |
+   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `Iterable<'_, Config>` for type `ModuleProvider`
+  --> tests/ui/same_type_written_differently.rs:13:14
+   |
+12 |     #[export(Config, Config(1))]
+   |              ------ first implementation here
+13 |     #[export(crate::Config, Config(2))]
+   |              ^^^^^ conflicting implementation for `ModuleProvider`
+...
+18 | #[provider]
+   | ----------- in this derive macro expansion
+   |
+   = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

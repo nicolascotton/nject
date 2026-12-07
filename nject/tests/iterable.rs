@@ -186,6 +186,181 @@ fn iter_should_know_its_length_iterate_from_both_ends_and_only_create_returned_v
 }
 
 #[test]
+fn iter_should_return_exports_then_provides_in_written_order_ending_with_the_provided_value() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct OrderFirstModule;
+    #[injectable]
+    #[module]
+    #[export(u8, 2)]
+    #[export(u8, 3)]
+    struct OrderSecondModule;
+    #[injectable]
+    #[provider]
+    #[provide(u8, 4)]
+    #[provide(u8, |x: &u16| *x as u8)]
+    struct Provider {
+        #[import]
+        first: OrderFirstModule,
+        #[provide]
+        #[provide(u8, |x| *x as u8 + 1)]
+        #[inject(5)]
+        value: u16,
+        #[import]
+        second: OrderSecondModule,
+    }
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<u8>().collect::<Vec<_>>();
+    let provided = provider.provide::<u8>();
+    // Then
+    // Imports in order, then the provides on the struct, then those on the fields.
+    assert_eq!(values, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(values.last(), Some(&provided));
+}
+
+#[test]
+fn iter_without_imports_should_return_the_provides() {
+    // Given
+    #[provider]
+    #[provide(u8, 1)]
+    struct Provider(#[provide(u8, |x| *x)] u8, #[provide] u16);
+    let provider = Provider(2, 3);
+    // When
+    let values = provider.iter::<u8>().collect::<Vec<_>>();
+    let fields = provider.iter::<&u16>().copied().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1, 2]);
+    assert_eq!(provider.provide::<u8>(), 2);
+    assert_eq!(fields, vec![3]);
+}
+
+#[test]
+fn iter_should_only_create_the_returned_provides() {
+    // Given
+    use std::cell::Cell;
+    #[injectable]
+    #[module]
+    #[export(usize, 1)]
+    struct LazyModule;
+    #[injectable]
+    #[provider]
+    #[provide(usize, { self.1.set(self.1.get() + 1); 2 })]
+    #[provide(usize, { self.1.set(self.1.get() + 1); 3 })]
+    struct Provider(#[import] LazyModule, #[inject(Cell::new(0))] Cell<usize>);
+    let provider: Provider = init!();
+    // When
+    let len = provider.iter::<usize>().len();
+    let second = provider.iter::<usize>().nth(1);
+    let created_by_nth = provider.1.get();
+    let reversed = provider.iter::<usize>().rev().collect::<Vec<_>>();
+    // Then
+    assert_eq!(len, 3);
+    assert_eq!(second, Some(2));
+    assert_eq!(created_by_nth, 1);
+    assert_eq!(reversed, vec![3, 2, 1]);
+    assert_eq!(provider.1.get(), 3);
+}
+
+#[test]
+fn iter_should_give_an_iterated_provide_its_factory_inputs_from_the_selected_sources() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct InputModule;
+    #[injectable]
+    #[provider]
+    // Not selected: its input is the selected `u8`, the last one.
+    #[provide(u8, |x: u8| x + 100)]
+    #[provide(u8, 2)]
+    struct Provider(#[import] InputModule);
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1, 102, 2]);
+}
+
+#[test]
+fn iter_in_a_provide_body_should_combine_the_values_into_another_type() {
+    // Given
+    #[derive(Debug, PartialEq)]
+    struct Total(u32);
+    #[injectable]
+    #[module]
+    #[export(u32, 1)]
+    struct TotalModule;
+    #[injectable]
+    #[provider]
+    #[provide(u32, 2)]
+    // Iterating over `Total` in its body would call itself: see the README's limitations.
+    #[provide(Total, Total(self.iter::<u32>().sum()))]
+    struct Provider(#[import] TotalModule);
+    let provider: Provider = init!();
+    // When
+    let total = provider.provide::<Total>();
+    // Then
+    assert_eq!(total, Total(3));
+}
+
+#[test]
+fn iter_in_a_scope_should_return_the_exports_then_the_provider_provides_then_the_scope_ones() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct OrderRootModule;
+    #[injectable]
+    #[module]
+    #[export(u8, 2)]
+    struct OrderScopeModule;
+    #[injectable]
+    #[provider]
+    #[scope(#[import] OrderScopeModule)]
+    #[scope(#[arg] #[provide(u8, |x| *x)] u8)]
+    // Written after the scope's attributes: the scope's sources still come after the provider's.
+    #[provide(u8, 3)]
+    struct Root(#[import] OrderRootModule);
+    let root: Root = init!();
+    let scope = root.scope(4);
+    // When
+    let root_values = root.iter::<u8>().collect::<Vec<_>>();
+    let scope_values = scope.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(root_values, vec![1, 3]);
+    assert_eq!(scope_values, vec![1, 2, 3, 4]);
+    assert_eq!(scope.provide::<u8>(), 4);
+}
+
+#[test]
+fn iter_should_return_the_provides_of_a_generic_provider() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(Vec<T>, |x: T| vec![x])]
+    struct GenericVecModule<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+    #[injectable]
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(Vec<T>, Vec::new())]
+    struct Provider<T>(#[import] GenericVecModule<T>);
+    fn collect<'prov, T>(provider: &'prov Provider<T>) -> Vec<Vec<T>>
+    where
+        Provider<T>: Iterable<'prov, Vec<T>>,
+    {
+        provider.iter().collect()
+    }
+    let provider: Provider<u8> = init!();
+    // When
+    let generic = collect(&provider);
+    // Then
+    assert_eq!(generic, vec![vec![1], vec![]]);
+}
+
+#[test]
 fn iter_should_be_sendable_from_generic_code_bounding_it() {
     // Given
     fn sum_in_thread<'prov, P>(provider: &'prov P) -> u8

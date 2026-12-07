@@ -392,3 +392,23 @@ fn provide_attr_on_a_mutable_reference_field_should_reborrow_it() {
     // Then
     assert_eq!(values, (4, 5));
 }
+
+#[test]
+fn provide_attrs_of_the_same_type_should_give_the_last_one_written_and_iterate_all() {
+    // Given
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(u8, 2)]
+    #[provide(&u16, &3)]
+    // Field attributes are written after the struct's.
+    struct Provider(#[provide] u16);
+    let provider = Provider(4);
+    // When
+    let provided = (provider.provide::<u8>(), *provider.provide::<&u16>());
+    let bytes = provider.iter::<u8>().collect::<Vec<_>>();
+    let shorts = provider.iter::<&u16>().copied().collect::<Vec<_>>();
+    // Then
+    assert_eq!(provided, (2, 4));
+    assert_eq!(bytes, vec![1, 2]);
+    assert_eq!(shorts, vec![3, 4]);
+}

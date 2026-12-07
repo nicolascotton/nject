@@ -1,6 +1,6 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident, provided_type,
-    type_key::tokens_key,
+    type_key::{tokens_key, tokens_written_key},
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -78,9 +78,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         ExportStructInput::TypeExpr(t, _) => t.to_owned(),
         ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
     };
-    // Exports of the same type name (see `type_key`) are grouped, in order of first appearance.
-    // The group position `N` is the index of the module's `nject::Export<'prov, N, Provider>` impl
-    // for that type.
+    // Exports of the same written type (see `written_key`) are grouped, in order of first
+    // appearance: they are written on the same struct, so their paths can be compared (ex:
+    // `db::Config` and `http::Config` are different types). The group position `N` is the index of
+    // the module's `nject::Export<'prov, N, Provider>` impl for that type.
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     let self_ty = if generic_keys.is_empty() {
@@ -425,9 +426,25 @@ impl Substitution {
     }
 }
 
-/// The merge key of an export type of the module (see `type_key`).
+/// Whether the tokens use one of the `macro_rules!` metavariables named `vars` (ex: `$__nject_g0`).
+fn uses_vars(tokens: &TokenStream2, vars: &[String]) -> bool {
+    use proc_macro2::TokenTree;
+    let mut after_dollar = false;
+    tokens.clone().into_iter().any(|tt| {
+        let uses = match &tt {
+            TokenTree::Group(g) => uses_vars(&g.stream(), vars),
+            TokenTree::Ident(i) => after_dollar && vars.contains(&i.to_string()),
+            _ => false,
+        };
+        after_dollar = matches!(&tt, TokenTree::Punct(p) if p.as_char() == '$');
+        uses
+    })
+}
+
+/// The key grouping the exports of the same type in the module (see `written_key`): `Self` is the
+/// module type, so `&'prov Self` and `&'prov Module` are grouped.
 fn module_type_key(ty: &Type, params: &[&GenericParam], self_ty: &TokenStream2) -> String {
-    tokens_key(&substitute_generics(
+    tokens_written_key(&substitute_generics(
         quote!(#ty),
         &Substitution::identity(params, self_ty.clone()),
     ))
@@ -569,23 +586,36 @@ fn gen_module_macro(
         // Each export is named by the provider through
         // `<Module as nject::Export<'prov, N, Provider>>::Ty`, so its type is resolved in the
         // module's scope. The written type, with the import's generic args, is only used as a key
-        // to merge the exports of the same type.
+        // to merge the exports of the same type. `uses_import` tells whether the key uses tokens
+        // written where the module is imported (see `finalize::group_sources`).
         let substitution = Substitution::import_args(&params, arg_count);
+        // The metavariables of the import's type and const args, and of the module type (`Self`),
+        // written where the module is imported. Lifetimes don't have paths.
+        let import_vars = params[..arg_count]
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !matches!(p, GenericParam::Lifetime(_)))
+            .map(|(i, _)| format!("__nject_g{i}"))
+            .chain(["__nject_module_ty".to_owned()])
+            .collect::<Vec<_>>();
         let export_entries = struct_type_exports.iter().map(|(index, ty)| {
             let index = proc_macro2::Literal::usize_unsuffixed(*index);
             let key = substitute_generics(quote!(#ty), &substitution);
+            let uses_import = uses_vars(&key, &import_vars);
             quote! {
                 {
                     field = [#d(#d __nject_field)*],
                     module = [#d(#d __nject_module_ty)*],
                     index = [#index],
                     key = [#key],
+                    uses_import = [#uses_import],
                 }
             }
         });
         // Calls the next macro of the import chain, with this module's exports: the next imported
         // module, or `nject::__nject_finalize_imports` (always last). Calling it directly, rather
-        // than through a dispatching macro, keeps the macro nesting to one level per import.
+        // than through a dispatching macro, keeps the macro nesting to one level per import. The
+        // entries after `exports` are the provider's (ex: its `#[provide]`s), passed on as is.
         quote! {
             (
                 @nject_collect
@@ -602,11 +632,7 @@ fn gen_module_macro(
                 module_ty = [#d(#d __nject_module_ty:tt)*],
                 module_args = [#(#patterns),* #trailing_comma],
                 exports = [#d(#d __nject_exports:tt)*],
-                provider_generics = [#d(#d __nject_pg:tt)*],
-                provider_type = [#d(#d __nject_pt:tt)*],
-                where_clause = [#d(#d __nject_wc:tt)*],
-                fields_prefix = [#d(#d __nject_fp:tt)*],
-                attrs = [#d(#d __nject_attrs:tt)*] #d(,)?
+                #d(#d __nject_rest:tt)*
             ) => {
                 #d __nject_next_macro! {
                     @nject_collect
@@ -615,11 +641,7 @@ fn gen_module_macro(
                     module_ty = [#d(#d __nject_next_ty)*],
                     module_args = [#d(#d __nject_next_args)*],
                     exports = [ #d(#d __nject_exports)* #(#export_entries)* #family_entry ],
-                    provider_generics = [#d(#d __nject_pg)*],
-                    provider_type = [#d(#d __nject_pt)*],
-                    where_clause = [#d(#d __nject_wc)*],
-                    fields_prefix = [#d(#d __nject_fp)*],
-                    attrs = [#d(#d __nject_attrs)*],
+                    #d(#d __nject_rest)*
                 }
             };
         }

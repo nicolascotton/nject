@@ -880,3 +880,71 @@ fn scope_args_should_reborrow_mutable_references_and_shorten_shared_ones() {
     assert_eq!((service.0, *service.1), ("abc", 11));
     assert_eq!(values, (9, Some(5)));
 }
+
+#[test]
+fn scope_provides_should_win_over_the_provider_ones_which_win_over_exports() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u16, 1)]
+    struct OverriddenScopeModule;
+    #[injectable]
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(u16, 2)]
+    #[scope(#[import] OverriddenScopeModule)]
+    #[scope(#[arg] #[provide(u8, |x| *x)] u8)]
+    struct Root;
+    let root: Root = init!();
+    let scope = root.scope(3);
+    // When
+    let bytes = (root.provide::<u8>(), scope.provide::<u8>());
+    let shorts = scope.iter::<u16>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(bytes, (1, 3));
+    assert_eq!(scope.iter::<u8>().collect::<Vec<_>>(), vec![1, 3]);
+    assert_eq!(scope.provide::<u16>(), 2);
+    assert_eq!(shorts, vec![1, 2]);
+}
+
+#[test]
+fn scope_args_of_different_types_of_the_same_name_should_be_provided_by_the_scope() {
+    // Given
+    mod db {
+        pub struct Config(pub u8);
+    }
+    mod http {
+        pub struct Config(pub u8);
+    }
+    #[injectable]
+    #[provider]
+    #[scope(#[arg] db::Config)]
+    #[scope(#[arg] http::Config)]
+    struct Root;
+    let root: Root = init!();
+    let scope = root.scope(db::Config(1), http::Config(2));
+    // When
+    let configs = (
+        scope.provide::<&db::Config>().0,
+        scope.provide::<&http::Config>().0,
+    );
+    // Then
+    assert_eq!(configs, (1, 2));
+}
+
+#[test]
+fn scope_field_with_a_bare_provide_attr_should_give_its_reference_once() {
+    // Given
+    #[injectable]
+    struct BareDep(#[inject(1)] u8);
+    #[injectable]
+    #[provider]
+    #[scope(#[provide] BareDep)]
+    struct Root;
+    let root: Root = init!();
+    let scope = root.scope();
+    // When
+    let values = scope.iter::<&BareDep>().map(|d| d.0).collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, vec![1]);
+}

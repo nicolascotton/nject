@@ -1,0 +1,49 @@
+error[E0597]: `name` does not live long enough
+  --> tests/ui/iterate_provide_with_longer_lifetime.rs:26:47
+   |
+25 |         let name = String::from("freed");
+   |             ---- binding `name` declared here
+26 |         let provider = FieldProvider(Borrowed(&name));
+   |                                               ^^^^^ borrowed value does not live long enough
+27 |         provider.iter::<&'static dyn Greeter>().next().unwrap()
+   |         --------------------------------------- argument requires that `name` is borrowed for `'static`
+28 |     };
+   |     - `name` dropped here while still borrowed
+
+error[E0597]: `provider` does not live long enough
+  --> tests/ui/iterate_provide_with_longer_lifetime.rs:27:9
+   |
+26 |         let provider = FieldProvider(Borrowed(&name));
+   |             -------- binding `provider` declared here
+27 |         provider.iter::<&'static dyn Greeter>().next().unwrap()
+   |         ^^^^^^^^-------------------------------
+   |         |
+   |         borrowed value does not live long enough
+   |         argument requires that `provider` is borrowed for `'static`
+28 |     };
+   |     - `provider` dropped here while still borrowed
+
+error[E0597]: `name` does not live long enough
+  --> tests/ui/iterate_provide_with_longer_lifetime.rs:31:46
+   |
+30 |         let name = String::from("freed");
+   |             ---- binding `name` declared here
+31 |         let provider = AttrProvider(Borrowed(&name));
+   |                                              ^^^^^ borrowed value does not live long enough
+32 |         provider.iter::<&'static dyn Greeter>().next().unwrap()
+   |         --------------------------------------- argument requires that `name` is borrowed for `'static`
+33 |     };
+   |     - `name` dropped here while still borrowed
+
+error[E0597]: `provider` does not live long enough
+  --> tests/ui/iterate_provide_with_longer_lifetime.rs:32:9
+   |
+31 |         let provider = AttrProvider(Borrowed(&name));
+   |             -------- binding `provider` declared here
+32 |         provider.iter::<&'static dyn Greeter>().next().unwrap()
+   |         ^^^^^^^^-------------------------------
+   |         |
+   |         borrowed value does not live long enough
+   |         argument requires that `provider` is borrowed for `'static`
+33 |     };
+   |     - `provider` dropped here while still borrowed

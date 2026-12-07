@@ -486,6 +486,99 @@ fn provide_with_different_types_of_the_same_name_renamed_with_an_alias_should_ex
     assert_eq!((db_config.0, http_config.0), ("db", "http"));
 }
 
+#[test]
+fn provide_attr_should_win_over_an_export_of_the_same_type_and_be_iterated_after_it() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct OverriddenModule;
+    #[injectable]
+    #[provider]
+    #[provide(u8, 2)]
+    struct Provider(#[import] OverriddenModule);
+    let provider: Provider = init!();
+    // When
+    let provided = provider.provide::<u8>();
+    let iterated = provider.iter::<u8>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(provided, 2);
+    assert_eq!(iterated, vec![1, 2]);
+}
+
+#[test]
+fn provide_with_a_module_exporting_different_types_of_the_same_name_should_give_both() {
+    // Given
+    #[injectable]
+    #[module]
+    // Written on the same struct, the types are told apart by their paths.
+    #[export(db::Config, db::Config("db"))]
+    #[export(http::Config, http::Config("http"))]
+    struct ConfigsModule;
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] ConfigsModule);
+    let provider: Provider = init!();
+    // When
+    let configs = (
+        provider.provide::<db::Config>().0,
+        provider.provide::<http::Config>().0,
+    );
+    let counts = (
+        provider.iter::<db::Config>().count(),
+        provider.iter::<http::Config>().count(),
+    );
+    // Then
+    assert_eq!(configs, ("db", "http"));
+    assert_eq!(counts, (1, 1));
+}
+
+#[test]
+fn provide_attrs_of_different_types_of_the_same_name_should_give_both() {
+    // Given
+    #[provider]
+    #[provide(db::Config, db::Config("db"))]
+    #[provide(http::Config, http::Config("http"))]
+    struct Provider {
+        #[provide]
+        db: db::Config,
+        #[provide]
+        http: http::Config,
+    }
+    let provider = Provider {
+        db: db::Config("db field"),
+        http: http::Config("http field"),
+    };
+    // When
+    let values = (
+        provider.provide::<db::Config>().0,
+        provider.provide::<http::Config>().0,
+    );
+    let fields = (
+        provider.provide::<&db::Config>().0,
+        provider.provide::<&http::Config>().0,
+    );
+    // Then
+    assert_eq!(values, ("db", "http"));
+    assert_eq!(fields, ("db field", "http field"));
+}
+
+#[test]
+fn provide_attr_of_a_type_named_like_an_export_renamed_with_an_alias_should_give_both() {
+    // Given
+    #[injectable]
+    #[provider]
+    // Merged with the export of `db::Config` by name, unless renamed.
+    #[provide(http::HttpConfig, http::Config("provided"))]
+    struct Provider(#[import] db::Module);
+    let provider: Provider = init!();
+    // When
+    let db_config = provider.provide::<db::Config>();
+    let http_config = provider.provide::<http::Config>();
+    // Then
+    assert_eq!((db_config.0, http_config.0), ("db", "provided"));
+}
+
 /// Exports of types spelled differently than in `merge_first`, `merge_second` and `sub`.
 mod spelled {
     use nject::{injectable, module};
@@ -504,9 +597,11 @@ mod spelled {
     #[export(&'prov dyn crate::sub::Greeter, &self.0)]
     pub struct FullPathModule(FullPath);
 
+    // Exports of a module are merged by written type, ignoring the syntax that doesn't change it
+    // (here, the order of the bounds). Paths must be written the same way.
     #[injectable]
     #[module]
-    #[export(Box<dyn super::sub::Greeter + Send>, Box::new(crate::sub::GreeterOne))]
+    #[export(Box<dyn crate::sub::Greeter + Send>, Box::new(crate::sub::GreeterOne))]
     #[export(Box<dyn Send + crate::sub::Greeter>, Box::new(FullPath))]
     pub struct BoundsModule;
 
@@ -1189,6 +1284,25 @@ fn generic_module_exports_of_the_same_type_for_the_imported_args_should_be_merge
     assert_eq!(vecs, vec![vec![0], vec![2]]);
     assert_eq!(provider.provide::<u8>(), 1);
     assert_eq!(provider.provide::<Vec<u8>>(), vec![2]);
+}
+
+#[test]
+fn generic_module_exports_of_the_same_type_for_args_written_with_a_path_should_be_merged() {
+    // Given
+    #[injectable]
+    #[provider]
+    // The arg is written in the provider, and the module's `u8` in the module: their paths can't
+    // be compared, so the exports are merged by name.
+    #[allow(unused_qualifications)]
+    struct Provider(#[import] OverlappingExportsModule<core::primitive::u8>);
+    let provider: Provider = init!();
+    // When
+    let bytes = provider.iter::<u8>().collect::<Vec<_>>();
+    let vecs = provider.iter::<Vec<u8>>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(bytes, vec![0, 1]);
+    assert_eq!(vecs, vec![vec![0], vec![2]]);
+    assert_eq!(provider.provide::<u8>(), 1);
 }
 
 #[test]

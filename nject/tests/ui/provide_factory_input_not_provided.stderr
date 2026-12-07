@@ -14,7 +14,9 @@ help: `P` implements trait `Provider<'prov, Value>`
   | |
   | `Provider<'_, &dyn Provider<'_, Njecty>>`
   | `Provider<'_, Njecty>`
-  | `Provider<'_, String>`
+  | in this derive macro expansion
+7 | #[provide(String, |_config: &Config| String::new())]
+  |           ^^^^^^ `Provider<'_, String>`
 note: required for `P` to implement `Provider<'_, &'prov Config>`
  --> tests/ui/provide_factory_input_not_provided.rs:6:1
   |

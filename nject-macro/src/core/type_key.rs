@@ -1,124 +1,131 @@
-//! Keys used to merge the exports of the same type.
+//! Keys used to merge the sources of the same type (exports and `#[provide]`s).
 //!
-//! Macros can't resolve types, so exports are merged by type *name*: every path is reduced to
-//! its last segment (`crate::model::User` and `User` are merged), keeping its generic args.
-//! Different types with the same name end up merged too; this is caught by `nject::SameExport`,
-//! whose error tells to rename one of them with a type alias.
+//! Macros can't resolve types, so sources are compared by their tokens:
+//! - `written_key` keeps the paths, and only ignores syntax that doesn't change the type
+//!   (`Vec::<u8>` and `Vec<u8>`). Its paths are only meaningful where they are written, so it
+//!   compares types written on the same struct (ex: the exports of a module).
+//! - `tokens_key` also reduces every path to its last segment (`crate::model::User` and `User`
+//!   are merged), keeping its generic args: the key of a type *name*, to compare types written
+//!   in different places (ex: two modules). Different types with the same name end up merged
+//!   too; this is caught by `nject::SameExport`, whose error tells to rename one of them with a
+//!   type alias.
 use quote::ToTokens;
 use syn::{
-    AngleBracketedGenericArguments, GenericArgument, NamedArg, Path, PathArguments, ReturnType,
-    Type, TypeParamBound,
+    GenericArgument, NamedArg, Path, PathArguments, ReturnType, Type, TypeParamBound,
     punctuated::Punctuated,
-    visit_mut::{self, VisitMut},
 };
 
-/// The key of an imported module type, to find modules imported twice. Unlike `type_key`, it
-/// keeps the paths (`a::Module` and `b::Module` can be different modules), and only ignores
-/// syntax that doesn't change the type: `Module<u8,>` and `Module::<u8>` are `Module<u8>`.
-pub fn import_key(ty: &Type) -> String {
-    struct Syntax;
-    impl VisitMut for Syntax {
-        fn visit_type_mut(&mut self, ty: &mut Type) {
-            // `(Module)` is `Module`; invisible groups come from `macro_rules!` metavariables.
-            loop {
-                let inner = match ty {
-                    Type::Paren(p) => (*p.elem).clone(),
-                    Type::Group(g) => (*g.elem).clone(),
-                    _ => break,
-                };
-                *ty = inner;
-            }
-            visit_mut::visit_type_mut(self, ty);
-        }
-
-        fn visit_angle_bracketed_generic_arguments_mut(
-            &mut self,
-            args: &mut AngleBracketedGenericArguments,
-        ) {
-            args.colon2_token = None;
-            args.args.pop_punct();
-            visit_mut::visit_angle_bracketed_generic_arguments_mut(self, args);
-        }
-    }
-    let mut ty = ty.clone();
-    Syntax.visit_type_mut(&mut ty);
-    ty.to_token_stream().to_string()
+/// What a key keeps of the paths.
+#[derive(Clone, Copy)]
+enum Paths {
+    /// `a::b::C<D>` is `C<D>`.
+    LastSegment,
+    /// `a::b::C<D>` is kept.
+    Written,
 }
 
-/// The merge key of a type.
-pub fn type_key(ty: &Type) -> String {
-    let mut ty = ty.clone();
-    normalize_type(&mut ty);
-    ty.to_token_stream().to_string()
+/// The key of a type compared with types written in the same place: it keeps the paths, and
+/// only ignores syntax that doesn't change the type. `Module<u8,>`, `Module::<u8>` and
+/// `(Module<u8>)` are `Module<u8>`, but `a::Module` and `b::Module` are different (they can be
+/// different types), as are `Module` and `crate::Module` (they can't be told apart).
+pub fn written_key(ty: &Type) -> String {
+    key(ty, Paths::Written)
 }
 
-/// The merge key of a type given as tokens. Falls back to the tokens themselves when they are
-/// not a type (ex: a generic param used as a path prefix, substituted by its arg).
+/// The key of a type name, given as tokens (see the module docs).
 pub fn tokens_key(tokens: &proc_macro2::TokenStream) -> String {
+    tokens_key_with(tokens, Paths::LastSegment)
+}
+
+/// The `written_key` of a type given as tokens.
+pub fn tokens_written_key(tokens: &proc_macro2::TokenStream) -> String {
+    tokens_key_with(tokens, Paths::Written)
+}
+
+fn key(ty: &Type, paths: Paths) -> String {
+    let mut ty = ty.clone();
+    normalize_type(&mut ty, paths);
+    ty.to_token_stream().to_string()
+}
+
+/// Falls back to the tokens themselves when they are not a type (ex: a generic param used as a
+/// path prefix, substituted by its arg).
+fn tokens_key_with(tokens: &proc_macro2::TokenStream, paths: Paths) -> String {
     match syn::parse2::<Type>(tokens.clone()) {
-        Ok(ty) => type_key(&ty),
+        Ok(ty) => key(&ty, paths),
         Err(_) => tokens.to_string(),
     }
 }
 
-fn normalize_type(ty: &mut Type) {
+fn normalize_type(ty: &mut Type, paths: Paths) {
     match ty {
         // Invisible groups come from `macro_rules!` metavariables (the import's generic args).
         Type::Group(g) => {
             let mut inner = (*g.elem).clone();
-            normalize_type(&mut inner);
+            normalize_type(&mut inner, paths);
             *ty = inner;
         }
         Type::Paren(p) => {
             let mut inner = (*p.elem).clone();
-            normalize_type(&mut inner);
+            normalize_type(&mut inner, paths);
             *ty = inner;
         }
         Type::Path(p) => {
             match &mut p.qself {
-                // `<T as a::Trait>::Assoc` → `<T as Trait>::Assoc`
                 Some(qself) => {
-                    normalize_type(&mut qself.ty);
+                    normalize_type(&mut qself.ty, paths);
+                    // `<T as a::Trait>::Assoc` → `<T as Trait>::Assoc`
                     let trait_len = qself.position;
-                    if trait_len > 0 {
+                    if let (Paths::LastSegment, true) = (paths, trait_len > 0) {
                         let segments = std::mem::take(&mut p.path.segments);
                         p.path.segments = segments.into_iter().skip(trait_len - 1).collect();
                         qself.position = 1;
+                        p.path.leading_colon = None;
                     }
-                    p.path.leading_colon = None;
                     for segment in p.path.segments.iter_mut() {
-                        normalize_path_arguments(&mut segment.arguments);
+                        normalize_path_arguments(&mut segment.arguments, paths);
                     }
                 }
-                None => normalize_path(&mut p.path),
+                None => normalize_path(&mut p.path, paths),
             }
         }
-        Type::Reference(r) => normalize_type(&mut r.elem),
-        Type::Ptr(p) => normalize_type(&mut p.elem),
-        Type::Slice(s) => normalize_type(&mut s.elem),
-        Type::Array(a) => normalize_type(&mut a.elem),
-        Type::Tuple(t) => t.elems.iter_mut().for_each(normalize_type),
-        Type::TraitObject(t) => normalize_bounds(&mut t.bounds),
-        Type::ImplTrait(t) => normalize_bounds(&mut t.bounds),
+        Type::Reference(r) => normalize_type(&mut r.elem, paths),
+        Type::Ptr(p) => normalize_type(&mut p.elem, paths),
+        Type::Slice(s) => normalize_type(&mut s.elem, paths),
+        Type::Array(a) => normalize_type(&mut a.elem, paths),
+        Type::Tuple(t) => t.elems.iter_mut().for_each(|t| normalize_type(t, paths)),
+        Type::TraitObject(t) => normalize_bounds(&mut t.bounds, paths),
+        Type::ImplTrait(t) => normalize_bounds(&mut t.bounds, paths),
         Type::FnPtr(f) => {
-            f.inputs.iter_mut().for_each(normalize_named_arg);
-            normalize_return_type(&mut f.output);
+            f.inputs
+                .iter_mut()
+                .for_each(|a| normalize_named_arg(a, paths));
+            normalize_return_type(&mut f.output, paths);
         }
         _ => {}
     }
 }
 
-/// `a::b::C<D>` → `C<D>`
-fn normalize_path(path: &mut Path) {
-    if let Some(mut last) = path.segments.pop() {
-        normalize_path_arguments(&mut last.arguments);
-        path.segments = Punctuated::new();
-        path.segments.push(last);
+/// `a::b::C<D>` → `C<D>`, or only the generic args with `Paths::Written`.
+fn normalize_path(path: &mut Path, paths: Paths) {
+    match paths {
+        Paths::LastSegment => {
+            if let Some(mut last) = path.segments.pop() {
+                normalize_path_arguments(&mut last.arguments, paths);
+                path.segments = Punctuated::new();
+                path.segments.push(last);
+            }
+            path.leading_colon = None;
+        }
+        Paths::Written => {
+            for segment in path.segments.iter_mut() {
+                normalize_path_arguments(&mut segment.arguments, paths);
+            }
+        }
     }
-    path.leading_colon = None;
 }
 
-fn normalize_path_arguments(arguments: &mut PathArguments) {
+fn normalize_path_arguments(arguments: &mut PathArguments, paths: Paths) {
     match arguments {
         PathArguments::AngleBracketed(a) => {
             // `Vec::<T>` and `Vec<T>` are the same type.
@@ -126,41 +133,43 @@ fn normalize_path_arguments(arguments: &mut PathArguments) {
             a.args.pop_punct();
             for arg in a.args.iter_mut() {
                 match arg {
-                    GenericArgument::Type(t) => normalize_type(t),
-                    GenericArgument::AssocType(a) => normalize_type(&mut a.ty),
-                    GenericArgument::Constraint(c) => normalize_bounds(&mut c.bounds),
+                    GenericArgument::Type(t) => normalize_type(t, paths),
+                    GenericArgument::AssocType(a) => normalize_type(&mut a.ty, paths),
+                    GenericArgument::Constraint(c) => normalize_bounds(&mut c.bounds, paths),
                     _ => {}
                 }
             }
         }
         PathArguments::Parenthesized(p) => {
-            p.inputs.iter_mut().for_each(normalize_named_arg);
-            normalize_return_type(&mut p.output);
+            p.inputs
+                .iter_mut()
+                .for_each(|a| normalize_named_arg(a, paths));
+            normalize_return_type(&mut p.output, paths);
         }
         PathArguments::None => {}
     }
 }
 
 /// `fn(value: a::B)` → `fn(B)`: argument names are not part of the type.
-fn normalize_named_arg(arg: &mut NamedArg) {
+fn normalize_named_arg(arg: &mut NamedArg, paths: Paths) {
     arg.name = None;
-    normalize_type(&mut arg.ty);
+    normalize_type(&mut arg.ty, paths);
 }
 
-fn normalize_return_type(output: &mut ReturnType) {
+fn normalize_return_type(output: &mut ReturnType, paths: Paths) {
     if let ReturnType::Type(_, ty) = output {
-        normalize_type(ty);
+        normalize_type(ty, paths);
     }
 }
 
 /// Normalizes each bound and sorts them: `dyn Send + a::Trait` and `dyn Trait + Send` are the
 /// same type.
-fn normalize_bounds<P: Default>(bounds: &mut Punctuated<TypeParamBound, P>) {
+fn normalize_bounds<P: Default>(bounds: &mut Punctuated<TypeParamBound, P>, paths: Paths) {
     let mut normalized = std::mem::take(bounds)
         .into_iter()
         .map(|mut bound| {
             if let TypeParamBound::Trait(t) = &mut bound {
-                normalize_path(&mut t.path);
+                normalize_path(&mut t.path, paths);
                 // `dyn (Trait)` is `dyn Trait`.
                 t.paren_token = None;
             }
@@ -173,27 +182,37 @@ fn normalize_bounds<P: Default>(bounds: &mut Punctuated<TypeParamBound, P>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{import_key, type_key};
+    use super::{Paths, written_key};
 
     fn key(ty: &str) -> String {
-        type_key(&syn::parse_str(ty).unwrap())
+        super::key(&syn::parse_str(ty).unwrap(), Paths::LastSegment)
     }
 
-    fn import(ty: &str) -> String {
-        import_key(&syn::parse_str(ty).unwrap())
+    fn written(ty: &str) -> String {
+        written_key(&syn::parse_str(ty).unwrap())
     }
 
     #[test]
-    fn import_keys_ignore_syntax_only() {
-        assert_eq!(import("Module<u8,>"), import("Module<u8>"));
+    fn written_keys_ignore_syntax_only() {
+        assert_eq!(written("Module<u8,>"), written("Module<u8>"));
         assert_eq!(
-            import("a::Module::<(u8), b::C<D,>>"),
-            import("a::Module<u8, b::C<D>>")
+            written("a::Module::<(u8), b::C<D,>>"),
+            written("a::Module<u8, b::C<D>>")
         );
-        assert_eq!(import("(Module)"), import("Module"));
-        assert_ne!(import("a::Module"), import("b::Module"));
-        assert_ne!(import("Module<a::C>"), import("Module<b::C>"));
-        assert_ne!(import("Module<u8>"), import("Module<u16>"));
+        assert_eq!(written("(Module)"), written("Module"));
+        assert_eq!(
+            written("Box<dyn Send + a::Handler>"),
+            written("Box<dyn a::Handler + Send>")
+        );
+        assert_eq!(written("fn(value: a::B)"), written("fn(a::B)"));
+        assert_ne!(written("a::Module"), written("b::Module"));
+        assert_ne!(written("Module"), written("crate::Module"));
+        assert_ne!(written("Module<a::C>"), written("Module<b::C>"));
+        assert_ne!(written("Module<u8>"), written("Module<u16>"));
+        assert_ne!(
+            written("<B as a::Trait>::Item"),
+            written("<B as b::Trait>::Item")
+        );
     }
 
     #[test]
