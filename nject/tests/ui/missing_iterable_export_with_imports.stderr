@@ -2,9 +2,9 @@ error[E0277]: `Provider` cannot iterate over `u8`
   --> tests/ui/missing_iterable_export_with_imports.rs:14:29
    |
 14 |     let _ = provider.iter::<u8>().count();
-   |                             ^^ no module imported by `Provider` exports `u8`
+   |                             ^^ `u8` is not given by a `#[provide]` of `Provider` or exported by the modules it imports
    |
-   = note: iteration covers the types exported (`#[export]`) by the modules imported by `Provider`
+   = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported (`#[export]`) by the modules it imports
 help: the trait `nject::__private::Exported<Provider, u8>` is not implemented for `Bool<false>`
       but it is implemented for `Bool<true>`
   --> src/type_selection.rs

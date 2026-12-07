@@ -188,7 +188,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. In generic code, a provider with sources (`#[provide]`s or imports) needs a bound for the requested type when that type, or the type of a source, uses a generic type or const parameter: ex: `where MyProvider: nject::Provider<'prov, T>` for a generic request, or `where Self: nject::Provider<'prov, Dep>` in a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins: the bound moves the check to the caller, where the types are known. Generic code needs no bound otherwise, ex: requesting `Facade` from the `Provider<'a, T>` above, whose source is a `&'a dyn Greeter`.
+1. In generic code, a provider with sources (`#[provide]`s or imports) needs a bound for the requested type when that type, or the type of a source, uses a generic type or const parameter: ex: `where MyProvider: nject::Provider<'prov, T>` for a generic request (`nject::Iterable<'prov, T>` to iterate), or `where Self: nject::Provider<'prov, Dep>` in a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). `T: Injectable<'prov, MyProvider>` alone doesn't say which source wins: the bound moves the check to the caller, where the types are known. Generic code needs no bound otherwise, ex: requesting `Facade` from the `Provider<'a, T>` above, whose source is a `&'a dyn Greeter`.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};
@@ -354,7 +354,8 @@ fn main() {
 ```
 `#[cfg]` and `#[cfg_attr]` on fields apply to injection, exports and provides. Disabled fields don't need their types or dependencies to be installed. To conditionally add a scope field, put `#[cfg_attr(condition, scope(...))]` on the provider.
 #### Limitations
-1. When several sources give a type, the last one written wins: a provider uses its last `#[provide]` of the type, otherwise the last export of the type in the last module exporting it (in import order), otherwise the type as an injectable. Attributes on a struct are written before those on its fields. Iteration follows the same order. Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
+1. When several sources give a type, the last one written wins: a provider uses its last `#[provide]` of the type, otherwise the last export of the type in the last module exporting it (in import order), otherwise the type as an injectable. Attributes on a struct are written before those on its fields. In a scope, the scope's modules come after its provider's, and the scope's fields and `#[provide]`s after its provider's `#[provide]`s, whatever the order of the attributes. Iteration returns every source of the type except the injectable, in the same order: the exports of the imported modules, then the `#[provide]`s, so the last value is the provided one. Factory inputs follow the same rule: asking for the output type again doesn't select the previous source.
+1. Cycles through the body of a `#[provide]` aren't detected: they compile, and overflow the stack at runtime. A body calls its own `#[provide]` when it iterates over its type (ex: `#[provide(u32, self.iter::<u32>().sum())]`), or provides it while being the selected source (ex: `#[provide(u32, self.provide::<u32>() + 1)]`), directly or through other types and functions (ex: `self.provide::<Doubled>()`, where `Doubled` is injected with the `u32`). Dependencies declared as factory inputs are checked instead: a cycle through them is rejected at compile time. To combine the values of a type, give the result another type (ex: `#[provide(Total, Total(self.iter::<u32>().sum()))]`).
 
 ### Use generic modules
 Imported modules can also be provider parameters—including multiple generic imports, mixed concrete and generic imports, or generic imports combined with scoped imports (ex: `#[provider] struct App<A, B>(#[import] A, #[import] B);`).
@@ -445,8 +446,18 @@ trait Greeter {
     fn greet(&self) -> &str;
 }
 
+struct GreeterThree;
+
+impl Greeter for GreeterThree {
+    fn greet(&self) -> &str {
+        "Three"
+    }
+}
+
 #[injectable]
 #[provider]
+// Iterated after the exports of the imported modules, and provided as the last source.
+#[provide(&'prov dyn Greeter, &GreeterThree)]
 struct Provider {
     #[import]
     one: one::OneModule,
@@ -461,8 +472,8 @@ fn main() {
         .collect::<Vec<_>>();
     let greeter = provider.provide::<&dyn Greeter>();
 
-    assert_eq!(greetings, vec!["One", "Two"]);
-    assert_eq!(greeter.greet(), "Two");
+    assert_eq!(greetings, vec!["One", "Two", "Three"]);
+    assert_eq!(greeter.greet(), "Three");
 }
 ```
 #### Limitations

@@ -178,8 +178,10 @@ pub trait Injectable<'prov, Provider> {
     fn inject(provider: &'prov Provider) -> Self;
 }
 
-/// Iterate over all the values of a type exported (`#[export]`) by the modules imported by a
-/// provider, in import order, then in the order each module writes them.
+/// Iterate over all the values of a type given to a provider: those exported (`#[export]`) by the
+/// modules it imports, in import order and in the order each module writes them, then those given
+/// by its `#[provide]` attributes, in the order they are written. The last value is the one the
+/// provider provides.
 /// Providers expose it through their `iter` method; use the trait to write code generic over providers.
 /// ```rust
 /// use nject::{Iterable, init, injectable, module, provider};
@@ -196,6 +198,7 @@ pub trait Injectable<'prov, Provider> {
 ///
 /// #[injectable]
 /// #[provider]
+/// #[provide(u8, 3)]
 /// struct Provider(#[import] One, #[import] Two);
 ///
 /// fn sum<'prov>(provider: &'prov impl Iterable<'prov, u8>) -> u8 {
@@ -209,28 +212,33 @@ pub trait Injectable<'prov, Provider> {
 /// }
 ///
 /// let provider: Provider = init!();
-/// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2]);
+/// assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![1, 2, 3]);
+/// assert_eq!(provider.provide::<u8>(), 3);
 /// // Providers iterate with an [`Iter`]: it knows its length, and iterates from both ends.
-/// assert_eq!(provider.iter::<u8>().len(), 2);
-/// assert_eq!(provider.iter::<u8>().rev().collect::<Vec<_>>(), vec![2, 1]);
-/// assert_eq!(sum(&provider), 3);
-/// assert_eq!(sum_in_thread(&provider), 3);
+/// assert_eq!(provider.iter::<u8>().len(), 3);
+/// assert_eq!(provider.iter::<u8>().rev().collect::<Vec<_>>(), vec![3, 2, 1]);
+/// assert_eq!(sum(&provider), 6);
+/// assert_eq!(sum_in_thread(&provider), 6);
 /// ```
+// A provider without sources has no impl. With sources, a missing source is reported by
+// `Exported`, but rustc can report a missing dependency of an export with this message: when the
+// export is one of several sources, it stops at the provider's `ProvideAt` for the dependency.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
-    label = "no module imported by `{Self}` exports `{T}`",
-    note = "iteration covers the types exported (`#[export]`) by the modules imported by `{Self}`"
+    label = "`{T}` is not given by a `#[provide]` of `{Self}` or exported by the modules it imports, or one of its sources misses a dependency",
+    note = "iteration covers the types given by the `#[provide]` attributes of `{Self}` and exported (`#[export]`) by the modules it imports, created with their dependencies"
 )]
 pub trait Iterable<'prov, T> {
-    /// The iterator over the exported values. It is an [`Iter`] for providers.
+    /// The iterator over the values. It is an [`Iter`] for providers.
     type Iter: Iterator<Item = T>;
 
-    /// Iterates over the exported values of type `T`, in import order, then in the order each
-    /// module writes them.
+    /// Iterates over the values of type `T`: the exports of the imported modules, in import order
+    /// and in the order each module writes them, then the `#[provide]`s, in the order they are
+    /// written.
     fn iter(&'prov self) -> Self::Iter;
 
     /// For internal purposes only. Should not be used.
-    /// The number of exported values of type `T`, for [`Iter`].
+    /// The number of values of type `T`, for [`Iter`].
     ///
     /// Only evaluated when used: a hand-written implementation iterated by the `iter` method of
     /// a provider fails to compile, rather than iterating over nothing.
@@ -240,19 +248,19 @@ pub trait Iterable<'prov, T> {
     );
 
     /// For internal purposes only. Should not be used.
-    /// Creates the exported value at `index` for [`Iter`], which checks `index < LEN`.
+    /// Creates the value at `index` for [`Iter`], which checks `index < LEN`.
     ///
-    /// Part of `Iterable` rather than of a separate trait so that errors about a missing export
+    /// Part of `Iterable` rather than of a separate trait so that errors about a missing source
     /// only mention `Iterable`. Never panics: iterating over unused values can be optimized out.
     #[doc(hidden)]
-    fn nth_export(&'prov self, index: usize) -> Option<T> {
+    fn nth_value(&'prov self, index: usize) -> Option<T> {
         let _ = index;
         None
     }
 }
 
-/// The iterator over the values of type `T` exported to a provider `P`, in import order, then in
-/// the order each module writes them.
+/// The iterator over the values of type `T` given to a provider `P`: the exports of its imported
+/// modules, then its `#[provide]`s (see [`Iterable`]).
 /// Created by [`Iterable::iter`] (or a provider's `iter` method).
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not
@@ -294,7 +302,7 @@ where
             return None;
         }
         self.front += 1;
-        self.provider.nth_export(self.front - 1)
+        self.provider.nth_value(self.front - 1)
     }
 
     #[inline]
@@ -330,7 +338,7 @@ where
             return None;
         }
         self.back -= 1;
-        self.provider.nth_export(self.back)
+        self.provider.nth_value(self.back)
     }
 
     #[inline]
