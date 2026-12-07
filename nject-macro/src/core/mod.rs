@@ -9,6 +9,7 @@ use syn::{
     Attribute, Expr, ExprClosure, Fields, GenericParam, Ident, Lifetime, Pat, PatType, Type,
     parse::{Parse, ParseStream},
     spanned::Spanned,
+    visit::{self, Visit},
     visit_mut::{self, VisitMut},
 };
 
@@ -172,6 +173,67 @@ pub fn fresh_ident(mut name: Ident, tokens: &TokenStream) -> Ident {
 pub fn provided_type(ty: &Type) -> TokenStream {
     // Errors about the bound point at the input type.
     quote_spanned! {ty.span()=> <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
+}
+
+/// The bounds making the [`provided_type`]s of factory inputs valid in a `where` clause: the
+/// generic params of the struct that the inputs use (`Self` uses them all) outlive `'prov`. Ex:
+/// `|wrapper: &Wrapper<T>|` gives `&'prov Wrapper<T>`, a type requiring `T: 'prov`, which a
+/// function signature implies but a `where` clause doesn't. A provider or a module is borrowed for
+/// `'prov`, so its params always outlive it.
+pub fn input_param_bounds<'a>(
+    params: &[&GenericParam],
+    inputs: impl IntoIterator<Item = &'a Type>,
+) -> TokenStream {
+    #[derive(Default)]
+    struct Uses {
+        names: Vec<Ident>,
+        all: bool,
+    }
+    impl Uses {
+        fn tokens(&mut self, tokens: TokenStream) {
+            for tt in tokens {
+                match tt {
+                    TokenTree::Group(g) => self.tokens(g.stream()),
+                    TokenTree::Ident(i) => self.name(i),
+                    _ => {}
+                }
+            }
+        }
+        fn name(&mut self, name: Ident) {
+            self.all |= name == "Self";
+            self.names.push(name);
+        }
+    }
+    impl<'ast> Visit<'ast> for Uses {
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            // A param is named by the first segment (ex: `T`, `T::Item`), not by `::T` or `a::T`.
+            if let (None, Some(first)) = (&path.leading_colon, path.segments.first()) {
+                self.name(first.ident.clone());
+            }
+            visit::visit_path(self, path);
+        }
+        fn visit_lifetime(&mut self, lifetime: &'ast Lifetime) {
+            self.names.push(lifetime.ident.clone());
+        }
+        // Macros in types are opaque: any name in their tokens may be a param.
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            self.tokens(mac.tokens.clone());
+        }
+    }
+    let mut uses = Uses::default();
+    for ty in inputs {
+        uses.visit_type(ty);
+    }
+    let bounds = params.iter().filter_map(|p| match p {
+        GenericParam::Lifetime(l) if uses.all || uses.names.contains(&l.lifetime.ident) => {
+            Some(l.lifetime.to_token_stream())
+        }
+        GenericParam::Type(t) if uses.all || uses.names.contains(&t.ident) => {
+            Some(t.ident.to_token_stream())
+        }
+        _ => None,
+    });
+    quote! { #(#bounds: 'prov,)* }
 }
 
 /// The type of an export or a `#[provide]`, with its elided lifetimes (`&T`, `'_`) borrowing the

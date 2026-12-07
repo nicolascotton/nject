@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, lint_attrs, provided_type, shorten_shared_ref,
-    type_key::written_key,
+    ensure_path_only_attr, error, fresh_ident, input_param_bounds, lint_attrs, provided_type,
+    shorten_shared_ref, type_key::written_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -758,6 +758,7 @@ fn gen_providers_for_provide_attr_on_struct(
                 ProvideStructInput::TypeExprFact(t, i, v) => (t, i, v),
             };
             let input_types = inputs.iter().map(|i| provided_type(&i.ty));
+            let input_bounds = input_param_bounds(generic_params, inputs.iter().map(|i| &*i.ty));
             let (ty, inputs, input_types, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -795,8 +796,11 @@ fn gen_providers_for_provide_attr_on_struct(
                 #(let #inputs = self.provide();)*
                 #value
             };
-            let bounds =
-                quote! { #(Self: ::nject::Provider<'prov, #input_types>,)* #where_predicates };
+            let bounds = quote! {
+                #input_bounds
+                #(Self: ::nject::Provider<'prov, #input_types>,)*
+                #where_predicates
+            };
             gen_provide_at(
                 sources,
                 &provider_type,

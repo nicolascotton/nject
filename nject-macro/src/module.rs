@@ -1,5 +1,6 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident, provided_type,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident,
+    input_param_bounds, provided_type,
     type_key::{tokens_key, tokens_written_key},
 };
 use proc_macro2::TokenStream as TokenStream2;
@@ -154,6 +155,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 }
             });
             let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| provided_type(&i.ty)));
+            let input_bounds = input_param_bounds(
+                &generic_params,
+                values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &*i.ty)),
+            );
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).
@@ -161,6 +166,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefIterable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
+                        #input_bounds
                         #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
@@ -189,11 +195,13 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let (_, inputs, value) = values.last().unwrap();
             let ty = &group_ty;
             let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
+            let input_bounds = input_param_bounds(&generic_params, inputs.iter().map(|i| &*i.ty));
             quote!{
                 #export_output
 
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefInjectable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
+                        #input_bounds
                         #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
