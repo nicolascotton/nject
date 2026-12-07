@@ -22,38 +22,31 @@ fn init_steps_keep_import_order_for_iteration() {
 }
 
 #[test]
-fn init_in_generic_functions_uses_callers_type_and_const_arguments() {
+fn init_without_modules_in_generic_functions_uses_callers_type_and_const_arguments() {
     #[injectable]
     #[module]
     #[export(usize, N)]
     struct M<T, const N: usize>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
     #[injectable]
-    struct App<T, const N: usize>(M<T, N>, usize);
-    fn make<T, const N: usize>() -> App<T, N>
-    where
-        for<'p> nject::WithModules<&'p M<T, N>>: nject::Provider<'p, App<T, N>>,
-    {
-        init!(M<T,N>)
+    #[provider]
+    struct App<T, const N: usize>(#[import] M<T, N>);
+    fn make<T, const N: usize>() -> App<T, N> {
+        init!()
     }
-    fn block<T, const N: usize>() -> usize
-    where
-        for<'p> nject::WithModules<&'p M<T, N>>: nject::Provider<'p, usize>,
-    {
-        init! { let n: usize = M<T,N>; }
-        n
+    fn block<T, const N: usize>() -> App<T, N> {
+        init! { let app: App<T, N>; }
+        app
     }
-    assert_eq!(make::<String, 17>().1, 17);
-    assert_eq!(block::<u8, 23>(), 23);
+    assert_eq!(make::<String, 17>().provide::<usize>(), 17);
+    assert_eq!(block::<u8, 23>().provide::<usize>(), 23);
 }
 
 #[test]
-fn with_modules_macro_bounds_three_and_five_modules_in_generic_init() {
-    use nject::{Provider, with_modules};
-
+fn init_with_three_and_five_modules_gives_the_exports_of_all_of_them() {
     #[injectable]
     #[module]
     #[export(u8, 1)]
-    struct M1<T>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+    struct M1;
     #[injectable]
     #[module]
     #[export(u16, 2)]
@@ -75,30 +68,11 @@ fn with_modules_macro_bounds_three_and_five_modules_in_generic_init() {
     #[injectable]
     struct Five(u8, u16, u32, u64, i8);
 
-    fn three<T>() -> Three
-    where
-        for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
-        for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
-        for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, Three>,
-    {
-        init!(M1<T>, M2, M3)
-    }
+    let three: Three = init!(M1, M2, M3);
+    let five: Five = init!(M1, M2, M3, M4, M5);
 
-    fn five<T>() -> Five
-    where
-        for<'p> with_modules!('p, M1<T>): Provider<'p, M2>,
-        for<'p> with_modules!('p, M1<T>, M2): Provider<'p, M3>,
-        for<'p> with_modules!('p, M1<T>, M2, M3): Provider<'p, M4>,
-        for<'p> with_modules!('p, M1<T>, M2, M3, M4): Provider<'p, M5>,
-        for<'p> with_modules!('p, M1<T>, M2, M3, M4, M5): Provider<'p, Five>,
-    {
-        init!(M1<T>, M2, M3, M4, M5)
-    }
-
-    let t = three::<String>();
-    assert_eq!((t.0, t.1, t.2), (1, 2, 3));
-    let f = five::<String>();
-    assert_eq!((f.0, f.1, f.2, f.3, f.4), (1, 2, 3, 4, 5));
+    assert_eq!((three.0, three.1, three.2), (1, 2, 3));
+    assert_eq!((five.0, five.1, five.2, five.3, five.4), (1, 2, 3, 4, 5));
 }
 
 #[test]

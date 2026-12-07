@@ -12,6 +12,6 @@ help: the trait `nject::init_context::Unique<M>` is not implemented for `Bool<tr
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: required for `&M` to implement `nject::init_context::Disjoint<&M>`
    = note: required for `(&M, &M)` to implement `nject::init_context::Valid`
-   = note: required for `WithModules<(&M, &M)>` to implement `Provider<'_, _>`
-   = note: required for `WithModules<(&M, &M)>` to implement `nject::__private::InitProvider<'_, _>`
+   = note: required for `nject::__private::WithModules<(&M, &M)>` to implement `Provider<'_, _>`
+   = note: required for `nject::__private::WithModules<(&M, &M)>` to implement `nject::__private::InitProvider<'_, _>`
    = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)
