@@ -1,48 +1,46 @@
-error[E0277]: `__NjectPartialApp<'nject_l, Outer, 1>` cannot provide a factory input: `for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing`
+error[E0277]: `&'nject_l Missing` cannot be provided by `__NjectPartialApp<'nject_l, Outer, 1>`
   --> tests/ui/ordered_fields_missing_dependency.rs:32:27
    |
 32 |     let _app: App = Outer.provide();
-   |                           ^^^^^^^ a factory input is not provided by `__NjectPartialApp<'nject_l, Outer, 1>`
+   |                           ^^^^^^^ `&'nject_l Missing` is not provided by `__NjectPartialApp<'nject_l, Outer, 1>`
    |
-help: the trait `for<'nject_l> nject::__private::ProvideInput<'nject_l, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing>` is not implemented for `__NjectPartialApp<'nject_l, Outer, 1>`
+help: the trait `for<'nject_l> nject::__private::SourceOr<'nject_l, &'nject_l Missing, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>` is not implemented for `__NjectPartialApp<'nject_l, Outer, 1>`
   --> tests/ui/ordered_fields_missing_dependency.rs:10:1
    |
 10 | #[injectable]
    | ^^^^^^^^^^^^^
-   = note: the input is the type returned by `for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing`, for the provider borrow
-   = note: `__NjectPartialApp<'nject_l, Outer, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives
-help: the trait `Provider<'_, Njecty>` is conditionally implemented for `Outer`
-  --> tests/ui/ordered_fields_missing_dependency.rs:19:1
+   = note: `__NjectPartialApp<'nject_l, Outer, 1>` is the temporary provider creating a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives
+help: `__NjectPartialApp<'_, NjectOuter, NJECT_K>` implements trait `nject::__private::SourceOr<'prov, T, Key, Q>`
+  --> tests/ui/ordered_fields_missing_dependency.rs:10:1
    |
-19 | #[provider]
-   | ^^^^^^^^^^^ unsatisfied requirement introduced here: `_: Injectable<'_, Outer>`
+10 | #[injectable]
+   | ^^^^^^^^^^^^^
+   | |
+   | `nject::__private::SourceOr<'_, Njecty, (nject::__private::Bool<false>, NjectKey), NjectInjector>`
+   | `nject::__private::SourceOr<'_, Njecty, (nject::__private::Bool<true>, nject::__private::At<NJECT_N>), NjectInjector>`
+note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> Provider<'nject_l, &'nject_l Missing>`
+  --> tests/ui/ordered_fields_missing_dependency.rs:10:1
+   |
+10 | #[injectable]
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Provider<'nject_l, &'nject_l Missing>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideInput<'nject_l, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing>`
 note: required for `Db` to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_missing_dependency.rs:6:1
    |
  6 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>`
-note: required for `Outer` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
-  --> tests/ui/ordered_fields_missing_dependency.rs:19:1
-   |
-19 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Outer, (nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `Outer` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_missing_dependency.rs:19:1
    |
 19 | #[provider]
    | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
-note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> Provider<'nject_l, Db>`
+note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_missing_dependency.rs:10:1
    |
 10 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Provider<'nject_l, Db>`
-   = note: 2 redundant requirements hidden
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: 3 redundant requirements hidden
    = note: required for `Outer` to implement `Provider<'_, App>`
 note: required by a bound in `Outer::provide`
   --> tests/ui/ordered_fields_missing_dependency.rs:19:1
@@ -51,24 +49,34 @@ note: required by a bound in `Outer::provide`
    | ^^^^^^^^^^^ required by this bound in `Outer::provide`
    = note: this error originates in the derive macro `::nject::__private::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `__NjectPartialRootScope<'nject_l, '_, Root, 1>` cannot provide `&'nject_l Missing`
+error[E0277]: `&'nject_l Missing` cannot be provided by `Root`
   --> tests/ui/ordered_fields_missing_dependency.rs:33:23
    |
 33 |     let _scope = Root.scope(RequestId(1));
-   |                       ^^^^^ `&'nject_l Missing` is not provided by `__NjectPartialRootScope<'nject_l, '_, Root, 1>`
+   |                       ^^^^^ `&'nject_l Missing` is not provided by `Root`
    |
-help: the trait `for<'nject_l> nject::__private::ProvideOr<'nject_l, &'nject_l Missing, __NjectPartialRootScope<'nject_l, '_, Root, 1>>` is not implemented for `__NjectPartialRootScope<'nject_l, '_, Root, 1>`
+help: the trait `for<'nject_l> nject::__private::ProvideTo<'nject_l, &'nject_l Missing, Root, (nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `__NjectPartialRootScope<'nject_l, '_, Root, 1>`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1
    |
 26 | #[provider]
    | ^^^^^^^^^^^
-   = note: `__NjectPartialRootScope<'nject_l, '_, Root, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
-help: the trait `nject::__private::ProvideOr<'_, Njecty, NjectInjector>` is conditionally implemented for `__NjectPartialRootScope<'_, '_, NjectOuter, NJECT_K>`
+   = note: `Root` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = note: a field after the sources of a struct is created by a temporary provider (`__NjectPartialRootScope<'nject_l, '_, Root, 1>`): it gives the sources of the fields before it, then what the provider creating the struct gives
+help: the trait `Provider<'_, Njecty>` is conditionally implemented for `__NjectPartialRootScope<'_, '_, NjectOuter, NJECT_K>`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1
    |
 26 | #[provider]
-   | ^^^^^^^^^^^ unsatisfied requirement introduced here: `__NjectPartialRootScope<'_, '_, _, _>: nject::__private::SourceOr<'_, _, <(nject::__private::Empty, __NjectSlotsRootScope<'_, '_>) as nject::__private::SelectFields<_, &(), nject::__private::Before<'_, nject::__private::At<_>>, nject::__private::At<_>>>::Key, _>`
+   | ^^^^^^^^^^^ unsatisfied requirement introduced here: `__NjectPartialRootScope<'_, '_, _, _>: nject::__private::SourceOr<'_, _, <(nject::__private::Empty, __NjectSlotsRootScope<'_, '_>) as nject::__private::SelectFields<_, &(), nject::__private::Before<'_, nject::__private::At<_>>, nject::__private::At<_>>>::Key, __NjectPartialRootScope<'_, '_, _, _>>`
+note: required for `Root` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, &'nject_l Missing, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
+  --> tests/ui/ordered_fields_missing_dependency.rs:26:1
+   |
+26 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, &'nject_l Missing, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
+note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, &'nject_l Missing, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
+  --> tests/ui/ordered_fields_missing_dependency.rs:26:1
+   |
+26 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, &'nject_l Missing, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
 note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> Provider<'nject_l, &'nject_l Missing>`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1
    |
@@ -80,20 +88,8 @@ note: required for `Db` to implement `for<'nject_l> Injectable<'nject_l, __Nject
    |
  6 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-note: required for `Root` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-  --> tests/ui/ordered_fields_missing_dependency.rs:26:1
-   |
-26 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-note: required for `Root` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-  --> tests/ui/ordered_fields_missing_dependency.rs:26:1
-   |
-26 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-   = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-   = note: 2 redundant requirements hidden
+   = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Root, (nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: 3 redundant requirements hidden
    = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> Provider<'nject_l, Db>`
 note: required by a bound in `Root::scope`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1

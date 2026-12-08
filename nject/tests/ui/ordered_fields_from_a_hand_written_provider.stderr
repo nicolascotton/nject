@@ -18,17 +18,11 @@ help: the following other types implement trait `nject::__private::ProvideOr<'pr
    | ^^^^^^^^^^^^^ `__NjectPartialApp<'nject_l, NjectOuter, NJECT_K>`
 10 | #[provider]
    | ^^^^^^^^^^^ `App`
-note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialApp<'nject_l, HandWritten, 1>>`
+note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, HandWritten, 1>>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |
  9 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Db, __NjectPartialApp<'nject_l, HandWritten, 1>>`
-   = note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, HandWritten, 1>>`
-note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, HandWritten, 1>>`
-  --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
-   |
- 9 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, HandWritten, 1>>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, HandWritten, 1>>`
 note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> Provider<'nject_l, Db>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |

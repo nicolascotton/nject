@@ -438,7 +438,7 @@ impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
     type Key = (<E as HasExport<T, C>>::Found, <E as Select<T, C>>::Key);
 }
 
-/// Provides `T` from the sources of a provider, else what its `Fallback` gives with `Q`.
+/// Provides `T` from the sources of a provider, else the value injected with `Q` (see `ProvideTo`).
 ///
 /// The temporary provider creating the fields of a struct after its sources asks the provider
 /// creating the struct this way: a type that no source gives is injected with the temporary
@@ -455,36 +455,52 @@ pub trait ProvideOr<'prov, T, Q> {
     fn provide_or(&'prov self, injector: &'prov Q) -> T;
 }
 
-/// The selected source or the fallback of `ProvideOr` (see `SelectOr`).
+/// The selected source of a temporary provider (see `SelectFields`): `ProvideAt` for
+/// `(Bool<true>, At<N>)`, else what the provider creating the struct gives (`ProvideOr`). Each
+/// temporary provider implements it for its own type: a dependency of a field goes through as few
+/// steps as possible, which keeps longer dependency chains within the recursion limit.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{T}` cannot be provided by `{Self}`",
+    label = "`{T}` is not provided by `{Self}`",
+    note = "`{Self}` is the temporary provider creating a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
+)]
 pub trait SourceOr<'prov, T, Key, Q> {
     /// Provides the value.
     fn source_or(&'prov self, injector: &'prov Q) -> T;
 }
 
-impl<'prov, P: ProvideAt<'prov, T, At<N>>, T, Q, const N: usize>
-    SourceOr<'prov, T, (Bool<true>, At<N>), Q> for P
+/// What a provider `O` gives to the temporary provider of a struct it creates (`Self`, see
+/// `ProvideOr`), for the key of its source of `T` (see `SelectOr`): its source (`ProvideAt`) for
+/// `(Bool<true>, At<N>)`, else the value injected with the temporary provider. A trait of the
+/// temporary provider rather than of `O`: when a dependency is missing, rustc reports it with this
+/// message, rather than the one of the provider's request.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{T}` cannot be provided by `{O}`",
+    label = "`{T}` is not provided by `{O}`",
+    note = "`{O}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
+    note = "a field after the sources of a struct is created by a temporary provider (`{Self}`): it gives the sources of the fields before it, then what the provider creating the struct gives"
+)]
+pub trait ProvideTo<'prov, T, O, Key> {
+    /// Provides the value from `provider`, or injects it with `self`.
+    fn provide_to(&'prov self, provider: &'prov O) -> T;
+}
+
+impl<'prov, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
+    ProvideTo<'prov, T, O, (Bool<true>, At<N>)> for Q
 {
     #[inline(always)]
-    fn source_or(&'prov self, _: &'prov Q) -> T {
-        self.provide_at()
+    fn provide_to(&'prov self, provider: &'prov O) -> T {
+        provider.provide_at()
     }
 }
 
-impl<'prov, P: Fallback<'prov, T, Q>, T, Q, K> SourceOr<'prov, T, (Bool<false>, K), Q> for P {
+impl<'prov, T: Injectable<'prov, Q>, O, Q, K> ProvideTo<'prov, T, O, (Bool<false>, K)> for Q {
     #[inline(always)]
-    fn source_or(&'prov self, injector: &'prov Q) -> T {
-        self.fallback(injector)
+    fn provide_to(&'prov self, _: &'prov O) -> T {
+        T::inject(self)
     }
-}
-
-/// What a provider gives for a type that none of its sources gives: the value injected with `Q`,
-/// or, for the temporary provider of a struct's fields, what the provider creating the struct
-/// gives. Implemented by each provider.
-#[doc(hidden)]
-pub trait Fallback<'prov, T, Q> {
-    /// Provides the value.
-    fn fallback(&'prov self, injector: &'prov Q) -> T;
 }
 
 /// The values of `T` given by the sources of a provider, possibly none (unlike `Iterable`). The
