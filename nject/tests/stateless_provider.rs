@@ -256,6 +256,25 @@ fn inject_factories_borrowing_params_of_a_generic_injectable_should_get_values_f
 }
 
 #[test]
+fn inject_factory_input_using_a_generic_param_should_be_kept_with_the_injectable_lifetime() {
+    // Given
+    struct Wrapper<T>(T);
+    #[injectable]
+    struct Field<'a, T>(#[inject(|wrapper: &'a Wrapper<T>| wrapper)] &'a Wrapper<T>);
+    #[inject(|wrapper: &'a Wrapper<T>| Self(wrapper))]
+    struct Struct<'a, T>(&'a Wrapper<T>);
+    #[provider]
+    struct Provider<T>(#[provide] Wrapper<T>);
+    let provider = Provider(Wrapper(7u8));
+    // When
+    let field: Field<u8> = provider.provide();
+    let value: Struct<u8> = provider.provide();
+    // Then
+    assert!(core::ptr::eq(field.0, &provider.0));
+    assert!(core::ptr::eq(value.0, &provider.0));
+}
+
+#[test]
 fn inject_factories_with_elided_lifetimes_should_get_values_from_the_provider() {
     // Given
     #[derive(Debug, PartialEq)]

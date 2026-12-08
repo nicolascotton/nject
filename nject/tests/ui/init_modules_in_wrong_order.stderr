@@ -23,6 +23,7 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
    | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, u16>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u16>`
 note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_modules_in_wrong_order.rs:12:1
    |

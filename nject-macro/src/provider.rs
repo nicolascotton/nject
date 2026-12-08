@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, input_param_bounds, member, provided_type,
-    shorten_shared_ref, type_key::import_key, with_lint_attrs,
+    DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
+    ensure_path_only_attr, error, fresh_ident, member, shorten_shared_ref, type_key::import_key,
+    with_lint_attrs,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -234,8 +234,9 @@ fn gen_imports_for_import_attr(
     Ok((outputs, modules))
 }
 
-/// The `nject::ImportAt` impls of a provider or scope (`self_type`), keyed by field number from 1
-/// so generic or overlapping imports never conflict in coherence.
+/// The `nject::__private::ImportAt` impls of a provider or scope (`self_type`), iterating over the
+/// exports of its imports, keyed by field number from 1 so generic or overlapping imports never
+/// conflict in coherence.
 fn gen_import_impls(
     self_type: &proc_macro2::TokenStream,
     generic_params: &[&GenericParam],
@@ -244,19 +245,25 @@ fn gen_import_impls(
 ) -> Vec<proc_macro2::TokenStream> {
     let module_tys = modules.iter().map(|m| &m.ty);
     let names = quote! { #self_type #(#generic_params)* #where_predicates #(#module_tys)* };
-    let member = fresh_ident(format_ident!("NjectModule"), &names);
+    let requested = fresh_ident(format_ident!("Njecty"), &names);
     modules
         .iter()
         .enumerate()
         .map(|(index, ImportedModule { ty: module, path, .. })| {
             let number = proc_macro2::Literal::usize_unsuffixed(index + 1);
+            // See the `ProvideAt` impls of the imports in `gen_sources` for `AsModule<&'prov ()>`.
+            let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
+            let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #self_type> };
             quote! {
-                impl<#(#generic_params,)* #member> ::nject::__private::ImportAt<::nject::__private::At<#number>, #member> for #self_type
-                    where #module: ::nject::__private::AsModule<#member, Module = #member>, #where_predicates
+                impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAt<'prov, ::nject::__private::At<#number>, #requested> for #self_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        #as_module::Module: #iterate,
                 {
                     #[inline]
-                    fn reference_at(&self) -> &#member {
-                        <#module as ::nject::__private::AsModule<#member>>::as_module(&self.#path)
+                    fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                        <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), self, index)
                     }
                 }
             }
@@ -401,20 +408,23 @@ fn gen_sources(
         .map(proc_macro2::Literal::usize_unsuffixed)
         .collect::<Vec<_>>();
     let (module_numbers, provide_numbers) = numbers.split_at(modules.len());
+    // `AsModule<&'prov ()>` names `'prov`: a bound naming no param of the impl would be checked
+    // where the provider is declared, adding misleading errors for an import that isn't a module.
+    // `&'prov Self` would require the provider to outlive `'prov`, which a bound for every provider
+    // borrow (`for<'p>`, ex: in generic code) only satisfies with a `'static` provider.
     let module_impls = modules.iter().zip(module_numbers).map(
         |(ImportedModule { ty: module, path, .. }, number)| {
             quote! {
                 impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<#number>> for #provider_type
                     where
-                        Self: 'prov,
                         #where_predicates
-                        #module: ::nject::__private::AsModule<&'prov Self>,
-                        <#module as ::nject::__private::AsModule<&'prov Self>>::Module: ::nject::__private::ModuleProvide<'prov, #requested, #provider_type> + 'prov,
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        <#module as ::nject::__private::AsModule<&'prov ()>>::Module: ::nject::__private::ModuleProvide<'prov, #requested, #provider_type>,
                 {
                     #[inline]
                     fn provide_at(&'prov self) -> #requested {
-                        <<#module as ::nject::__private::AsModule<&'prov Self>>::Module as ::nject::__private::ModuleProvide<'prov, #requested, #provider_type>>::module_provide(
-                            <#module as ::nject::__private::AsModule<&'prov Self>>::as_module(&self.#path),
+                        <<#module as ::nject::__private::AsModule<&'prov ()>>::Module as ::nject::__private::ModuleProvide<'prov, #requested, #provider_type>>::module_provide(
+                            <#module as ::nject::__private::AsModule<&'prov ()>>::as_module(&self.#path),
                             self,
                         )
                     }
@@ -424,15 +434,9 @@ fn gen_sources(
     );
     let provide_impls = entries.iter().zip(provide_numbers).map(
         |(
-            ProvideEntry {
-                ty,
-                body,
-                inputs,
-                input_tys,
-            },
+            ProvideEntry { ty, body, inputs },
             number,
         )| {
-            let input_bounds = input_param_bounds(provider_generics, input_tys);
             let (output_param, outlives, output_ty, result) =
                 match syn::parse2::<Type>(ty.clone()) {
                     Ok(parsed) => shorten_shared_ref(&parsed, body.clone(), &short),
@@ -440,7 +444,7 @@ fn gen_sources(
                 };
             quote! {
                 impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                    where #outlives #input_bounds #where_predicates #(Self: ::nject::Provider<'prov, #inputs>,)*
+                    where #outlives #where_predicates #(Self: ::nject::__private::ProvideInput<'prov, #inputs>,)*
                 {
                     #[inline]
                     fn provide_at(&'prov self) -> #output_ty {
@@ -463,7 +467,10 @@ fn gen_sources(
         &entries
             .iter()
             .zip(provide_numbers)
-            .map(|(ProvideEntry { ty, .. }, number)| quote! { ::nject::__private::Leaf<#ty, #number> })
+            .map(|(ProvideEntry { ty, .. }, number)| {
+                let ty = borrow_fn(ty.clone());
+                quote! { ::nject::__private::Leaf<#ty, #number> }
+            })
             .collect::<Vec<_>>(),
     );
     let sources = quote! { ::nject::__private::Node<#modules_tree, #provides_tree> };
@@ -488,12 +495,14 @@ fn gen_sources(
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov, #requested> for #provider_type
             where
-                Self: 'prov,
                 #iterated: ::nject::__private::IterateSources<'prov, Self, #requested>,
                 #distinct_bound
                 #where_predicates
         {
-            type Iter = ::nject::Iter<'prov, Self, #requested>;
+            type Iter
+                = ::nject::Iter<'prov, Self, #requested>
+            where
+                Self: 'prov;
 
             #[inline]
             fn iter(&'prov self) -> Self::Iter {
@@ -517,7 +526,7 @@ fn gen_sources(
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::Provider<'prov, #requested> for #provider_type
             where
-                Self: 'prov + #selected,
+                Self: #selected,
                 #sources: #select,
                 #distinct_bound
                 #where_predicates
@@ -687,12 +696,10 @@ fn gen_unified_scope_imports(
 struct ProvideEntry {
     ty: proc_macro2::TokenStream,
     body: proc_macro2::TokenStream,
-    /// Bounds for declared factory inputs. Even concrete providers need these: otherwise a
-    /// factory which selects itself compiles into unbounded runtime recursion.
+    /// The factory inputs as functions of the provider borrow (see `borrow_fn`), for their bounds.
+    /// Even concrete providers need these: otherwise a factory which selects itself compiles into
+    /// unbounded runtime recursion.
     inputs: Vec<proc_macro2::TokenStream>,
-    /// The written types of the factory inputs, for the bounds making `inputs` valid (see
-    /// `input_param_bounds`).
-    input_tys: Vec<Type>,
 }
 
 /// The `#[provide]`s on the fields of a provider (`fields_path_prefix`: the path to them from
@@ -714,7 +721,6 @@ fn provide_entries_on_fields(
                     ty,
                     body,
                     inputs: Vec::new(),
-                    input_tys: Vec::new(),
                 }
             })
         })
@@ -745,17 +751,16 @@ fn provide_entries_on_struct(
         .map(|a| a.parse_args::<TypedFactory>().unwrap())
         .map(|t| {
             let (ty, inputs, value) = (elide_to_prov(&t.ty), t.factory.inputs, t.factory.body);
-            let input_types = inputs
+            let input_fns = inputs
                 .iter()
                 .map(|i| {
-                    let ty = provided_type(&i.ty);
+                    let ty = borrow_fn(i.ty.to_token_stream());
                     match scope {
                         Some(s) => replace_self(ty, &s.provider_type, None),
                         None => ty,
                     }
                 })
-                .collect();
-            let input_tys = inputs.iter().map(|i| (*i.ty).clone()).collect();
+                .collect::<Vec<_>>();
             let (ty, inputs, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -789,11 +794,10 @@ fn provide_entries_on_struct(
             ProvideEntry {
                 ty,
                 body: quote! {
-                    #(let #inputs = self.provide();)*
+                    #(let #inputs = ::nject::__private::ProvideInput::<'prov, #input_fns>::provide_input(self);)*
                     #value
                 },
-                inputs: input_types,
-                input_tys,
+                inputs: input_fns,
             }
         });
     input_provide_outputs.collect()

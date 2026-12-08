@@ -11,7 +11,7 @@ help: the trait `nject::__private::Exported<Root, u16>` is not implemented for `
    |
    | impl<P, T> Exported<P, T> for Bool<true> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: required for `nject::__private::Leaf<&u8, 1>` to implement `nject::__private::IterateSources<'_, Root, u16>`
+   = note: required for `nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov u8, 1>` to implement `nject::__private::IterateSources<'_, Root, u16>`
 note: required for `Root` to implement `Iterable<'_, u16>`
   --> tests/ui/disabled_import_is_not_iterable.rs:7:1
    |
