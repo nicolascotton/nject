@@ -4,8 +4,12 @@
 use crate::Provider;
 pub use crate::init_context::WithModules;
 pub use crate::partial::{
-    AsWritten, Before, Creating, FieldAt, Fields, HasLifetimes, InScope, Index, InjectField,
-    IterateBefore, Precedes, SelectBefore, SelectFields, Values, value_id,
+    Before, Creating, Fields, InScope, Index, IterateBefore, Precedes, SelectBefore, Values,
+    select_fields, value_id,
+};
+pub use crate::resolve::{
+    Action, Dep, FieldKeyFrom, FieldSources, Forward, Input, KeyFrom, KeyOf, Merge, OuterKey,
+    Request, Resolve, Selection, Sources, Written, resolve, select, with_input, with_written,
 };
 pub use crate::short::{
     ImportAtShort, IterateModuleShort, LongLeaf, ModuleKeyShort, ModuleProvideShort,
@@ -13,137 +17,15 @@ pub use crate::short::{
     ShortModuleLeaf,
 };
 pub use crate::type_selection::{
-    At, Bool, DistinctImports, Empty, ExportTree, Exported, ForBorrow, ForField, HasExport,
-    ImportAt, ImportedOnce, ImportsDisjoint, IterateAll, IterateCount, IterateExports,
-    IterateModule, IterateSome, IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports,
-    ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, ProvideTo, Select,
-    SelectOr, SourceOr, names_borrow, provide_field,
+    At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
+    ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule, IterateSome,
+    IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
+    ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
 };
-use core::marker::gca;
 #[cfg(feature = "macro")]
 pub use nject_macro::{
     InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr, ScopeHelperAttr,
 };
-
-/// Provides a factory input, for the bounds of generated factories. `F` is the type of the input
-/// as a function of the provider borrow (see `OfBorrow`): `for<'b> fn(&'b ()) -> Wrapper` gives
-/// `Wrapper<'prov>` (Rust elides even a hidden path lifetime to the borrow), and is valid in bounds
-/// without the generic params it uses outliving `'prov`.
-#[doc(hidden)]
-// Reported when rustc doesn't report the missing type itself (ex: in the bounds of a field after the
-// sources of a struct, for every borrow of its temporary provider).
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot provide a factory input: `{F}`",
-    label = "a factory input is not provided by `{Self}`",
-    note = "the input is the type returned by `{F}`, for the provider borrow",
-    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
-)]
-pub trait ProvideInput<'prov, F: OfBorrow<&'prov ()>> {
-    fn provide_input(&'prov self) -> F::Value;
-}
-
-impl<'prov, P: Provider<'prov, F::Value>, F: OfBorrow<&'prov ()>> ProvideInput<'prov, F> for P {
-    #[inline(always)]
-    fn provide_input(&'prov self) -> F::Value {
-        self.provide()
-    }
-}
-
-/// Whether the type of a factory input, written as a function of the provider borrow (see
-/// `OfBorrow`), names the borrow (see `names_borrow`).
-const NAMES_BORROW<F: for<'b> OfBorrow<&'b ()>>: bool = names_borrow::<F, &'static ()>();
-
-/// Whether the type of a factory input names the provider borrow (see `NAMES_BORROW`), as an
-/// associated type: a `gca!` call takes no projection.
-#[doc(hidden)]
-pub trait NamesBorrow {
-    /// `Bool<true>` if it names it.
-    type Found;
-}
-
-impl<F: for<'b> OfBorrow<&'b ()>> NamesBorrow for F {
-    type Found = Bool<{ gca!(NAMES_BORROW::<F>) }>;
-}
-
-/// Provides a factory input of a field to the temporary provider creating it: as a field (see
-/// `ForField`) if its type doesn't name the provider borrow (ex: `T = &'a Config`, or `&'static
-/// Config`), else for every borrow of the temporary provider, as a dependency.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot provide a factory input: `{F}`",
-    label = "a factory input is not provided by `{Self}`",
-    note = "the input is the type returned by `{F}`, for the provider borrow",
-    note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
-)]
-pub trait ProvideInputOr<'prov, F: OfBorrow<&'prov ()>> {
-    /// Provides the input.
-    fn provide_input_or(&'prov self) -> F::Value;
-}
-
-impl<'prov, P, F> ProvideInputOr<'prov, F> for P
-where
-    F: OfBorrow<&'prov ()> + NamesBorrow,
-    P: InputOr<'prov, F, <F as NamesBorrow>::Found>,
-{
-    #[inline(always)]
-    fn provide_input_or(&'prov self) -> F::Value {
-        <P as InputOr<'prov, F, <F as NamesBorrow>::Found>>::input_or(self)
-    }
-}
-
-/// A factory input of a field (see `ProvideInputOr`): `Bool<true>` if its type names the borrow.
-#[doc(hidden)]
-pub trait InputOr<'prov, F: OfBorrow<&'prov ()>, Found> {
-    /// Provides the input.
-    fn input_or(&'prov self) -> F::Value;
-}
-
-impl<'prov, P, F> InputOr<'prov, F, Bool<true>> for P
-where
-    F: OfBorrow<&'prov ()>,
-    P: ProvideOr<'prov, 'prov, F::Value, P, ForBorrow>,
-{
-    #[inline(always)]
-    fn input_or(&'prov self) -> F::Value {
-        self.provide_or(self)
-    }
-}
-
-impl<'prov, P, F> InputOr<'prov, F, Bool<false>> for P
-where
-    F: OfBorrow<&'prov ()>,
-    P: ProvideOr<'prov, 'prov, F::Value, P, ForField>,
-{
-    #[inline(always)]
-    fn input_or(&'prov self) -> F::Value {
-        self.provide_or(self)
-    }
-}
-
-/// `with_input`, for the temporary provider creating a field (see `ProvideInputOr`).
-#[doc(hidden)]
-#[inline(always)]
-pub fn with_input_or<'prov, P: ProvideInputOr<'prov, F>, F: for<'b> OfBorrow<&'b ()>, R>(
-    provider: &'prov P,
-    factory: impl for<'b> FnOnce(<F as OfBorrow<&'b ()>>::Value) -> R,
-) -> R {
-    factory(provider.provide_input_or())
-}
-
-/// Calls the factory of an injectable with one of its inputs, for an input using the generic params
-/// of the injectable. The factory is higher-ranked over the provider borrow: there, the input's type
-/// (ex: `&'b Wrapper<T>`) needs no bound for them to outlive `'prov`, so the injectable can be bound
-/// for every provider borrow (`for<'p>`, ex: in generic code) without being `'static`. Unlike a
-/// provider's or a module's factory, an injectable's has no `&'prov self` implying it.
-#[doc(hidden)]
-#[inline(always)]
-pub fn with_input<'prov, P: ProvideInput<'prov, F>, F: for<'b> OfBorrow<&'b ()>, R>(
-    provider: &'prov P,
-    factory: impl for<'b> FnOnce(<F as OfBorrow<&'b ()>>::Value) -> R,
-) -> R {
-    factory(provider.provide_input())
-}
 
 /// Creates the value of the `Key`-th export of a module (`At<N>` from 1), in the order they are
 /// written: on its struct, then on its fields.

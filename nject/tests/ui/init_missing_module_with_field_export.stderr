@@ -12,14 +12,14 @@ help: the trait `Injectable<'_, nject::__private::WithModules<()>>` is not imple
  3 | #[injectable]
    | ^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Config`, found `&Config`
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, &Config>`
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_missing_module_with_field_export.rs:17:1
    |
 17 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, nject::__private::WithModules<()>>`
    = note: 3 redundant requirements hidden
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Dep<Provider>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, Provider>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
    = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -4,17 +4,21 @@ error[E0277]: `Provider` cannot iterate over `u16`
 17 |     let _ = provider.iter::<u16>().count();
    |                             ^^^ `u16` is not given by a `#[provide]` of `Provider` or exported by the modules it imports, or one of its sources misses a dependency
    |
-help: the trait `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u8>` is not implemented for `Provider`
+help: the trait `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `Provider`
   --> tests/ui/iterated_export_misses_a_dependency.rs:12:1
    |
 12 | struct Provider(#[import] Module);
    | ^^^^^^^^^^^^^^^
    = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported (`#[export]`) by the modules it imports, created with their dependencies
-help: the trait `Iterable<'_, Njecty>` is conditionally implemented for `Provider`
-  --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
+help: `__NjectPartialProvider<'nject_l, 'nject_o, NjectOuter, NJECT_K>` implements trait `nject::__private::Resolve<'p, R, K>`
+  --> tests/ui/iterated_export_misses_a_dependency.rs:9:1
    |
-10 | #[provider]
-   | ^^^^^^^^^^^ unsatisfied requirement introduced here: `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u16, 2>>: nject::__private::IterateSources<'_, Provider, _>`
+ 9 | #[injectable]
+   | ^^^^^^^^^^^^^
+   | |
+   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<1>)>`
+   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<2>)>`
+   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<3>)>`
 note: required for `Module` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, u16, Provider>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:4:1
    |
@@ -46,7 +50,7 @@ note: required by a bound in `Provider::iter`
    |
 10 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `Provider::iter`
-   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u16>`, but its trait bounds were not satisfied
   --> tests/ui/iterated_export_misses_a_dependency.rs:17:36

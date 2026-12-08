@@ -3,13 +3,13 @@
 //! capture the caller's type or const parameters.
 
 use crate::__private::AsModule;
-use crate::partial::{HasLifetimes, InjectField};
-use crate::short::{IterateModuleShort, ModuleProvideShort};
+use crate::resolve::{Dep, KeyOf, Request, Resolve, resolve};
+use crate::short::{IterateModuleShort, ModuleProvideShort, ProvideAtBorrow};
 use crate::type_selection::{
-    At, Bool, ExportTree, ForBorrow, ForField, IterateAll, IterateModule, IterateSources,
-    IterateTree, ModuleExports, ModuleProvide, Node, ProvideOr, same,
+    At, Bool, ExportTree, IterateAll, IterateModule, IterateSources, IterateTree, ModuleExports,
+    ModuleProvide, Node, ProvideAt, same,
 };
-use crate::{Injectable, Iter, Iterable, Provider};
+use crate::{Iter, Iterable, Provider};
 use core::marker::{PhantomData, gca};
 
 /// Intermediate provider of `init!`, creating each listed module, then the value, from the exports
@@ -20,9 +20,14 @@ use core::marker::{PhantomData, gca};
 pub struct WithModules<S>(S);
 
 impl<S> WithModules<S> {
+    /// The listed modules are checked here, whatever the value created from them: a module listed
+    /// twice is reported as such.
     #[inline]
     #[doc(hidden)]
-    pub fn new(modules: S) -> Self {
+    pub fn new(modules: S) -> Self
+    where
+        S: Valid,
+    {
         Self(modules)
     }
 }
@@ -51,10 +56,13 @@ pub trait Import<Module> {
         Module: IterateModuleShort<'p, V, Self>;
 }
 
-impl<'p, T: Injectable<'p, Self>> Provider<'p, T> for WithModules<()> {
+impl<'p, T> Provider<'p, T> for WithModules<()>
+where
+    Self: KeyOf<Dep<T>, &'p ()> + Resolve<'p, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
+{
     #[inline]
     fn provide(&'p self) -> T {
-        T::inject(self)
+        resolve::<Dep<T>, Self>(self)
     }
 }
 
@@ -311,6 +319,8 @@ where
     }
 }
 
+/// The source of `T` in the listed modules: `2` for an export, `1` for a listed module (a reference
+/// to it), `0` for none.
 const SOURCE<T, C, S: ExportTree<T, C> + ExportTree<T, ByReference>>: usize =
     if <S as ExportTree<T, C>>::LAST != 0 {
         2
@@ -320,137 +330,82 @@ const SOURCE<T, C, S: ExportTree<T, C> + ExportTree<T, ByReference>>: usize =
         0
     };
 
-pub trait InitKey<T, C> {
-    type Key;
+const INIT_FOUND<R: Request<C>, C, S>: bool = SOURCE::<R::Value, C, S> != 0
+where
+    S: ExportTree<R::Value, C> + ExportTree<R::Value, ByReference>;
+const INIT_NUMBER<R: Request<C>, C, S>: usize = SOURCE::<R::Value, C, S>
+where
+    S: ExportTree<R::Value, C> + ExportTree<R::Value, ByReference>;
+// An export for the borrow: a long reference for the borrow (see `crate::short`).
+const INIT_BORROW<R: Request<C>, C, S>: bool = SOURCE::<R::Value, C, S> == 2 && R::BORROW
+where
+    S: ExportTree<R::Value, C> + ExportTree<R::Value, ByReference>;
+
+// The key of a request (see `KeyOf`): the listed modules and their exports, else the value
+// injected with the intermediate provider.
+impl<R, C> KeyOf<R, C> for WithModules<()> {
+    type K = (Bool<false>, At<0>, Bool<false>, At<0>);
 }
 
-impl<T, C, S: ExportTree<T, C> + ExportTree<T, ByReference>> InitKey<T, C> for S {
-    type Key = At<{ gca!(SOURCE::<T, C, S>) }>;
+// Separate impls for one module (`&M`) and for several (`(L, R)`), rather than for any `S`: the
+// impl for `WithModules<()>` would then be one of two candidates, and rustc would report a missing
+// dependency as the value that `init!` can't create, rather than with its type.
+macro_rules! with_modules_impls {
+    ($modules:ty, [$($generics:tt)*]) => {
+        impl<$($generics)*, Q: Request<C>, C> KeyOf<Q, C> for WithModules<$modules>
+        where
+            $modules: ExportTree<Q::Value, C> + ExportTree<Q::Value, ByReference>,
+        {
+            type K = (
+                Bool<{ gca!(INIT_FOUND::<Q, C, $modules>) }>,
+                At<{ gca!(INIT_NUMBER::<Q, C, $modules>) }>,
+                Bool<{ gca!(INIT_BORROW::<Q, C, $modules>) }>,
+                At<0>,
+            );
+        }
+
+        impl<'p, $($generics)*, T> Provider<'p, T> for WithModules<$modules>
+        where
+            Self: KeyOf<Dep<T>, &'p ()> + Resolve<'p, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
+        {
+            #[inline]
+            fn provide(&'p self) -> T {
+                resolve::<Dep<T>, Self>(self)
+            }
+        }
+    };
 }
 
-pub trait InitAt<'p, T, Key> {
-    fn value(&'p self) -> T;
-}
+with_modules_impls!(&'m M, ['m, M]);
+with_modules_impls!((L, R), [L, R]);
 
-impl<'p, T: Injectable<'p, Self>, S> InitAt<'p, T, At<0>> for WithModules<S> {
-    #[inline]
-    fn value(&'p self) -> T {
-        T::inject(self)
-    }
-}
-
-impl<'p: 'out, 'out, M, S> InitAt<'p, &'out M, At<1>> for WithModules<S>
+impl<'p: 'out, 'out, M, S> ProvideAt<'p, &'out M, At<1>> for WithModules<S>
 where
     Self: Import<M>,
 {
     #[inline]
-    fn value(&'p self) -> &'out M {
+    fn provide_at(&'p self) -> &'out M {
         self.reference()
     }
 }
 
-impl<'p, T, S: Lookup<T, &'p ()>> InitAt<'p, T, At<2>> for WithModules<S>
+impl<'p, T, S: Lookup<T, &'p ()>> ProvideAt<'p, T, At<2>> for WithModules<S>
 where
     S::Module: ModuleProvide<'p, T, Self>,
 {
     #[inline]
-    fn value(&'p self) -> T {
+    fn provide_at(&'p self) -> T {
         self.0.module_provide(self)
     }
 }
 
-impl<'p, T, S: Valid + InitKey<T, &'p ()>> Provider<'p, T> for WithModules<S>
-where
-    Self: InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>,
-{
-    #[inline]
-    fn provide(&'p self) -> T {
-        <Self as InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>>::value(self)
-    }
-}
-
-// What the intermediate provider gives to the fields of a struct created by its temporary provider,
-// and their dependencies (see `ProvideOr`): the listed modules and their exports, else the value
-// injected with `Q`.
-impl<'p, 'q, T: Injectable<'q, Q>, Q> ProvideOr<'p, 'q, T, Q, ForBorrow> for WithModules<()> {
-    #[inline]
-    fn provide_or(&'p self, injector: &'q Q) -> T {
-        T::inject(injector)
-    }
-}
-
-impl<'p, 'q, T, Q> ProvideOr<'p, 'q, T, Q, ForField> for WithModules<()>
-where
-    T: HasLifetimes + InjectField<'p, 'q, Self, Q, <T as HasLifetimes>::Found>,
-{
-    #[inline]
-    fn provide_or(&'p self, injector: &'q Q) -> T {
-        T::inject_field(self, injector)
-    }
-}
-
-impl<'p, 'q, T, Q, M, S: Valid + InitKey<T, &'p ()>> ProvideOr<'p, 'q, T, Q, M> for WithModules<S>
-where
-    Self: InitOr<'p, 'q, T, <S as InitKey<T, &'p ()>>::Key, Q, M>,
-{
-    #[inline]
-    fn provide_or(&'p self, injector: &'q Q) -> T {
-        <Self as InitOr<'p, 'q, T, <S as InitKey<T, &'p ()>>::Key, Q, M>>::value_or(self, injector)
-    }
-}
-
-pub trait InitOr<'p, 'q, T, Key, Q, M> {
-    fn value_or(&'p self, injector: &'q Q) -> T;
-}
-
-impl<'p, 'q, T: Injectable<'q, Q>, S, Q> InitOr<'p, 'q, T, At<0>, Q, ForBorrow> for WithModules<S> {
-    #[inline]
-    fn value_or(&'p self, injector: &'q Q) -> T {
-        T::inject(injector)
-    }
-}
-
-// Injected by the intermediate provider if it has a lifetime (see `InjectField`).
-impl<'p, 'q, T, S, Q> InitOr<'p, 'q, T, At<0>, Q, ForField> for WithModules<S>
-where
-    T: HasLifetimes + InjectField<'p, 'q, Self, Q, <T as HasLifetimes>::Found>,
-{
-    #[inline]
-    fn value_or(&'p self, injector: &'q Q) -> T {
-        T::inject_field(self, injector)
-    }
-}
-
-impl<'p, 'q, T, S, Q, M> InitOr<'p, 'q, T, At<1>, Q, M> for WithModules<S>
-where
-    Self: InitAt<'p, T, At<1>>,
-{
-    #[inline]
-    fn value_or(&'p self, _: &'q Q) -> T {
-        self.value()
-    }
-}
-
-// An export of a listed module, to a dependency: a long reference for the borrow (see
-// `crate::short`).
-impl<'p, 'q, T, S: Lookup<T, &'p ()>, Q> InitOr<'p, 'q, T, At<2>, Q, ForBorrow> for WithModules<S>
+impl<'p, T, S: Lookup<T, &'p ()>> ProvideAtBorrow<'p, T, At<2>> for WithModules<S>
 where
     S::Module: ModuleProvideShort<'p, T, Self>,
 {
     #[inline]
-    fn value_or(&'p self, _: &'q Q) -> T {
+    fn provide_at_borrow(&'p self) -> T {
         self.0.module_provide_short(self)
-    }
-}
-
-// To a field, as it gives it.
-impl<'p, 'q, T, S, Q> InitOr<'p, 'q, T, At<2>, Q, ForField> for WithModules<S>
-where
-    Self: InitAt<'p, T, At<2>>,
-{
-    #[inline]
-    fn value_or(&'p self, _: &'q Q) -> T {
-        self.value()
     }
 }
 

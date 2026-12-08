@@ -1,6 +1,6 @@
 mod common;
 pub use common::*;
-use nject::{injectable, provider};
+use nject::{injectable, module, provider};
 use std::rc::Rc;
 
 #[provider]
@@ -243,4 +243,42 @@ fn generic_provider_with_type_param_named_value_should_provide_and_iterate() {
     let provider = Provider::<()>(M, PhantomData);
     assert_eq!(provider.provide::<u8>(), 42);
     assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![42]);
+}
+
+#[test]
+fn factory_inputs_should_get_a_reference_with_a_provider_lifetime_through_bounds_for_every_borrow()
+{
+    // Given
+    struct Config(u16);
+    struct Exported(u16);
+    #[injectable]
+    struct Port(#[inject(|config: &Config| config.0 + 2)] u16);
+    #[injectable]
+    #[module]
+    #[export(Exported, |config: &Config| Exported(config.0 + 1))]
+    struct ExportModule;
+    #[provider]
+    struct Provider<'a> {
+        #[provide]
+        config: &'a Config,
+        #[import]
+        module: ExportModule,
+    }
+    // The inputs ask for the reference for the borrow: a bound for every borrow accepts them.
+    fn values<P>(provider: &P) -> (u16, u16)
+    where
+        for<'p> P: nject::Provider<'p, Exported> + nject::Provider<'p, Port>,
+    {
+        let (exported, port): (Exported, Port) = (provider.provide(), provider.provide());
+        (exported.0, port.0)
+    }
+    let config = Config(42);
+    let provider = Provider {
+        config: &config,
+        module: ExportModule,
+    };
+    // When
+    let values = values(&provider);
+    // Then
+    assert_eq!(values, (43, 44));
 }

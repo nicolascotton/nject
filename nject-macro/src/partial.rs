@@ -7,7 +7,8 @@
 
 use crate::core::{
     FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, fresh_ident, is_long_ref,
-    shorten_shared_ref, shorten_shared_ref_to_borrow,
+    request_bound, request_value, shorten_shared_ref, shorten_shared_ref_to_borrow,
+    written_request,
 };
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -143,8 +144,9 @@ impl Partial {
     }
 }
 
-/// A balanced tree of the sources, in the order of their fields (at the given indexes): each subtree
-/// in a `Fields`, with the indexes of its first and last fields (see `nject::__private::Fields`).
+/// A balanced tree of the sources, in the order of their fields (at the given indexes): each
+/// subtree in a `Fields`, with the indexes of its first and last fields (see
+/// `nject::__private::Fields`).
 fn fields_tree(leaves: &[(usize, TokenStream)]) -> TokenStream {
     let at = |i: usize| {
         let i = proc_macro2::Literal::usize_unsuffixed(i);
@@ -194,10 +196,7 @@ pub(crate) fn gen_partial(
     let names = quote! { #owner #(#generic_params)* #where_predicates #(#sources)* #(#struct_values_tokens)* };
     let outer = fresh_ident(format_ident!("NjectOuter"), &names);
     let requested = fresh_ident(format_ident!("Njecty"), &names);
-    let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let k = fresh_ident(format_ident!("NJECT_K"), &names);
-    let number_param = fresh_ident(format_ident!("NJECT_N"), &names);
-    let key_param = fresh_ident(format_ident!("NjectKey"), &names);
     let borrow = Lifetime::new(
         &format!("'{}", fresh_ident(format_ident!("nject_l"), &names)),
         Span::call_site(),
@@ -206,17 +205,15 @@ pub(crate) fn gen_partial(
         &format!("'{}", fresh_ident(format_ident!("nject_out"), &names)),
         Span::call_site(),
     );
-    // The borrow of the provider creating the struct, as it gives the fields (see
-    // `nject::__private::ForField`).
+    // The borrow of the provider creating the struct, at which it gives a request as written (see
+    // `nject::__private::Request::FIXED`).
     let outer_borrow = Lifetime::new(
         &format!("'{}", fresh_ident(format_ident!("nject_o"), &names)),
         Span::call_site(),
     );
-    let inj = Lifetime::new(
-        &format!("'{}", fresh_ident(format_ident!("nject_inj"), &names)),
-        Span::call_site(),
-    );
-    let mode = fresh_ident(format_ident!("NjectMode"), &names);
+    let request = fresh_ident(format_ident!("NjectRequest"), &names);
+    let number_ty = fresh_ident(format_ident!("NjectNumber"), &names);
+    let borrow_ty = fresh_ident(format_ident!("NjectBorrow"), &names);
     let (lifetime_params, other_params): (Vec<&GenericParam>, Vec<&GenericParam>) = generic_params
         .iter()
         .copied()
@@ -271,8 +268,8 @@ pub(crate) fn gen_partial(
         let (number, module) = (number(n), module_type(&s.field.ty));
         let as_module = as_module(module);
         // To the dependencies, for the borrow of the temporary provider: the modules' long exports
-        // too (see `nject::__private::LongLeaf`). To the fields, as the module exports them (see
-        // `nject::__private::ForField`).
+        // too (see `nject::__private::LongLeaf`). To a request as written, as the module exports
+        // them (see `nject::__private::Written`).
         let provide = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, Self> };
         let provide_long = quote! { ::nject::__private::ModuleProvide<'prov, #requested, Self> };
         let iterate = quote! { ::nject::__private::IterateModuleShort<'prov, #requested, Self> };
@@ -323,16 +320,23 @@ pub(crate) fn gen_partial(
         .map(|value| {
             let ty = elide_to_prov(&value.ty).to_token_stream();
             let inputs = &value.factory.inputs;
-            let input_fns = inputs
+            let requests = inputs
                 .iter()
-                .map(|i| borrow_fn(i.ty.to_token_stream()))
+                .map(|i| written_request(i.ty.to_token_stream()))
                 .collect::<Vec<_>>();
+            let values = requests
+                .iter()
+                .map(|request| request_value(request, &quote! { self }));
             let body = &value.factory.body;
             let body = quote! {
-                #(let #inputs = ::nject::__private::ProvideInputOr::<'prov, #input_fns>::provide_input_or(self);)*
+                #(let #inputs = #values;)*
                 #body
             };
-            (ty, body, input_fns)
+            let bounds = requests
+                .iter()
+                .map(|request| request_bound(&quote! { Self }, request, &quote! { 'prov }))
+                .collect::<Vec<_>>();
+            (ty, body, bounds)
         })
         .collect::<Vec<_>>();
     let value_types = struct_value_types
@@ -355,9 +359,9 @@ pub(crate) fn gen_partial(
             // A long reference (ex: with a lifetime of the struct) is only given to the
             // dependencies for the borrow of the temporary provider, which `&'prov self` implies it
             // outlives: a bound for every borrow (`for<'l>`) would else require it to be `'static`.
-            // The fields themselves get it as written (`ProvideAt`, see
-            // `nject::__private::ForField`). The other values are given the same way to both, with
-            // `ProvideAtBorrow` (see `nject::__private::AsWritten`).
+            // A request as written gets it as written (`ProvideAt`, see
+            // `nject::__private::Written`). The other values are given the same way to both, with
+            // `ProvideAtBorrow` (see `nject::__private::select_fields`).
             let parsed = syn::parse2::<Type>(ty.clone()).ok();
             let long = parsed.as_ref().filter(|parsed| is_long_ref(parsed));
             let (output_param, outlives, output_ty, result) = match &parsed {
@@ -373,7 +377,7 @@ pub(crate) fn gen_partial(
                 quote! {
                     #[doc(hidden)]
                     impl<'prov, #output_param #params> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                        where #outlives #where_predicates #(Self: ::nject::__private::ProvideInputOr<'prov, #inputs>,)*
+                        where #outlives #where_predicates #(#inputs)*
                     {
                         #[inline]
                         fn provide_at(&'prov self) -> #output_ty {
@@ -385,7 +389,7 @@ pub(crate) fn gen_partial(
             quote! {
                 #[doc(hidden)]
                 impl<'prov, #output_param #params> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                    where #outlives #where_predicates #(Self: ::nject::__private::ProvideInputOr<'prov, #inputs>,)*
+                    where #outlives #where_predicates #(#inputs)*
                 {
                     #[inline]
                     fn provide_at_borrow(&'prov self) -> #output_ty {
@@ -463,80 +467,29 @@ pub(crate) fn gen_partial(
         .collect::<Vec<_>>();
     let at_k = quote! { ::nject::__private::At<#k> };
     let context = quote! { ::nject::__private::Before<'prov, #at_k> };
-    let selected = quote! { (#modules_tree, #slots_ty) };
-    // A field selects among the sources it can get, its dependencies among all (see
-    // `nject::__private::SelectFields`).
-    let select_fields = |mode: &TokenStream| quote! { ::nject::__private::SelectFields<#requested, &'prov (), #context, #at_k, #mode> };
-    let key = |mode: &TokenStream| {
-        let select_fields = select_fields(mode);
-        quote! { <#selected as #select_fields>::Key }
-    };
-    let (select_fields_mode, key_mode) = (select_fields(&quote! { #mode }), key(&quote! { #mode }));
-    let source_or = quote! { ::nject::__private::SourceOr<'prov, #inj, #requested, #key_mode, #injector, #mode> };
-    let provide_or =
-        quote! { ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> };
-    let for_borrow = quote! { ::nject::__private::ForBorrow };
-    let for_field = quote! { ::nject::__private::ForField };
-    let outer_or = |borrow: &Lifetime, mode: &TokenStream| quote! { ::nject::__private::ProvideOr<#borrow, #inj, #requested, #injector, #mode> };
-    let (outer_or_borrow, outer_or_field) = (
-        outer_or(&Lifetime::new("'prov", Span::call_site()), &for_borrow),
-        outer_or(&outer_borrow, &for_field),
+    let request_trait = quote! { ::nject::__private::Request<&'prov ()> };
+    let request_value_ty = quote! { <#request as #request_trait>::Value };
+    let field_key = quote! { ::nject::__private::FieldKeyFrom<#request, &'prov (), #at_k> };
+    let forward = quote! { ::nject::__private::Forward<#request> };
+    let outer_key = quote! { <#outer as ::nject::__private::KeyOf<#forward, &'prov ()>>::K };
+    let forward_bound = request_bound(&outer.to_token_stream(), &forward, &quote! { 'prov });
+    let forward_value = request_value(&forward, &quote! { outer });
+    // A request as written, at the borrow of the provider creating the struct.
+    let as_written = quote! { ::nject::__private::Dep<#request_value_ty> };
+    let as_written_bound = request_bound(
+        &outer.to_token_stream(),
+        &as_written,
+        &outer_borrow.to_token_stream(),
     );
-    let (select_fields_borrow, key_borrow) = (select_fields(&for_borrow), key(&for_borrow));
-    let self_source_or = quote! { ::nject::__private::SourceOr<'prov, 'prov, #requested, #key_borrow, Self, #for_borrow> };
-    let at_number = quote! { ::nject::__private::At<#number_param> };
-    let field_at = quote! { ::nject::__private::FieldAt<'prov, #requested, #at_number, <#slots_ty as ::nject::__private::AsWritten<&'prov (), #at_number>>::Found> };
-    let found = |mode: &TokenStream| quote! { ::nject::__private::SourceOr<'prov, #inj, #requested, (::nject::__private::Bool<true>, #at_number), #injector, #mode> };
-    let at_borrow = quote! { ::nject::__private::ProvideAtBorrow<'prov, #requested, #at_number> };
-    // Without long references nor modules, a source is given the same way to the dependencies and
-    // to the fields (see `nject::__private::AsWritten`).
-    let as_written = !modules.is_empty()
-        || value_types
-            .iter()
-            .any(|(ty, _, _)| syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t)));
-    let found_impls = match as_written {
-        false => {
-            let found = found(&quote! { #mode });
-            quote! {
-                #[doc(hidden)]
-                impl<'prov, #inj, #params, #requested, #injector, #mode, const #number_param: usize> #found for #self_ty
-                    where Self: #at_borrow, #where_predicates
-                {
-                    #[inline]
-                    fn source_or(&'prov self, _: &#inj #injector) -> #requested {
-                        <Self as #at_borrow>::provide_at_borrow(self)
-                    }
-                }
-            }
-        }
-        true => {
-            let (found_borrow, found_field) = (found(&for_borrow), found(&for_field));
-            quote! {
-                #[doc(hidden)]
-                impl<'prov, #inj, #params, #requested, #injector, const #number_param: usize> #found_borrow for #self_ty
-                    where Self: #at_borrow, #where_predicates
-                {
-                    #[inline]
-                    fn source_or(&'prov self, _: &#inj #injector) -> #requested {
-                        <Self as #at_borrow>::provide_at_borrow(self)
-                    }
-                }
-
-                #[doc(hidden)]
-                impl<'prov, #inj, #params, #requested, #injector, const #number_param: usize> #found_field for #self_ty
-                    where
-                        #slots_ty: ::nject::__private::AsWritten<&'prov (), #at_number>,
-                        Self: #field_at,
-                        #where_predicates
-                {
-                    #[inline]
-                    fn source_or(&'prov self, _: &#inj #injector) -> #requested {
-                        <Self as #field_at>::field_at(self)
-                    }
-                }
-            }
-        }
+    let as_written_value = request_value(&as_written, &quote! { self.outer });
+    let no_source = |action: usize| {
+        let action = proc_macro2::Literal::usize_unsuffixed(action);
+        quote! { (::nject::__private::Bool<false>, #number_ty, #borrow_ty, ::nject::__private::At<#action>) }
     };
+    let (forwarded, asked, outer_injected) = (no_source(1), no_source(2), no_source(3));
+    let dep = quote! { ::nject::__private::Dep<#requested> };
+    let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
+    let provide_value = request_value(&dep, &quote! { self });
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     let iterate_all = quote! { ::nject::__private::IterateAll<'prov, #requested> };
     let doc = format!(
@@ -589,56 +542,86 @@ pub(crate) fn gen_partial(
             type Field = ::nject::__private::At<#k>;
         }
 
+        // The selection among the struct's values and the sources of the fields before (see
+        // `nject::__private::FieldSources`): the slots stand for them.
         #[doc(hidden)]
-        impl<'prov, #inj, #params, #requested, #injector, #mode> #provide_or for #self_ty
+        impl<'prov, #borrow, #(#generic_params,)* #request, const #k: usize> ::nject::__private::FieldSources<#request, &'prov (), #at_k> for #slots_ty
             where
-                #selected: #select_fields_mode,
-                Self: #source_or,
+                #request: #request_trait,
+                #modules_tree: ::nject::__private::ExportTree<#request_value_ty, #context>,
+                #where_predicates
+        {
+            const SELECTION: ::nject::__private::Selection = ::nject::__private::select_fields::<#request, &'prov (), #context, #modules_tree, Self, #at_k>();
+        }
+
+        // The key of a request (see `nject::__private::KeyOf`): its own source, else what the
+        // provider creating the struct gives (see `nject::__private::Merge`).
+        #[doc(hidden)]
+        impl<'prov, #params, #request> ::nject::__private::KeyOf<#request, &'prov ()> for #self_ty
+            where
+                #slots_ty: #field_key,
+                #outer: ::nject::__private::KeyOf<#forward, &'prov ()>,
+                <#slots_ty as #field_key>::K: ::nject::__private::Merge<#outer_key>,
+                #where_predicates
+        {
+            type K = <<#slots_ty as #field_key>::K as ::nject::__private::Merge<#outer_key>>::K;
+        }
+
+        // Forwarded to the provider creating the struct, for the borrow of the temporary provider.
+        #[doc(hidden)]
+        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #forwarded> for #self_ty
+            where
+                #request: #request_trait,
+                #forward_bound
                 #where_predicates
         {
             #[inline]
-            fn provide_or(&'prov self, injector: &#inj #injector) -> #requested {
-                <Self as #source_or>::source_or(self, injector)
-            }
-        }
-
-        // The selected source of the fields before, else what the provider creating the struct
-        // gives (see `nject::__private::SourceOr`): for the borrow of the temporary provider to a
-        // dependency, as written to a field (see `nject::__private::ForField`).
-        #found_impls
-
-        #[doc(hidden)]
-        impl<'prov, #inj, #params, #requested, #injector, #key_param> ::nject::__private::SourceOr<'prov, #inj, #requested, (::nject::__private::Bool<false>, #key_param), #injector, #for_borrow> for #self_ty
-            where #outer: #outer_or_borrow, #where_predicates
-        {
-            #[inline]
-            fn source_or(&'prov self, injector: &#inj #injector) -> #requested {
+            fn resolve(&'prov self) -> #request_value_ty {
                 let outer: &'prov #outer = self.outer;
-                <#outer as #outer_or_borrow>::provide_or(outer, injector)
+                #forward_value
             }
         }
 
-        // To a field, the provider creating the struct gives it at its own borrow.
+        // Asked as written to the provider creating the struct, at its own borrow: the request
+        // doesn't name the borrow of the temporary provider (see
+        // `nject::__private::Request::FIXED`).
         #[doc(hidden)]
-        impl<'prov, #inj, #params, #requested, #injector, #key_param> ::nject::__private::SourceOr<'prov, #inj, #requested, (::nject::__private::Bool<false>, #key_param), #injector, #for_field> for #self_ty
-            where #outer: #outer_or_field, #where_predicates
+        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #asked> for #self_ty
+            where
+                #request: #request_trait,
+                #as_written_bound
+                #where_predicates
         {
             #[inline]
-            fn source_or(&'prov self, injector: &#inj #injector) -> #requested {
-                <#outer as #outer_or_field>::provide_or(self.outer, injector)
+            fn resolve(&'prov self) -> #request_value_ty {
+                #as_written_value
+            }
+        }
+
+        // Injected with the provider creating the struct: a type with lifetimes, for a request as
+        // written, borrows it for them, which only it outlives.
+        #[doc(hidden)]
+        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #outer_injected> for #self_ty
+            where
+                #request: #request_trait,
+                #request_value_ty: ::nject::Injectable<#outer_borrow, #outer>,
+                #where_predicates
+        {
+            #[inline]
+            fn resolve(&'prov self) -> #request_value_ty {
+                <#request_value_ty as ::nject::Injectable<#outer_borrow, #outer>>::inject(self.outer)
             }
         }
 
         #[doc(hidden)]
         impl<'prov, #params, #requested> ::nject::Provider<'prov, #requested> for #self_ty
             where
-                #selected: #select_fields_borrow,
-                Self: #self_source_or,
+                #provide_bound
                 #where_predicates
         {
             #[inline]
             fn provide(&'prov self) -> #requested {
-                <Self as #self_source_or>::source_or(self, self)
+                #provide_value
             }
         }
 

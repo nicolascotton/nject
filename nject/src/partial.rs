@@ -2,18 +2,15 @@
 //! and `#[provide]` fields, a module's `#[export]` fields, a scope's fields), or any field of a
 //! struct giving values with its own attributes not using `self`: it gives these values and the
 //! sources of the fields before it, else what the provider creating the struct gives (see
-//! `ProvideOr`).
+//! `crate::resolve::Merge`).
 //!
 //! The macros generate it per struct: it holds the provider creating the struct, a reference to the
 //! slots of the source fields, filled as they are created, and the index of the field it creates
-//! (`At<K>`). Its selection only considers the sources of the fields before, so one type serves every
-//! field.
+//! (`At<K>`). Its selection only considers the sources of the fields before, so one type serves
+//! every field.
 
-use crate::Injectable;
-use crate::short::ProvideAtBorrow;
-use crate::type_selection::{
-    At, Bool, ExportTree, ForBorrow, ForField, IterateTree, OfBorrow, ProvideAt,
-};
+use crate::resolve::{Request, Selection};
+use crate::type_selection::{At, Bool, ExportTree, IterateTree, OfBorrow};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info::{self, Generic, TypeKind};
@@ -22,11 +19,11 @@ use core::mem::type_info::{self, Generic, TypeKind};
 /// it creates (`At<K>`).
 pub struct Before<'prov, K>(PhantomData<&'prov ()>, PhantomData<fn() -> K>);
 
-/// The sources `S` given by the fields at indexes `Min` to `Max` (`At<I>`) of a struct: a subtree of
-/// its tree. A subtree whose fields are all before the field created is selected from as in a
-/// provider (`&'prov ()`): rustc evaluates it once for all the fields after it. One whose fields are
-/// all after is skipped. Only the subtrees around the field created depend on it: a selection goes
-/// through a number of them that grows with the logarithm of the number of sources.
+/// The sources `S` given by the fields at indexes `Min` to `Max` (`At<I>`) of a struct: a subtree
+/// of its tree. A subtree whose fields are all before the field created is selected from as in a
+/// provider (`&'prov ()`): rustc evaluates it once for all the fields after it. One whose fields
+/// are all after is skipped. Only the subtrees around the field created depend on it: a selection
+/// goes through a number of them that grows with the logarithm of the number of sources.
 pub struct Fields<S, Min, Max>(
     PhantomData<fn() -> S>,
     PhantomData<fn() -> Min>,
@@ -93,11 +90,11 @@ impl<'prov, T, K, S: ExportTree<T, Before<'prov, K>>> SelectBefore<'prov, T, K, 
 /// The values given by a struct with its own attributes and by its source fields (`#[provide]` and
 /// `#[export]`), at the borrow of `C` (`&'prov ()`): their type, the index of the first field they
 /// are given to (`0` for the struct's attributes, the index of their field plus one for the
-/// fields), their number (see `At`), whether the fields get it with an impl of their own (see
-/// `AsWritten`), and whether its type names the provider borrow, which the fields can't get (see
-/// `ExportTree::FIXED_LAST`). The temporary provider selects from them in a single const, for every
-/// field: one `ExportTree` per value and field would cost rustc a trait obligation and a const for
-/// each.
+/// fields), their number (see `At`), whether a request as written gets it with an impl of its own
+/// (see `as_written`), and whether its type names the provider borrow, which such a request can't
+/// get (see `ExportTree::FIXED_LAST`). The temporary provider selects from them in a single const,
+/// for every field: one `ExportTree` per value and field would cost rustc a trait obligation and a
+/// const for each.
 #[doc(hidden)]
 pub trait Values<C> {
     /// The values, in the order of their fields.
@@ -134,101 +131,55 @@ const LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize
     if value != 0 { value } else { M::LAST }
 };
 
-const FOUND_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: bool =
-    LAST_BEFORE::<T, C, CM, M, S, K> != 0;
-
 /// `LAST_BEFORE`, among the sources that the field itself can get (see `ExportTree::FIXED_LAST`).
 const FIXED_LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize = {
     let value = last_value::<T, C, S>(K::N, true);
     if value != 0 { value } else { M::FIXED_LAST }
 };
 
-const FIXED_FOUND_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: bool =
-    FIXED_LAST_BEFORE::<T, C, CM, M, S, K> != 0;
-
-/// `(Bool<true>, At<N>)` for the last source of `T` given by the fields before the field at index
-/// `K`, `(Bool<false>, At<0>)` if none (see `SelectOr`): from the values of `S` at the borrow of
-/// `C`, and the modules of the tree `M` in the context `CM` (`Before<'prov, K>`). For the field
-/// itself (`ForField`), only among the sources not naming the borrow of the temporary provider,
-/// which it only lends for its borrow: the others are left to the provider creating the struct.
-#[doc(hidden)]
-pub trait SelectFields<T, C, CM, K, Mode> {
-    /// The key of the source.
-    type Key;
-}
-
-impl<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index> SelectFields<T, C, CM, K, ForBorrow>
-    for (M, S)
-{
-    type Key = (
-        Bool<{ gca!(FOUND_BEFORE::<T, C, CM, M, S, K>) }>,
-        At<{ gca!(LAST_BEFORE::<T, C, CM, M, S, K>) }>,
-    );
-}
-
-impl<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index> SelectFields<T, C, CM, K, ForField>
-    for (M, S)
-{
-    type Key = (
-        Bool<{ gca!(FIXED_FOUND_BEFORE::<T, C, CM, M, S, K>) }>,
-        At<{ gca!(FIXED_LAST_BEFORE::<T, C, CM, M, S, K>) }>,
-    );
-}
-
-/// Whether the fields get the source number `K` of a temporary provider with `ProvideAt`, as
-/// written, rather than for the borrow of the temporary provider (`ProvideAtBorrow`, see
-/// `ForField`): a long reference, which has an impl for each, or a module. The other values have a
-/// single impl.
-const AS_WRITTEN<C, S: Values<C>, K: Index>: bool = {
+/// Whether the source number `number` of a temporary provider is given as written with `ProvideAt`
+/// (see `AS_WRITTEN`).
+const fn as_written<C, S: Values<C>>(number: usize) -> bool {
     let values = S::VALUES;
     let (mut i, mut as_written) = (0, true);
     while i < values.len() {
-        let (_, _, number, long, _) = values[i];
-        if number == K::N {
+        let (_, _, value_number, long, _) = values[i];
+        if value_number == number {
             as_written = long;
         }
         i += 1;
     }
     as_written
-};
+}
 
-/// Whether the fields get the source `K` of a temporary provider with `ProvideAt` (see
-/// `AS_WRITTEN`), from its values `Self`, at the borrow of `C`.
+/// The selection of the temporary provider creating the field at index `K` (`At<K>`) of a struct,
+/// for the request `R` (see `crate::resolve::FieldSources`): among the values of `S` at the borrow
+/// of `C`, and the modules of the tree `M` in the context `CM` (`Before<'prov, K>`). A request as
+/// written (see `Request::FIXED`) only gets the sources not naming the borrow of the temporary
+/// provider, which it only lends for its borrow, as written: a long reference or a module has an
+/// impl for each (`ProvideAt`), the other values one, `ProvideAtBorrow`. Another request gets them
+/// for the borrow.
 #[doc(hidden)]
-pub trait AsWritten<C, K> {
-    /// `Bool<true>` for `ProvideAt`.
-    type Found;
-}
-
-impl<C, S: Values<C>, K: Index> AsWritten<C, K> for S {
-    type Found = Bool<{ gca!(AS_WRITTEN::<C, S, K>) }>;
-}
-
-/// The source `K` of a temporary provider, given to a field with `ProvideAt` for `Bool<true>`, else
-/// with `ProvideAtBorrow` (see `AsWritten`).
-#[doc(hidden)]
-pub trait FieldAt<'prov, T, K, Found> {
-    /// Constructs the source.
-    fn field_at(&'prov self) -> T;
-}
-
-impl<'prov, T, P: ProvideAt<'prov, T, K>, K> FieldAt<'prov, T, K, Bool<true>> for P {
-    #[inline(always)]
-    fn field_at(&'prov self) -> T {
-        self.provide_at()
-    }
-}
-
-impl<'prov, T, P: ProvideAtBorrow<'prov, T, K>, K> FieldAt<'prov, T, K, Bool<false>> for P {
-    #[inline(always)]
-    fn field_at(&'prov self) -> T {
-        self.provide_at_borrow()
+pub const fn select_fields<R, C, CM, M, S, K>() -> Selection
+where
+    R: Request<C>,
+    M: ExportTree<R::Value, CM>,
+    S: Values<C>,
+    K: Index,
+{
+    let number = match R::FIXED {
+        true => FIXED_LAST_BEFORE::<R::Value, C, CM, M, S, K>,
+        false => LAST_BEFORE::<R::Value, C, CM, M, S, K>,
+    };
+    Selection {
+        number,
+        borrow: number != 0 && !(R::FIXED && as_written::<C, S>(number)),
     }
 }
 
 /// Whether a type has a lifetime: a reference, or a lifetime arg, in it or in its type args, its
 /// elements or the types it points to. Function pointers and trait objects are not looked into.
-const HAS_LIFETIMES<T: ?Sized>: bool = {
+pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
     let mut stack: [Option<TypeId>; 128] = [None; 128];
     stack[0] = Some(type_info::of::<T>());
     let (mut len, mut found) = (1, false);
@@ -271,48 +222,6 @@ const HAS_LIFETIMES<T: ?Sized>: bool = {
     }
     found
 };
-
-/// Whether a type has a lifetime (see `HAS_LIFETIMES`), as an associated type: a `gca!` call takes
-/// no projection.
-#[doc(hidden)]
-pub trait HasLifetimes {
-    /// `Bool<true>` if it has one.
-    type Found;
-}
-
-impl<T: ?Sized> HasLifetimes for T {
-    type Found = Bool<{ gca!(HAS_LIFETIMES::<T>) }>;
-}
-
-/// A field, or a factory input not naming the provider borrow (see `ForField`), that no source
-/// gives: injected with the temporary provider `Q`, so that its dependencies get the sources of
-/// the fields created before, unless it has a lifetime (`Found`, see `HasLifetimes`). Such a type
-/// names lifetimes of the provider creating the struct, not the borrow of the temporary provider:
-/// only that provider outlives them, and injects it.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot be injected by `{O}` nor by `{Q}`",
-    label = "`{Self}` is not provided",
-    note = "a type with lifetimes that no source gives is injected by `{O}`, the provider creating the struct, others by its temporary provider `{Q}`"
-)]
-pub trait InjectField<'prov, 'inj, O, Q, Found> {
-    /// Injects the value with `provider` or with `injector`.
-    fn inject_field(provider: &'prov O, injector: &'inj Q) -> Self;
-}
-
-impl<'prov, 'inj, T: Injectable<'prov, O>, O, Q> InjectField<'prov, 'inj, O, Q, Bool<true>> for T {
-    #[inline(always)]
-    fn inject_field(provider: &'prov O, _: &'inj Q) -> Self {
-        T::inject(provider)
-    }
-}
-
-impl<'prov, 'inj, T: Injectable<'inj, Q>, O, Q> InjectField<'prov, 'inj, O, Q, Bool<false>> for T {
-    #[inline(always)]
-    fn inject_field(_: &'prov O, injector: &'inj Q) -> Self {
-        T::inject(injector)
-    }
-}
 
 /// The index of the field that a temporary provider creates (`At<K>`).
 #[doc(hidden)]

@@ -1,4 +1,5 @@
-//! The sources given to the temporary providers creating the fields of a struct (see `ProvideOr`).
+//! The sources given to the temporary providers creating the fields of a struct (see
+//! `crate::resolve`).
 //! A shared reference given with a lifetime of a provider or of a module (ex: `#[provide] config:
 //! &'a Config`, or `#[export(&'a Dep, self.0)]`), a "long" reference, can be requested for as long
 //! as that lifetime, even beyond the provider borrow. So it can't be requested through a bound for
@@ -6,9 +7,10 @@
 //! of a struct are requested through such bounds, for every borrow of their temporary provider. To
 //! them, a long reference is given for the provider borrow instead, which `&'prov self` implies
 //! that lifetime outlives: with `ProvideAtBorrow` and `RefInjectableBorrow`, rather than
-//! `ProvideAt` and `RefInjectable`. The fields themselves get it as written (see `ForField`), and
-//! so do the types written with `'static` (ex: a factory input `&'static Config`, see
-//! `ProvideInputOr`).
+//! `ProvideAt` and `RefInjectable`. A request as written gets it as written (see
+//! `crate::resolve::Written`): the fields themselves, and the types written with `'static` (ex: a
+//! factory input `&'static Config`). A factory input naming the borrow (ex: `&Config`) gets it for
+//! the borrow from any provider, which a bound for every borrow then accepts.
 
 use crate::__private::{AsModule, RefInjectable};
 use crate::type_selection::{

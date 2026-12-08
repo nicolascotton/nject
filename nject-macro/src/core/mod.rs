@@ -238,33 +238,58 @@ pub fn borrow_fn(ty: TokenStream) -> TokenStream {
     quote! { for<#lifetime> fn(&#lifetime ()) -> #ty }
 }
 
-/// The lifetime of the provider borrow in [`borrow_fn`]: it can't be `'prov`, declared by the impls.
+/// The lifetime of the provider borrow in [`borrow_fn`]: it can't be `'prov`, declared by the
+/// impls.
 const BORROW_FN_LIFETIME: &str = "nject_prov";
 
-/// How a factory input, or a field, of type `ty` is requested from `provider` at the borrow
-/// `lifetime`: its bound, and its value. A type written with `'static` is requested with
-/// `nject::__private::ProvideInputOr`: as written if it doesn't name the provider borrow (ex:
-/// `&'static Config`), so that the temporary provider creating a field of a struct (see
-/// `crate::partial`) gives a long reference of the struct at its lifetime (ex: from `config: &'a
-/// Config` with `'a = 'static`), rather than for its own borrow. The other types with
-/// `nject::__private::ProvideInput`.
-pub fn input_request(
-    ty: TokenStream,
-    lifetime: &TokenStream,
-    provider: &TokenStream,
-) -> (TokenStream, TokenStream) {
-    let as_written = names_lifetime(ty.clone(), "static");
-    let input_fn = borrow_fn(ty);
-    match as_written {
-        true => (
-            quote! { ::nject::__private::ProvideInputOr<#lifetime, #input_fn> },
-            quote! { ::nject::__private::ProvideInputOr::<#lifetime, #input_fn>::provide_input_or(#provider) },
-        ),
-        false => (
-            quote! { ::nject::__private::ProvideInput<#lifetime, #input_fn> },
-            quote! { ::nject::__private::ProvideInput::<#lifetime, #input_fn>::provide_input(#provider) },
-        ),
+/// The request for a factory input of type `ty` of an injectable (see `nject::__private::Request`):
+/// written as a function of the provider borrow (see `borrow_fn`). A type written with `'static` is
+/// requested as written (see `written_request`).
+pub fn input_request(ty: TokenStream) -> TokenStream {
+    match names_lifetime(ty.clone(), "static") {
+        true => written_request(ty),
+        false => {
+            let input_fn = borrow_fn(ty);
+            quote! { ::nject::__private::Input<#input_fn> }
+        }
     }
+}
+
+/// The request for a type as it is written (see `nject::__private::Written`): as a function of the
+/// provider borrow, whether it names the borrow tells how it is given. A type not naming it is
+/// given as written (ex: `&'static Config`), so that the temporary provider creating a field of a
+/// struct (see `crate::partial`) gives a long reference of the struct at its lifetime (ex: from
+/// `config: &'a Config` with `'a = 'static`), rather than for its own borrow.
+pub fn written_request(ty: TokenStream) -> TokenStream {
+    let input_fn = borrow_fn(ty);
+    quote! { ::nject::__private::Written<#input_fn> }
+}
+
+/// The request for a field of type `ty` of an injectable: as is, at the provider borrow. A type
+/// written with `'static` is requested as written (see `written_request`).
+pub fn field_request(ty: TokenStream) -> TokenStream {
+    match names_lifetime(ty.clone(), "static") {
+        true => written_request(ty),
+        false => quote! { ::nject::__private::Dep<#ty> },
+    }
+}
+
+/// The bound requiring `provider` to give `request` at the borrow `lifetime` (see
+/// `nject::__private::Resolve`): a `where` predicate.
+pub fn request_bound(
+    provider: &TokenStream,
+    request: &TokenStream,
+    lifetime: &TokenStream,
+) -> TokenStream {
+    quote! {
+        #provider: ::nject::__private::KeyOf<#request, &#lifetime ()>
+            + ::nject::__private::Resolve<#lifetime, #request, <#provider as ::nject::__private::KeyOf<#request, &#lifetime ()>>::K>,
+    }
+}
+
+/// The value of `request` given by the provider `provider` (an expression).
+pub fn request_value(request: &TokenStream, provider: &TokenStream) -> TokenStream {
+    quote! { ::nject::__private::resolve::<#request, _>(#provider) }
 }
 
 /// Whether tokens name the lifetime `'name`, including in groups.
