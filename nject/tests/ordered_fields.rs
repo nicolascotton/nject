@@ -971,3 +971,37 @@ fn values_given_by_attributes_on_the_struct_with_a_path_in_the_module_should_be_
     // Then
     assert_eq!(app.user.0, 10);
 }
+
+#[test]
+fn generic_field_should_get_the_provider_creating_the_struct_rather_than_a_borrow_of_a_field_before()
+ {
+    // Given
+    struct Base(u8);
+    #[injectable]
+    #[module]
+    struct BaseModule(
+        #[export]
+        #[inject(Base(2))]
+        Base,
+    );
+    #[provider]
+    #[provide(&'prov Base, &self.0)]
+    struct Outer(Base);
+    #[injectable]
+    #[provider]
+    struct App<T, U> {
+        // Lend their `Base` for the borrow of the temporary provider only.
+        #[provide]
+        #[inject(Base(1))]
+        base: Base,
+        from_value: T,
+        #[import]
+        module: BaseModule,
+        from_module: U,
+    }
+    let outer = Outer(Base(5));
+    // When
+    let app: App<&Base, &Base> = outer.provide();
+    // Then
+    assert_eq!((app.from_value.0, app.from_module.0), (5, 5));
+}
