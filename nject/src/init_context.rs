@@ -203,7 +203,7 @@ impl<L: Disjoint<S>, R: Disjoint<S>, S> Disjoint<S> for (L, R) {}
 impl<M: AsModule> Valid for &M {}
 impl<L: Valid + Disjoint<R>, R: Valid> Valid for (L, R) {}
 
-impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<T, &'prov P>
+impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<'prov, T, P>
     for &M
 {
     const COUNT: usize = M::COUNT;
@@ -214,7 +214,7 @@ impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<
     }
 }
 
-impl<'prov, T, P, L: IterateTree<T, &'prov P>, R: IterateTree<T, &'prov P>> IterateTree<T, &'prov P>
+impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> IterateTree<'prov, T, P>
     for (L, R)
 {
     const COUNT: usize = L::COUNT + R::COUNT;
@@ -230,7 +230,10 @@ impl<'prov, T, P, L: IterateTree<T, &'prov P>, R: IterateTree<T, &'prov P>> Iter
 }
 
 impl<'p, T, S: Valid + IterateSources<'p, Self, T> + 'p> Iterable<'p, T> for WithModules<S> {
-    type Iter = Iter<'p, Self, T>;
+    type Iter
+        = Iter<'p, Self, T>
+    where
+        Self: 'p;
     #[inline]
     fn iter(&'p self) -> Self::Iter {
         Iter::new(self)

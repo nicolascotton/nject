@@ -4,41 +4,38 @@ error[E0277]: `Provider` cannot iterate over `u16`
 17 |     let _ = provider.iter::<u16>().count();
    |                             ^^^ `u16` is not given by a `#[provide]` of `Provider` or exported by the modules it imports, or one of its sources misses a dependency
    |
-help: the trait `nject::__private::ProvideAt<'_, u8, nject::__private::At<0>>` is not implemented for `Provider`
+help: the trait `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u8>` is not implemented for `Provider`
   --> tests/ui/iterated_export_misses_a_dependency.rs:12:1
    |
 12 | struct Provider(#[import] Module);
    | ^^^^^^^^^^^^^^^
    = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported (`#[export]`) by the modules it imports, created with their dependencies
-help: `Provider` implements trait `nject::__private::ProvideAt<'prov, T, Key>`
+help: the trait `Iterable<'_, Njecty>` is conditionally implemented for `Provider`
   --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
    |
 10 | #[provider]
-   | ^^^^^^^^^^^
-   | |
-   | `nject::__private::ProvideAt<'_, Njecty, nject::__private::At<0>>`
-   | `nject::__private::ProvideAt<'_, Njecty, nject::__private::At<1>>`
-   | `nject::__private::ProvideAt<'_, u16, nject::__private::At<2>>`
-note: required for `Provider` to implement `nject::Provider<'_, u8>`
-  --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
-   |
-10 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, u8>`
+   | ^^^^^^^^^^^ unsatisfied requirement introduced here: `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u16, 2>>: nject::__private::IterateSources<'_, Provider, _>`
 note: required for `Module` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, u16, Provider>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:4:1
    |
  4 | #[module]
    | ^^^^^^^^^ type parameter would need to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, u16, Provider>`
    = note: required for `nject::__private::Bool<true>` to implement `nject::type_selection::IterateIf<'_, Module, 1, Provider, u16>`
-   = note: required for `nject::__private::Leaf<u16, 1>` to implement `nject::__private::IterateTree<u16, (&Module, &Provider)>`
+   = note: required for `nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u16, 1>` to implement `nject::__private::IterateExports<'_, u16, Module, Provider>`
 note: required for `Module` to implement `nject::__private::IterateModule<'_, u16, Provider>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:4:1
    |
  4 | #[module]
    | ^^^^^^^^^ type parameter would need to implement `nject::__private::IterateModule<'_, u16, Provider>`
-   = note: 2 redundant requirements hidden
-   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<u16, 2>>` to implement `nject::__private::IterateTree<u16, &Provider>`
-   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<u16, 2>>` to implement `nject::__private::IterateSources<'_, Provider, u16>`
+note: required for `Provider` to implement `nject::__private::ImportAt<'_, nject::__private::At<1>, u16>`
+  --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
+   |
+10 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::__private::ImportAt<'_, nject::__private::At<1>, u16>`
+   = note: required for `nject::__private::ModuleLeaf<Module, 1>` to implement `nject::__private::IterateTree<'_, u16, Provider>`
+   = note: 1 redundant requirement hidden
+   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u16, 2>>` to implement `nject::__private::IterateTree<'_, u16, Provider>`
+   = note: required for `nject::__private::Node<nject::__private::ModuleLeaf<Module, 1>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u16, 2>>` to implement `nject::__private::IterateSources<'_, Provider, u16>`
 note: required for `Provider` to implement `Iterable<'_, u16>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
    |
@@ -57,9 +54,6 @@ error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u1
  7 | struct Module;
    | ------------- doesn't satisfy `_: RefInjectable<'_, At<1>, u16, Provider>`
 ...
-12 | struct Provider(#[import] Module);
-   | --------------- doesn't satisfy `Provider: nject::Provider<'_, u8>`
-...
 17 |     let _ = provider.iter::<u16>().count();
    |                      ----          ^^^^^ method cannot be called on `nject::Iter<'_, Provider, u16>` due to unsatisfied trait bounds
    |                      |
@@ -69,6 +63,11 @@ error[E0599]: the method `count` exists for struct `nject::Iter<'_, Provider, u1
    |
    | pub struct Iter<'prov, P, T> {
    | ---------------------------- doesn't satisfy `nject::Iter<'_, Provider, u16>: Iterator`
+   |
+  ::: src/type_selection.rs
+   |
+   | pub struct Bool<const B: bool>;
+   | ------------------------------ doesn't satisfy `_: IterateIf<'_, Module, 1, Provider, u16>`
    |
 note: this returns `nject::Iter<'_, Provider, u16>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:10:1
@@ -82,26 +81,17 @@ note: you might have meant to call `nject::Iterable::iter` instead
 ...
    |     fn iter(&'prov self) -> Self::Iter;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: trait bound `Provider: nject::Provider<'_, u8>` was not satisfied
-  --> tests/ui/iterated_export_misses_a_dependency.rs:4:1
-   |
- 4 | #[module]
-   | ^^^^^^^^^ type parameter would need to implement `RefInjectable`
    = note: the following trait bounds were not satisfied:
            `Module: nject::__private::RefInjectable<'_, nject::__private::At<1>, u16, Provider>`
+           which is required by `nject::Iter<'_, Provider, u16>: Iterator`
+           `nject::__private::Bool<true>: nject::type_selection::IterateIf<'_, Module, 1, Provider, u16>`
            which is required by `&mut nject::Iter<'_, Provider, u16>: Iterator`
-note: the traits `nject::Provider` and `nject::__private::RefInjectable` must be implemented
-  --> src/lib.rs
-   |
-   | pub trait Provider<'prov, Value> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-  ::: src/private.rs
+note: the trait `nject::__private::RefInjectable` must be implemented
+  --> src/private.rs
    |
    | pub trait RefInjectable<'prov, Key, Value, Provider> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: consider manually implementing the trait to avoid undesired bounds
-   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider calling `nject::Iterable::iter` using the fully-qualified path
    |
 17 -     let _ = provider.iter::<u16>().count();

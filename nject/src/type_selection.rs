@@ -18,10 +18,25 @@ pub(crate) const fn same<A, B>() -> bool {
     core::mem::type_info::of::<A>() == core::mem::type_info::of::<B>()
 }
 
+/// A type written as a function of the provider borrow (ex: `for<'b> fn(&'b ()) -> &'b T`, for
+/// `&'prov T`), with its value at the borrow of the context `C` (`&'prov ()`). Unlike the type,
+/// the function is valid in bounds without the generic params it uses outliving `'prov`: else a
+/// bound for every provider borrow (`for<'p>`, ex: in generic code) would require them to be
+/// `'static`.
+#[doc(hidden)]
+pub trait OfBorrow<C> {
+    /// The type at the borrow of `C`.
+    type Value;
+}
+
+impl<'prov, F: FnOnce(&'prov ()) -> V, V> OfBorrow<&'prov ()> for F {
+    type Value = V;
+}
+
 /// A source numbered from 1 (`0` selects the injectable fallback).
 pub struct At<const N: usize>;
-/// A `#[provide]` or module export of type `V`.
-pub struct Leaf<V, const N: usize>(PhantomData<fn() -> V>);
+/// A `#[provide]` or module export, of type `F` at the provider borrow (see `OfBorrow`).
+pub struct Leaf<F, const N: usize>(PhantomData<fn() -> F>);
 /// An imported module in declaration order.
 pub struct ModuleLeaf<M, const N: usize>(PhantomData<fn() -> M>);
 /// A balanced pair of source trees.
@@ -29,8 +44,8 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 /// No sources.
 pub struct Empty;
 
-/// Last source of type `T`. Context `C` is `()` for a module's exports, `&'prov ()` for a
-/// provider's sources, and `Modules` for finding an imported module.
+/// Last source of type `T`. Context `C` is `&'prov ()` for a module's exports and a provider's
+/// sources, and `Modules` for finding an imported module.
 #[doc(hidden)]
 pub trait ExportTree<T, C> {
     /// Last matching source number, or zero.
@@ -41,8 +56,8 @@ impl<T, C> ExportTree<T, C> for Empty {
     const LAST: usize = 0;
 }
 
-impl<T, C, V, const N: usize> ExportTree<T, C> for Leaf<V, N> {
-    const LAST: usize = if same::<T, V>() { N } else { 0 };
+impl<T, C, F: OfBorrow<C>, const N: usize> ExportTree<T, C> for Leaf<F, N> {
+    const LAST: usize = if same::<T, F::Value>() { N } else { 0 };
 }
 
 impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L, R> {
@@ -110,7 +125,7 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKey<T, C> for M {
     type Key = At<{ gca!(MODULE_LAST::<T, C, M>) }>;
 }
 
-impl<'prov, M, P: 'prov, T> ModuleProvide<'prov, T, P> for M
+impl<'prov, M, P, T> ModuleProvide<'prov, T, P> for M
 where
     M: ModuleKey<T, &'prov ()> + RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P>,
 {
@@ -125,13 +140,14 @@ where
 /// Type-level bool for selecting a branch.
 pub struct Bool<const B: bool>;
 
-/// The imported module at field index `Key` (`At<N>`, numbered from 1).
-/// `Module` is a type parameter rather than an associated type so private modules never leak
-/// into a public provider's interface.
+/// The exports of the imported module at field index `Key` (`At<N>`, numbered from 1), iterated by
+/// the provider: there, the module is known to outlive the provider borrow, as one of its fields.
+/// A generic impl would need a `Module: 'prov` bound, which a bound for every provider borrow
+/// (`for<'p>`) only satisfies with a `'static` module.
 #[doc(hidden)]
-pub trait ImportAt<Key, Module> {
-    /// Reference to the imported module at `Key`.
-    fn reference_at(&self) -> &Module;
+pub trait ImportAt<'prov, Key, T> {
+    /// Constructs the export of type `T` at `index`, where `index` is less than the module's count.
+    fn nth_export(&'prov self, index: usize) -> Option<T>;
 }
 
 /// Lookup context for the imported modules themselves (to find a module imported twice).
@@ -187,49 +203,101 @@ pub trait ImportedOnce<M> {}
 
 impl<M> ImportedOnce<M> for Bool<false> {}
 
-/// In-order iteration over a module's exports (`C = (&M, &P)`) or a provider's imports and
-/// `#[provide]`s (`C = &P`).
+/// In-order iteration over a provider's imports and `#[provide]`s. The provider borrow `'prov` is a
+/// param of the trait, rather than a context type like `&'prov P`: a `where` clause naming that type
+/// would require `P: 'prov`, which a bound for every provider borrow (`for<'p>`) only satisfies with
+/// a `'static` provider.
 #[doc(hidden)]
-pub trait IterateTree<T, C> {
+pub trait IterateTree<'prov, T, P> {
     /// Number of matching values.
     const COUNT: usize;
     /// Constructs the value at `index`, where `index < COUNT`.
-    fn nth(from: C, index: usize) -> Option<T>;
+    fn nth(provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<T, C> IterateTree<T, C> for Empty {
+/// In-order iteration over the exports of a module `M` (see `IterateTree`).
+#[doc(hidden)]
+pub trait IterateExports<'prov, T, M, P> {
+    /// Number of matching exports.
+    const COUNT: usize;
+    /// Constructs the export at `index`, where `index < COUNT`.
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+}
+
+impl<'prov, T, P> IterateTree<'prov, T, P> for Empty {
     const COUNT: usize = 0;
 
     #[inline]
-    fn nth(_: C, _: usize) -> Option<T> {
+    fn nth(_: &'prov P, _: usize) -> Option<T> {
         None
     }
 }
 
-impl<T, C: Copy, L: IterateTree<T, C>, R: IterateTree<T, C>> IterateTree<T, C> for Node<L, R> {
+impl<'prov, T, M, P> IterateExports<'prov, T, M, P> for Empty {
+    const COUNT: usize = 0;
+
+    #[inline]
+    fn nth(_: &'prov M, _: &'prov P, _: usize) -> Option<T> {
+        None
+    }
+}
+
+impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> IterateTree<'prov, T, P>
+    for Node<L, R>
+{
     const COUNT: usize = L::COUNT + R::COUNT;
 
     #[inline]
-    fn nth(from: C, index: usize) -> Option<T> {
+    fn nth(provider: &'prov P, index: usize) -> Option<T> {
         if index < L::COUNT {
-            L::nth(from, index)
+            L::nth(provider, index)
         } else {
-            R::nth(from, index - L::COUNT)
+            R::nth(provider, index - L::COUNT)
         }
     }
 }
 
-const SAME<A, B>: bool = same::<A, B>();
-
-impl<'prov, T, M, P, V, const N: usize> IterateTree<T, (&'prov M, &'prov P)> for Leaf<V, N>
+impl<'prov, T, M, P, L, R> IterateExports<'prov, T, M, P> for Node<L, R>
 where
-    Bool<{ gca!(SAME::<T, V>) }>: IterateIf<'prov, M, N, P, T>,
+    L: IterateExports<'prov, T, M, P>,
+    R: IterateExports<'prov, T, M, P>,
 {
-    const COUNT: usize = same::<T, V>() as usize;
+    const COUNT: usize = L::COUNT + R::COUNT;
 
     #[inline]
-    fn nth((module, provider): (&'prov M, &'prov P), _: usize) -> Option<T> {
-        <Bool<{ gca!(SAME::<T, V>) }> as IterateIf<'prov, M, N, P, T>>::get(module, provider)
+    fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
+        if index < L::COUNT {
+            L::nth(module, provider, index)
+        } else {
+            R::nth(module, provider, index - L::COUNT)
+        }
+    }
+}
+
+const SAME_OF<T, C, F: OfBorrow<C>>: bool = same::<T, F::Value>();
+
+/// Whether a leaf's type at the borrow of `C` is `T`, as an associated type: a `gca!` call can't
+/// take the lifetime of `C`.
+#[doc(hidden)]
+pub trait LeafIs<T, C> {
+    /// `Bool<true>` if the leaf's type is `T`.
+    type Found;
+}
+
+impl<T, C, F: OfBorrow<C>> LeafIs<T, C> for F {
+    type Found = Bool<{ gca!(SAME_OF::<T, C, F>) }>;
+}
+
+impl<'prov, T, M, P, F: OfBorrow<&'prov ()>, const N: usize> IterateExports<'prov, T, M, P>
+    for Leaf<F, N>
+where
+    <F as LeafIs<T, &'prov ()>>::Found: IterateIf<'prov, M, N, P, T>,
+{
+    const COUNT: usize = same::<T, F::Value>() as usize;
+
+    #[inline]
+    fn nth(module: &'prov M, provider: &'prov P, _: usize) -> Option<T> {
+        <<F as LeafIs<T, &'prov ()>>::Found as IterateIf<'prov, M, N, P, T>>::get(module, provider)
     }
 }
 
@@ -255,16 +323,16 @@ impl<'prov, M, const N: usize, P, T> IterateIf<'prov, M, N, P, T> for Bool<false
     }
 }
 
-/// A provider's `#[provide]` of type `V`, iterated with the exports of its modules.
-impl<'prov, T, P, V, const N: usize> IterateTree<T, &'prov P> for Leaf<V, N>
+/// A provider's `#[provide]`, iterated with the exports of its modules.
+impl<'prov, T, P, F: OfBorrow<&'prov ()>, const N: usize> IterateTree<'prov, T, P> for Leaf<F, N>
 where
-    Bool<{ gca!(SAME::<T, V>) }>: ProvideIf<'prov, N, P, T>,
+    <F as LeafIs<T, &'prov ()>>::Found: ProvideIf<'prov, N, P, T>,
 {
-    const COUNT: usize = same::<T, V>() as usize;
+    const COUNT: usize = same::<T, F::Value>() as usize;
 
     #[inline]
     fn nth(provider: &'prov P, _: usize) -> Option<T> {
-        <Bool<{ gca!(SAME::<T, V>) }> as ProvideIf<'prov, N, P, T>>::get(provider)
+        <<F as LeafIs<T, &'prov ()>>::Found as ProvideIf<'prov, N, P, T>>::get(provider)
     }
 }
 
@@ -299,16 +367,16 @@ pub trait IterateModule<'prov, T, P> {
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<'prov, T, P: ImportAt<At<N>, M::Module>, M: AsModule<P>, const N: usize>
-    IterateTree<T, &'prov P> for ModuleLeaf<M, N>
+impl<'prov, T, P: ImportAt<'prov, At<N>, T>, M: AsModule<P>, const N: usize>
+    IterateTree<'prov, T, P> for ModuleLeaf<M, N>
 where
-    M::Module: IterateModule<'prov, T, P> + 'prov,
+    M::Module: IterateModule<'prov, T, P>,
 {
     const COUNT: usize = M::Module::COUNT;
 
     #[inline]
     fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        M::Module::nth(provider.reference_at(), provider, index)
+        provider.nth_export(index)
     }
 }
 
@@ -344,9 +412,9 @@ pub trait IterateSources<'prov, P, T> {
     fn nth_value(provider: &'prov P, index: usize) -> Option<T>;
 }
 
-impl<'prov, P: 'prov, T, E> IterateSources<'prov, P, T> for E
+impl<'prov, P, T, E> IterateSources<'prov, P, T> for E
 where
-    E: HasExport<T, &'prov ()> + IterateTree<T, &'prov P>,
+    E: HasExport<T, &'prov ()> + IterateTree<'prov, T, P>,
     <E as HasExport<T, &'prov ()>>::Found: Exported<P, T>,
 {
     const LEN: usize = E::COUNT;

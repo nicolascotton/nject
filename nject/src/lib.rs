@@ -163,7 +163,13 @@ pub trait Injectable<'prov, Provider> {
 )]
 pub trait Iterable<'prov, T> {
     /// The iterator over the values. It is an [`Iter`] for providers.
-    type Iter: Iterator<Item = T>;
+    ///
+    /// It may borrow the provider: it is only required where the provider outlives `'prov`, so
+    /// generic code can bound a provider for every borrow (ex: `for<'p> P: Iterable<'p, &'p T>`)
+    /// without the provider being `'static`.
+    type Iter: Iterator<Item = T>
+    where
+        Self: 'prov;
 
     /// Iterates over the values of type `T`: the exports of the imported modules, in import order
     /// and in the order each module writes them, then the `#[provide]`s, in the order they are

@@ -5,23 +5,42 @@ use crate::Provider;
 pub use crate::init_context::WithModules;
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateModule, IterateSources, IterateTree, Leaf, ModuleExports, ModuleKey,
-    ModuleLeaf, ModuleProvide, Node, ProvideAt, Select,
+    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Leaf, LeafIs,
+    ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, Select,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{
     InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr, ScopeHelperAttr,
 };
 
-/// For generated factory bounds. Writing the input as a function return type lets Rust elide
-/// even a hidden path lifetime (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`).
+/// Provides a factory input, for the bounds of generated factories. `F` is the type of the input
+/// as a function of the provider borrow (see `OfBorrow`): `for<'b> fn(&'b ()) -> Wrapper` gives
+/// `Wrapper<'prov>` (Rust elides even a hidden path lifetime to the borrow), and is valid in bounds
+/// without the generic params it uses outliving `'prov`.
 #[doc(hidden)]
-pub trait FactoryInput {
-    type Value;
+pub trait ProvideInput<'prov, F: OfBorrow<&'prov ()>> {
+    fn provide_input(&'prov self) -> F::Value;
 }
 
-impl<A, R> FactoryInput for fn(A) -> R {
-    type Value = R;
+impl<'prov, P: Provider<'prov, F::Value>, F: OfBorrow<&'prov ()>> ProvideInput<'prov, F> for P {
+    #[inline(always)]
+    fn provide_input(&'prov self) -> F::Value {
+        self.provide()
+    }
+}
+
+/// Calls the factory of an injectable with one of its inputs, for an input using the generic params
+/// of the injectable. The factory is higher-ranked over the provider borrow: there, the input's type
+/// (ex: `&'b Wrapper<T>`) needs no bound for them to outlive `'prov`, so the injectable can be bound
+/// for every provider borrow (`for<'p>`, ex: in generic code) without being `'static`. Unlike a
+/// provider's or a module's factory, an injectable's has no `&'prov self` implying it.
+#[doc(hidden)]
+#[inline(always)]
+pub fn with_input<'prov, P: ProvideInput<'prov, F>, F: for<'b> OfBorrow<&'b ()>, R>(
+    provider: &'prov P,
+    factory: impl for<'b> FnOnce(<F as OfBorrow<&'b ()>>::Value) -> R,
+) -> R {
+    factory(provider.provide_input())
 }
 
 /// Creates the value of the `Key`-th export of a module (`At<N>` from 1), in the order they are

@@ -1,10 +1,10 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, elide_to_prov, error, fresh_ident,
-    input_param_bounds, member, provided_type, shorten_shared_ref, with_lint_attrs,
+    DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, error, fresh_ident,
+    member, shorten_shared_ref, with_lint_attrs,
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
-use syn::{GenericParam, Type, spanned::Spanned};
+use syn::{Type, spanned::Spanned};
 
 pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     input.ensure_struct("module", None)?;
@@ -47,15 +47,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     )?;
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
-    let lifetime_keys = input.lifetime_keys();
     let where_predicates = input.where_predicates();
-    let type_param_idents = generic_params
-        .iter()
-        .filter_map(|p| match p {
-            GenericParam::Type(t) => Some(&t.ident),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
 
     // The exports, numbered from 1 in the order they are written: on the struct, then on the
     // fields. `Self` in their types is the module: they are only used in impls on the module. The
@@ -66,14 +58,17 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|export| {
             let inputs = &export.factory.inputs;
             let value = &export.factory.body;
+            let input_fns = inputs
+                .iter()
+                .map(|i| borrow_fn(i.ty.to_token_stream()))
+                .collect::<Vec<_>>();
             Export {
                 ty: elide_to_prov(&export.ty),
-                bounds: inputs.iter().map(|i| provided_type(&i.ty)).collect(),
-                input_bounds: input_param_bounds(&generic_params, inputs.iter().map(|i| &*i.ty)),
                 body: quote! {
-                    #(let #inputs = provider.provide();)*
+                    #(let #inputs = ::nject::__private::ProvideInput::<'prov, #input_fns>::provide_input(provider);)*
                     #value
                 },
+                inputs: input_fns,
             }
         })
         .collect::<Vec<_>>();
@@ -83,8 +78,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         let (ty, body) = FieldFactoryExpr::of(attr).field_value(field, quote! { self.#member });
         exports.push(Export {
             ty: syn::parse2(ty)?,
-            bounds: Vec::new(),
-            input_bounds: TokenStream2::new(),
+            inputs: Vec::new(),
             body,
         });
     }
@@ -93,7 +87,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             .iter()
             .enumerate()
             .map(|(i, export)| {
-                let ty = &export.ty;
+                let ty = borrow_fn(export.ty.to_token_stream());
                 let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
                 quote! { ::nject::__private::Leaf<#ty, #index> }
             })
@@ -101,12 +95,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     );
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
-        let Export {
-            ty,
-            bounds,
-            input_bounds,
-            body,
-        } = export;
+        let Export { ty, inputs, body } = export;
         let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
         // A shared reference may be shortened to the caller's lifetime. Keep the written
         // type on the value: in particular an export declared `'static` must really be static.
@@ -115,7 +104,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote! {
             impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                 where
-                    #outlives #input_bounds #provider_param: #(::nject::Provider<'prov, #bounds>)+*, #where_predicates
+                    #outlives #provider_param: #(::nject::__private::ProvideInput<'prov, #inputs>)+*, #where_predicates
             {
                 #[inline]
                 fn inject(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -127,25 +116,23 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     // A provider selects the module's last export of a type, and iterates over all of them, through
     // their tree.
+    let iterate =
+        quote! { ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param> };
     let exports_tree_output = quote! {
         impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ModuleExports<#requested, &'prov ()> for #ident<#(#generic_keys),*>
-            where
-                #(#lifetime_keys: 'prov,)*
-                #(#type_param_idents: 'prov,)*
-                #where_predicates
+            where #where_predicates
         {
-            const LAST: usize = <#tree as ::nject::__private::ExportTree<#requested, ()>>::LAST;
+            const LAST: usize = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::LAST;
         }
 
-        impl<'prov, #(#generic_params,)* #provider_param: 'prov, #requested> ::nject::__private::IterateModule<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
-            where Self: 'prov, #(#lifetime_keys: 'prov,)* #(#type_param_idents: 'prov,)*
-                  #tree: ::nject::__private::IterateTree<#requested, (&'prov Self, &'prov #provider_param)>, #where_predicates
+        impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModule<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
+            where #tree: #iterate, #where_predicates
         {
-            const COUNT: usize = <#tree as ::nject::__private::IterateTree<#requested, (&'prov Self, &'prov #provider_param)>>::COUNT;
+            const COUNT: usize = <#tree as #iterate>::COUNT;
 
             #[inline]
             fn nth(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
-                <#tree as ::nject::__private::IterateTree<#requested, (&'prov Self, &'prov #provider_param)>>::nth((self, provider), index)
+                <#tree as #iterate>::nth(self, provider, index)
             }
         }
     };
@@ -165,13 +152,12 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     ))
 }
 
-/// An export of a module: its type, the types its factory takes from the provider, and the body
-/// creating it (`self` is the module, `provider` the provider).
+/// An export of a module: its type, the types its factory takes from the provider (as functions of
+/// the provider borrow, see `borrow_fn`), and the body creating it (`self` is the module, `provider`
+/// the provider).
 struct Export {
     ty: Type,
-    bounds: Vec<TokenStream2>,
-    /// The bounds making the types in `bounds` valid (see `input_param_bounds`).
-    input_bounds: TokenStream2,
+    inputs: Vec<TokenStream2>,
     body: TokenStream2,
 }
 

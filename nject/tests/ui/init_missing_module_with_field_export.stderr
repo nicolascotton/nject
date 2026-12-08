@@ -13,6 +13,7 @@ help: the trait `Injectable<'_, nject::__private::WithModules<()>>` is not imple
    | ^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Config`, found `&Config`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, &Config>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>`
 note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_missing_module_with_field_export.rs:17:1
    |
