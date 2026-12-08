@@ -425,6 +425,124 @@ where
     }
 }
 
+/// `(Bool<true>, At<N>)` for the last source of `T`, `(Bool<false>, At<0>)` when no source gives
+/// it. A pair rather than a key chosen in a `where` clause: a blanket impl's bounds are evaluated by
+/// `rustdoc` for every type it documents.
+#[doc(hidden)]
+pub trait SelectOr<T, C> {
+    /// The key of the source.
+    type Key;
+}
+
+impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
+    type Key = (<E as HasExport<T, C>>::Found, <E as Select<T, C>>::Key);
+}
+
+/// Provides `T` from the sources of a provider, else what its `Fallback` gives with `Q`.
+///
+/// The temporary provider creating the fields of a struct after its sources asks the provider
+/// creating the struct this way: a type that no source gives is injected with the temporary
+/// provider, so that its dependencies get the sources of the fields created before.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide `{T}`",
+    label = "`{T}` is not provided by `{Self}`",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
+    note = "the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct"
+)]
+pub trait ProvideOr<'prov, T, Q> {
+    /// Provides the value, injecting it with `injector` if no source gives it.
+    fn provide_or(&'prov self, injector: &'prov Q) -> T;
+}
+
+/// The selected source or the fallback of `ProvideOr` (see `SelectOr`).
+#[doc(hidden)]
+pub trait SourceOr<'prov, T, Key, Q> {
+    /// Provides the value.
+    fn source_or(&'prov self, injector: &'prov Q) -> T;
+}
+
+impl<'prov, P: ProvideAt<'prov, T, At<N>>, T, Q, const N: usize>
+    SourceOr<'prov, T, (Bool<true>, At<N>), Q> for P
+{
+    #[inline(always)]
+    fn source_or(&'prov self, _: &'prov Q) -> T {
+        self.provide_at()
+    }
+}
+
+impl<'prov, P: Fallback<'prov, T, Q>, T, Q, K> SourceOr<'prov, T, (Bool<false>, K), Q> for P {
+    #[inline(always)]
+    fn source_or(&'prov self, injector: &'prov Q) -> T {
+        self.fallback(injector)
+    }
+}
+
+/// What a provider gives for a type that none of its sources gives: the value injected with `Q`,
+/// or, for the temporary provider of a struct's fields, what the provider creating the struct
+/// gives. Implemented by each provider.
+#[doc(hidden)]
+pub trait Fallback<'prov, T, Q> {
+    /// Provides the value.
+    fn fallback(&'prov self, injector: &'prov Q) -> T;
+}
+
+/// The values of `T` given by the sources of a provider, possibly none (unlike `Iterable`). The
+/// temporary provider creating the fields of a struct iterates those of the provider creating the
+/// struct, then those of the fields created before.
+#[doc(hidden)]
+pub trait IterateAll<'prov, T> {
+    /// Number of values.
+    const LEN: usize;
+    /// Constructs the value at `index`, where `index < LEN`.
+    fn nth_all(&'prov self, index: usize) -> Option<T>;
+}
+
+/// The number of values of `IterateAll`, with the borrow in a context type (`&'prov ()`).
+#[doc(hidden)]
+pub trait IterateCount<T, C> {
+    /// Number of values.
+    const LEN: usize;
+}
+
+impl<'prov, T, P: IterateAll<'prov, T>> IterateCount<T, &'prov ()> for P {
+    const LEN: usize = P::LEN;
+}
+
+const NONEMPTY<T, C, P: IterateCount<T, C>>: bool = P::LEN != 0;
+
+/// Whether a provider iterates over at least one value of `T` (see `IterateAll`).
+#[doc(hidden)]
+pub trait Iterates<T, C> {
+    /// `Bool<true>` if at least one value is given.
+    type Found;
+}
+
+impl<T, C, P: IterateCount<T, C>> Iterates<T, C> for P {
+    type Found = Bool<{ gca!(NONEMPTY::<T, C, P>) }>;
+}
+
+/// `IterateAll` with at least one value, for `Iterable`: else a compile error.
+#[doc(hidden)]
+pub trait IterateSome<'prov, T> {
+    /// Number of values.
+    const LEN: usize;
+    /// Constructs the value at `index`, where `index < LEN`.
+    fn nth_some(&'prov self, index: usize) -> Option<T>;
+}
+
+impl<'prov, P: IterateAll<'prov, T> + Iterates<T, &'prov ()>, T> IterateSome<'prov, T> for P
+where
+    <P as Iterates<T, &'prov ()>>::Found: Exported<P, T>,
+{
+    const LEN: usize = P::LEN;
+
+    #[inline]
+    fn nth_some(&'prov self, index: usize) -> Option<T> {
+        self.nth_all(index)
+    }
+}
+
 impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
     #[inline]
     fn inject(provider: &'prov P) -> Self {

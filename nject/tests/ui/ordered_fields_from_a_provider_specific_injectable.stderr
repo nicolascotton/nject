@@ -1,0 +1,47 @@
+error[E0277]: `Special` cannot be provided by `__NjectPartialApp<'nject_l, Outer, 1>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:27:27
+   |
+27 |     let _app: App = Outer.provide();
+   |                           ^^^^^^^ `Special` is not provided by `__NjectPartialApp<'nject_l, Outer, 1>`
+   |
+   = note: `__NjectPartialApp<'nject_l, Outer, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>` is not implemented for `Special`
+      but trait `Injectable<'_, Outer>` is implemented for it
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:10:1
+   |
+10 | impl<'prov> Injectable<'prov, Outer> for Special {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Outer`, found `__NjectPartialApp<'nject_l, Outer, 1>`
+note: required for `Outer` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+note: required for `Outer` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: 1 redundant requirement hidden
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Special, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: 1 redundant requirement hidden
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> Provider<'nject_l, Special>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:17:1
+   |
+17 | #[injectable]
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Provider<'nject_l, Special>`
+note: required for `App` to implement `Injectable<'_, Outer>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:17:1
+   |
+17 | #[injectable]
+   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, Outer>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Outer` to implement `Provider<'_, App>`
+note: required by a bound in `Outer::provide`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Outer::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

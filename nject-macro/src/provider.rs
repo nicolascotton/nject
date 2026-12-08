@@ -1,8 +1,9 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
     ensure_path_only_attr, error, fresh_ident, member, shorten_shared_ref, type_key::import_key,
-    with_lint_attrs,
+    uses_params, with_lint_attrs,
 };
+use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
@@ -376,8 +377,23 @@ fn gen_sources(
     let module_tys = modules.iter().map(|m| &m.ty);
     let names = quote! { #provider_type #(#provider_generics)* #where_predicates #(#module_tys)* #(#types)* };
     let requested = fresh_ident(format_ident!("Njecty"), &names);
+    let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let out = fresh_ident(format_ident!("nject_out"), &names);
     let short = Lifetime::new(&format!("'{out}"), out.span());
+    // What the provider gives to the fields of a struct it creates, after the struct's sources
+    // (see `nject::__private::ProvideOr`): its sources, else the value injected with the struct's
+    // temporary provider.
+    let fallback_impl = quote! {
+        #[doc(hidden)]
+        impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::Fallback<'prov, #requested, #injector> for #provider_type
+            where #requested: ::nject::Injectable<'prov, #injector>, #where_predicates
+        {
+            #[inline]
+            fn fallback(&'prov self, injector: &'prov #injector) -> #requested {
+                <#requested as ::nject::Injectable<'prov, #injector>>::inject(injector)
+            }
+        }
+    };
     // The impls are hidden from the docs: their bounds name the provider's private sources, and
     // the documented `provide` and `iter` methods require them.
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
@@ -395,10 +411,36 @@ fn gen_sources(
         }
     };
     if modules.is_empty() && entries.is_empty() {
-        return injectable_impl(
+        let provider = injectable_impl(
             quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
         );
+        return quote! {
+            #provider
+            #fallback_impl
+
+            #[doc(hidden)]
+            impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
+                where Self: ::nject::__private::Fallback<'prov, #requested, #injector>, #where_predicates
+            {
+                #[inline]
+                fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
+                    <Self as ::nject::__private::Fallback<'prov, #requested, #injector>>::fallback(self, injector)
+                }
+            }
+
+            #[doc(hidden)]
+            impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::IterateAll<'prov, #requested> for #provider_type
+                where #where_predicates
+            {
+                const LEN: usize = 0;
+
+                #[inline]
+                fn nth_all(&'prov self, _: usize) -> ::core::option::Option<#requested> {
+                    ::core::option::Option::None
+                }
+            }
+        };
     }
     let fallback = injectable_impl(
         quote! { ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<0>> },
@@ -517,11 +559,44 @@ fn gen_sources(
             }
         }
     };
+    let select_or = quote! { ::nject::__private::SelectOr<#requested, &'prov ()> };
+    let source_or = quote! { ::nject::__private::SourceOr<'prov, #requested, <#sources as #select_or>::Key, #injector> };
+    let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     quote! {
         #fallback
         #(#module_impls)*
         #(#provide_impls)*
         #iterable
+        #fallback_impl
+
+        #[doc(hidden)]
+        impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
+            where
+                #sources: #select_or,
+                Self: #source_or,
+                #distinct_bound
+                #where_predicates
+        {
+            #[inline]
+            fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
+                <Self as #source_or>::source_or(self, injector)
+            }
+        }
+
+        #[doc(hidden)]
+        impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::IterateAll<'prov, #requested> for #provider_type
+            where
+                #sources: #iterate_tree,
+                #distinct_bound
+                #where_predicates
+        {
+            const LEN: usize = <#sources as #iterate_tree>::COUNT;
+
+            #[inline]
+            fn nth_all(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <#sources as #iterate_tree>::nth(self, index)
+            }
+        }
 
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::Provider<'prov, #requested> for #provider_type
@@ -1105,38 +1180,132 @@ fn gen_scope_output(
         // gives the provider's reference instead, in the scope too.
         let out = fresh_ident(format_ident!("nject_out"), &quote! { #scope_type #where_predicates });
         let short = Lifetime::new(&format!("'{out}"), out.span());
-        let self_injectable = quote! {
-            #[doc(hidden)]
-            impl<'prov, #short, #(#scope_generic_params),*> ::nject::Injectable<'prov, #scope_type> for &#short #scope_type
-                where 'prov: #short, #where_predicates
-            {
-                #[inline]
-                fn inject(provider: &'prov #scope_type) -> Self {
-                    provider
+        // The scope, and the temporary providers creating the fields of a struct it creates, give
+        // it, with its lifetime shortened to the borrow: under a bound for every borrow, an elided
+        // `&Scope` is `&'l Scope<'l>`. Only a scope whose fields don't use `'scope` is covariant in
+        // it (it then only borrows its provider): another only injects itself.
+        let scope_lifetime_param = scope_generic_params.iter().copied()
+            .filter(|p| matches!(p, GenericParam::Lifetime(l) if l.lifetime.ident == "scope"))
+            .collect::<Vec<_>>();
+        let covariant = !scope_fields.iter().any(|f| uses_params(&scope_lifetime_param, &f.ty));
+        let in_scope = fresh_ident(format_ident!("NjectInScope"), &quote! { #scope_type #where_predicates });
+        let shortened = quote! { #scope_ident<'prov, #(#generic_keys),*> };
+        let self_injectable = match covariant {
+            true => quote! {
+                #[doc(hidden)]
+                impl<'prov, #(#scope_generic_params),*> ::nject::__private::InScope<'prov, #shortened> for #scope_type
+                    where #where_predicates
+                {
+                    #[inline]
+                    fn scope(&'prov self) -> &'prov #shortened {
+                        self
+                    }
                 }
-            }
+
+                #[doc(hidden)]
+                impl<'prov, #short, #(#generic_params,)* #in_scope> ::nject::Injectable<'prov, #in_scope> for &#short #shortened
+                    where 'prov: #short, #in_scope: ::nject::__private::InScope<'prov, #shortened>, #where_predicates
+                {
+                    #[inline]
+                    fn inject(provider: &'prov #in_scope) -> Self {
+                        provider.scope()
+                    }
+                }
+            },
+            false => quote! {
+                #[doc(hidden)]
+                impl<'prov, #short, #(#scope_generic_params),*> ::nject::Injectable<'prov, #scope_type> for &#short #scope_type
+                    where 'prov: #short, #where_predicates
+                {
+                    #[inline]
+                    fn inject(provider: &'prov #scope_type) -> Self {
+                        provider
+                    }
+                }
+            },
         };
         let scope_methods = gen_methods(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates);
+        // The scope's fields are its sources: each field after the first gets the fields before it
+        // (see `crate::partial`), unless it is an arg, or its type uses a lifetime of the scope (it
+        // borrows the provider).
+        let sources = scope_fields_without_names.iter().zip(&scope_provide_indexes).enumerate()
+            .map(|(index, (field, (_, provides)))| {
+                let exports = scope_import_field_indexes.contains(&index);
+                let values = provides.iter().map(|a| FieldFactoryExpr::of(a)).collect();
+                SourceField { index, field, exports, values }
+            })
+            .collect::<Vec<_>>();
+        let scope_lifetimes = scope_generic_params.iter()
+            .filter(|p| matches!(p, GenericParam::Lifetime(_)))
+            .copied()
+            .collect::<Vec<_>>();
+        let layered = scope_fields.iter().enumerate()
+            .map(|(i, f)| i > 0 && !arg_scope_fields[i] && !uses_params(&scope_lifetimes, &f.ty))
+            .collect::<Vec<_>>();
+        let partial = layered.contains(&true).then(|| gen_partial(PartialInput {
+            owner: &scope_ident,
+            vis: visibility,
+            generic_params: &scope_generic_params,
+            generic_keys: &scope_generic_keys,
+            where_predicates,
+            sources: &sources,
+        }));
+        let borrow = Lifetime::new(&format!("'{}", fresh_ident(format_ident!("nject_l"), &quote! { #scope_type #where_predicates })), Span::call_site());
+        let local = |i: usize| Ident::new(&format!("__nject_field_{i}"), Span::mixed_site());
         let scope_field_provides = scope_fields.iter()
             .enumerate()
-            .map(|(i, _)| match arg_scope_fields[i] {
-                true => {
+            .map(|(i, _)| match (arg_scope_fields[i], &partial) {
+                (true, _) => {
                     let ident = format_ident!("v{i}");
                     quote!{#ident}
                 },
-                false => quote!{self.provide()}
-            });
+                (false, Some(partial)) if layered[i] => {
+                    let partial = partial.value(&quote! { Self }, &quote! { self }, i);
+                    quote! {
+                        {
+                            let provider = &#partial;
+                            ::nject::Provider::provide(provider)
+                        }
+                    }
+                },
+                (false, _) => quote!{self.provide()}
+            })
+            .collect::<Vec<_>>();
         // The provider's `Provider` impl compares types: in this generic impl, it can't when the
         // provider's exports or `#[provide]`s use its generic params. The caller, with concrete
         // types, checks it.
         let scope_fn_bounds = scope_fields.iter()
             .enumerate()
             .filter(|(i, _)| !arg_scope_fields[*i])
-            .map(|(_, f)| {
+            .map(|(i, f)| {
                 let ty = &f.ty;
-                quote! { Self: ::nject::Provider<'scope, #ty>, }
+                match &partial {
+                    Some(partial) if layered[i] => {
+                        let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { Self }, i);
+                        quote! { for<#borrow> #partial_ty: ::nject::Provider<#borrow, #ty>, }
+                    }
+                    _ => quote! { Self: ::nject::Provider<'scope, #ty>, },
+                }
             })
             .collect::<Vec<_>>();
+        let scope_construction = match &partial {
+            None => quote! { #scope_ident(#(#scope_field_provides,)* self) },
+            // Each field in a local, so that the fields after it can borrow it from the slots, until
+            // the last field created by the temporary provider.
+            Some(partial) => {
+                let last_layered = layered.iter().rposition(|l| *l).unwrap_or_default();
+                let locals = (0..scope_fields.len()).map(local).collect::<Vec<_>>();
+                let fills = locals.iter().enumerate()
+                    .map(|(i, local)| (i < last_layered).then(|| partial.fill(i, local)));
+                let slots = partial.slots();
+                quote! {
+                    #slots
+                    #(let #locals = #scope_field_provides; #fills)*
+                    #scope_ident(#(#locals,)* self)
+                }
+            }
+        };
+        let partial_output = partial.as_ref().map(|p| &p.output);
         let scope_args = scope_fields.iter()
             .enumerate()
             .filter_map(|(i, f)| match arg_scope_fields[i] {
@@ -1160,9 +1329,11 @@ fn gen_scope_output(
                 pub fn #scope_fn_ident<'scope>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
                     where #(#scope_fn_bounds)*
                 {
-                    #scope_ident(#(#scope_field_provides,)* self)
+                    #scope_construction
                 }
             }
+
+            #partial_output
 
             #[doc = #scope_struct_doc]
             #[::nject::injectable]

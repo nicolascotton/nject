@@ -19,6 +19,7 @@ use core::{fmt, iter::FusedIterator, marker::PhantomData};
 #[path = "private.rs"]
 pub mod __private;
 mod init_context;
+mod partial;
 mod type_selection;
 
 #[cfg(feature = "macro")]

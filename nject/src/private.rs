@@ -3,10 +3,15 @@
 
 use crate::Provider;
 pub use crate::init_context::WithModules;
+pub use crate::partial::{
+    Before, Creating, Fields, InScope, Index, IterateBefore, Precedes, SelectBefore, SelectFields,
+    Values, value_id,
+};
 pub use crate::type_selection::{
-    At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Leaf, LeafIs,
-    ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, Select,
+    At, Bool, DistinctImports, Empty, ExportTree, Exported, Fallback, HasExport, ImportAt,
+    ImportedOnce, ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule,
+    IterateSome, IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey,
+    ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, Select, SelectOr, SourceOr,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{
@@ -18,6 +23,15 @@ pub use nject_macro::{
 /// `Wrapper<'prov>` (Rust elides even a hidden path lifetime to the borrow), and is valid in bounds
 /// without the generic params it uses outliving `'prov`.
 #[doc(hidden)]
+// Reported when rustc doesn't report the missing type itself (ex: in the bounds of a field after the
+// sources of a struct, for every borrow of its temporary provider).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot provide a factory input: `{F}`",
+    label = "a factory input is not provided by `{Self}`",
+    note = "the input is the type returned by `{F}`, for the provider borrow",
+    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
+    note = "a `__NjectPartial…` provider creates a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
+)]
 pub trait ProvideInput<'prov, F: OfBorrow<&'prov ()>> {
     fn provide_input(&'prov self) -> F::Value;
 }

@@ -104,9 +104,6 @@ impl DeriveInput {
             _ => unreachable!("`ensure_struct` must be called first"),
         }
     }
-    pub fn field_types(&self) -> Vec<&Type> {
-        self.fields().iter().map(|f| &f.ty).collect::<Vec<_>>()
-    }
     pub fn field_idents(&self) -> Vec<&Ident> {
         self.fields()
             .iter()

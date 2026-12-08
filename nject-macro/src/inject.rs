@@ -30,7 +30,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         .map(|x| borrow_fn(quote::ToTokens::to_token_stream(&*x.ty)))
         .collect::<Vec<_>>();
     let where_predicates = input.where_predicates();
-    let creation_output = factory_body(&generic_params, &attributes);
+    let creation_output = factory_body(&generic_params, &attributes, false);
     let impl_output = quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where

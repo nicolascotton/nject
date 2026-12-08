@@ -4,8 +4,8 @@
 
 use crate::__private::AsModule;
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateModule, IterateSources, IterateTree, ModuleExports, ModuleProvide,
-    Node, same,
+    At, Bool, ExportTree, Fallback, IterateAll, IterateModule, IterateSources, IterateTree,
+    ModuleExports, ModuleProvide, Node, ProvideOr, same,
 };
 use crate::{Injectable, Iter, Iterable, Provider};
 use core::marker::gca;
@@ -36,6 +36,11 @@ pub struct ByReference;
 /// A listed module, for references to it and the iteration over its exports.
 pub trait Import<Module> {
     fn reference(&self) -> &Module;
+    /// The export at `index`, where the module is known to outlive the borrow (see `Lookup`).
+    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
+    where
+        Self: Sized,
+        Module: IterateModule<'p, V, Self>;
 }
 
 impl<'p, T: Injectable<'p, Self>> Provider<'p, T> for WithModules<()> {
@@ -63,9 +68,19 @@ impl<T, M> ExportTree<T, ByReference> for &M {
 
 /// A checked path to the matching module. The borrow is tied to the registry, just as on
 /// a regular provider. The block form keeps its registries and modules alive together.
+///
+/// The calls into the module happen in the impl for `&'m M`, where `&'p &'m M` implies `M: 'p`: a
+/// generic impl would need that bound, which a bound for every provider borrow (`for<'p>`) only
+/// satisfies with a `'static` module.
 pub trait Lookup<T, C> {
     type Module;
     fn get(&self) -> &Self::Module;
+    fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
+    where
+        Self::Module: ModuleProvide<'p, V, P>;
+    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
+    where
+        Self::Module: IterateModule<'p, V, P>;
 }
 
 impl<T, C, M> Lookup<T, C> for &M {
@@ -74,11 +89,31 @@ impl<T, C, M> Lookup<T, C> for &M {
     fn get(&self) -> &M {
         self
     }
+    #[inline]
+    fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
+    where
+        M: ModuleProvide<'p, V, P>,
+    {
+        M::module_provide(self, provider)
+    }
+    #[inline]
+    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
+    where
+        M: IterateModule<'p, V, P>,
+    {
+        M::nth(self, provider, index)
+    }
 }
 
 pub trait Branch<T, C, L, R> {
     type Module;
     fn get(pair: &(L, R)) -> &Self::Module;
+    fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
+    where
+        Self::Module: ModuleProvide<'p, V, P>;
+    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
+    where
+        Self::Module: IterateModule<'p, V, P>;
 }
 
 impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
@@ -87,6 +122,20 @@ impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
     fn get(pair: &(L, R)) -> &Self::Module {
         pair.1.get()
     }
+    #[inline]
+    fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
+    where
+        Self::Module: ModuleProvide<'p, V, P>,
+    {
+        pair.1.module_provide(provider)
+    }
+    #[inline]
+    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
+    where
+        Self::Module: IterateModule<'p, V, P>,
+    {
+        pair.1.nth_export(provider, index)
+    }
 }
 
 impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
@@ -94,6 +143,20 @@ impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
     #[inline]
     fn get(pair: &(L, R)) -> &Self::Module {
         pair.0.get()
+    }
+    #[inline]
+    fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
+    where
+        Self::Module: ModuleProvide<'p, V, P>,
+    {
+        pair.0.module_provide(provider)
+    }
+    #[inline]
+    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
+    where
+        Self::Module: IterateModule<'p, V, P>,
+    {
+        pair.0.nth_export(provider, index)
     }
 }
 
@@ -108,6 +171,20 @@ where
     fn get(&self) -> &Self::Module {
         <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::get(self)
     }
+    #[inline]
+    fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
+    where
+        Self::Module: ModuleProvide<'p, V, P>,
+    {
+        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::module_provide(self, provider)
+    }
+    #[inline]
+    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
+    where
+        Self::Module: IterateModule<'p, V, P>,
+    {
+        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::nth_export(self, provider, index)
+    }
 }
 
 // Separate impls for `&M` and `(L, R)` rather than blanket `S`: `WithModules<()>` lists no module.
@@ -115,6 +192,13 @@ impl<M> Import<M> for WithModules<&M> {
     #[inline]
     fn reference(&self) -> &M {
         self.0
+    }
+    #[inline]
+    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
+    where
+        M: IterateModule<'p, V, Self>,
+    {
+        Lookup::<M, ByModule>::nth_export(&self.0, self, index)
     }
 }
 
@@ -125,6 +209,13 @@ where
     #[inline]
     fn reference(&self) -> &M {
         self.0.get()
+    }
+    #[inline]
+    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
+    where
+        M: IterateModule<'p, V, Self>,
+    {
+        self.0.nth_export(self, index)
     }
 }
 
@@ -166,23 +257,83 @@ where
     }
 }
 
-impl<'p, T, S: 'p, M: 'p + ModuleProvide<'p, T, Self>> InitAt<'p, T, At<2>> for WithModules<S>
+impl<'p, T, S: Lookup<T, &'p ()>> InitAt<'p, T, At<2>> for WithModules<S>
 where
-    S: Lookup<T, &'p (), Module = M>,
+    S::Module: ModuleProvide<'p, T, Self>,
 {
     #[inline]
     fn value(&'p self) -> T {
-        self.0.get().module_provide(self)
+        self.0.module_provide(self)
     }
 }
 
-impl<'p, T, S: 'p + Valid + InitKey<T, &'p ()>> Provider<'p, T> for WithModules<S>
+impl<'p, T, S: Valid + InitKey<T, &'p ()>> Provider<'p, T> for WithModules<S>
 where
     Self: InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>,
 {
     #[inline]
     fn provide(&'p self) -> T {
         <Self as InitAt<'p, T, <S as InitKey<T, &'p ()>>::Key>>::value(self)
+    }
+}
+
+// What the intermediate provider gives to the fields of a struct after its sources (see
+// `ProvideOr`): the listed modules and their exports, else the value injected with `Q`.
+impl<'p, T: Injectable<'p, Q>, Q> ProvideOr<'p, T, Q> for WithModules<()> {
+    #[inline]
+    fn provide_or(&'p self, injector: &'p Q) -> T {
+        T::inject(injector)
+    }
+}
+
+impl<'p, T, Q, S: Valid + InitKey<T, &'p ()>> ProvideOr<'p, T, Q> for WithModules<S>
+where
+    Self: InitOr<'p, T, <S as InitKey<T, &'p ()>>::Key, Q>,
+{
+    #[inline]
+    fn provide_or(&'p self, injector: &'p Q) -> T {
+        <Self as InitOr<'p, T, <S as InitKey<T, &'p ()>>::Key, Q>>::value_or(self, injector)
+    }
+}
+
+pub trait InitOr<'p, T, Key, Q> {
+    fn value_or(&'p self, injector: &'p Q) -> T;
+}
+
+impl<'p, T, S, Q> InitOr<'p, T, At<0>, Q> for WithModules<S>
+where
+    Self: Fallback<'p, T, Q>,
+{
+    #[inline]
+    fn value_or(&'p self, injector: &'p Q) -> T {
+        self.fallback(injector)
+    }
+}
+
+impl<'p, T, S, Q> InitOr<'p, T, At<1>, Q> for WithModules<S>
+where
+    Self: InitAt<'p, T, At<1>>,
+{
+    #[inline]
+    fn value_or(&'p self, _: &'p Q) -> T {
+        self.value()
+    }
+}
+
+impl<'p, T, S, Q> InitOr<'p, T, At<2>, Q> for WithModules<S>
+where
+    Self: InitAt<'p, T, At<2>>,
+{
+    #[inline]
+    fn value_or(&'p self, _: &'p Q) -> T {
+        self.value()
+    }
+}
+
+impl<'p, T: Injectable<'p, Q>, S, Q> Fallback<'p, T, Q> for WithModules<S> {
+    #[inline]
+    fn fallback(&'p self, injector: &'p Q) -> T {
+        T::inject(injector)
     }
 }
 
@@ -203,14 +354,12 @@ impl<L: Disjoint<S>, R: Disjoint<S>, S> Disjoint<S> for (L, R) {}
 impl<M: AsModule> Valid for &M {}
 impl<L: Valid + Disjoint<R>, R: Valid> Valid for (L, R) {}
 
-impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P> + 'prov> IterateTree<'prov, T, P>
-    for &M
-{
+impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P>> IterateTree<'prov, T, P> for &M {
     const COUNT: usize = M::COUNT;
 
     #[inline]
     fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        M::nth(provider.reference(), provider, index)
+        provider.nth_export(index)
     }
 }
 
@@ -229,7 +378,7 @@ impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> Iter
     }
 }
 
-impl<'p, T, S: Valid + IterateSources<'p, Self, T> + 'p> Iterable<'p, T> for WithModules<S> {
+impl<'p, T, S: Valid + IterateSources<'p, Self, T>> Iterable<'p, T> for WithModules<S> {
     type Iter
         = Iter<'p, Self, T>
     where
@@ -242,5 +391,21 @@ impl<'p, T, S: Valid + IterateSources<'p, Self, T> + 'p> Iterable<'p, T> for Wit
     #[inline]
     fn nth_value(&'p self, index: usize) -> Option<T> {
         S::nth_value(self, index)
+    }
+}
+
+impl<'p, T> IterateAll<'p, T> for WithModules<()> {
+    const LEN: usize = 0;
+    #[inline]
+    fn nth_all(&'p self, _: usize) -> Option<T> {
+        None
+    }
+}
+
+impl<'p, T, S: Valid + IterateTree<'p, T, Self>> IterateAll<'p, T> for WithModules<S> {
+    const LEN: usize = S::COUNT;
+    #[inline]
+    fn nth_all(&'p self, index: usize) -> Option<T> {
+        S::nth(self, index)
     }
 }

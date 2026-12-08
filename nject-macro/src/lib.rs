@@ -6,6 +6,7 @@ mod init;
 mod inject;
 mod injectable;
 mod module;
+mod partial;
 mod provider;
 use crate::core::{DeriveInput, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs};
 use init::handle_init;
@@ -283,7 +284,8 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// assert_eq!(provider.provide::<String>(), "localhost:5432");
 /// ```
 ///
-/// When creating a module requires the exports of another module (ex: a field injected from
+/// A module imported after another is created from its exports. When creating a module requires
+/// the exports of a module that the provider doesn't import before it (ex: a field injected from
 /// them), list the modules, dependencies first. `init!` creates them in order, each from the
 /// exports of the modules listed before it, then creates the value from the exports of all of them.
 ///
