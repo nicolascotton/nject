@@ -1,6 +1,6 @@
 use crate::core::{
     DeriveInput, Factory, FieldFactoryExpr, TypedFactory, borrow_fn, error, fresh_ident,
-    rename_lifetime, uses_params, with_lint_attrs,
+    input_request, names_lifetime, rename_lifetime, uses_params, with_lint_attrs,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_self};
 use proc_macro2::{Span, TokenStream};
@@ -79,22 +79,12 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         &format!("'{}", fresh_ident(format_ident!("nject_l"), &names)),
         Span::call_site(),
     );
-    // The fields are provided as is, the factory inputs through `ProvideInput` (see `borrow_fn`): by
-    // the provider, or for every borrow of the temporary provider.
+    // The fields are provided as is, the factory inputs through `ProvideInput` (see `borrow_fn` and
+    // `input_request`): by the provider, or for every borrow of the temporary provider.
+    let (prov, provider) = (quote! { 'prov }, quote! { provider });
     let mut bounds = Vec::<_>::with_capacity(fields.len());
     let mut layered_bounds = Vec::new();
     for (i, (field, attr)) in fields.iter().zip(&attributes).enumerate() {
-        let required = match attr {
-            Some(attr) => attr
-                .inputs
-                .iter()
-                .map(|input| {
-                    let input = borrow_fn(input.ty.to_token_stream());
-                    (quote! { ::nject::__private::ProvideInput }, input)
-                })
-                .collect::<Vec<_>>(),
-            None => vec![(quote! { ::nject::Provider }, field.ty.to_token_stream())],
-        };
         match (&partial, layered[i]) {
             (Some(partial), true) => {
                 let partial_ty = partial.ty(
@@ -106,27 +96,43 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                 // The field itself is given at the borrow of the provider creating the struct (see
                 // `nject::__private::ForField`), its factory inputs for every borrow of the
                 // temporary provider.
-                layered_bounds.extend(required.into_iter().map(|(_, ty)| match attr {
-                    None => quote! {
-                        for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>,
-                    },
-                    Some(_) => quote! {
-                        for<#borrow> #partial_ty: ::nject::__private::ProvideInputOr<#borrow, #ty>,
-                    },
-                }));
+                match attr {
+                    None => {
+                        let ty = &field.ty;
+                        layered_bounds.push(quote! {
+                            for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>,
+                        });
+                    }
+                    Some(attr) => layered_bounds.extend(attr.inputs.iter().map(|input| {
+                        let ty = borrow_fn(input.ty.to_token_stream());
+                        quote! {
+                            for<#borrow> #partial_ty: ::nject::__private::ProvideInputOr<#borrow, #ty>,
+                        }
+                    })),
+                }
             }
-            _ => bounds.extend(
-                required
-                    .into_iter()
-                    .map(|(t, ty)| quote! { #t<'prov, #ty> }),
-            ),
+            _ => {
+                match attr {
+                    // A field written with `'static` is requested as a factory input would be.
+                    None if names_lifetime(field.ty.to_token_stream(), "static") => {
+                        bounds.push(input_request(field.ty.to_token_stream(), &prov, &provider).0);
+                    }
+                    None => {
+                        let ty = &field.ty;
+                        bounds.push(quote! { ::nject::Provider<'prov, #ty> });
+                    }
+                    Some(attr) => bounds.extend(attr.inputs.iter().map(|input| {
+                        input_request(input.ty.to_token_stream(), &prov, &provider).0
+                    })),
+                }
+            }
         }
     }
     bounds.dedup_by(|a, b| a.to_string() == b.to_string());
 
     let value = |i: usize, layered: bool| match (&attributes[i], layered) {
         (Some(attr), layered) => factory_body(&generic_params, attr, layered),
-        (None, false) => quote! { provider.provide() },
+        (None, false) => input_request(fields[i].ty.to_token_stream(), &prov, &provider).1,
         (None, true) => {
             quote! { ::nject::__private::provide_field(provider) }
         }
@@ -281,9 +287,12 @@ pub(crate) fn factory_body(
         .fold(quote! { #body }, |rest, input| {
             let input_fn = borrow_fn(input.ty.to_token_stream());
             let PatType { attrs, pat, ty, .. } = input;
+            // A type written with `'static` is requested as written if it doesn't name the borrow
+            // (see `input_request`).
+            let as_written = temporary || names_lifetime(ty.to_token_stream(), "static");
             if uses_params(params, &input.ty) {
                 let ty = rename_lifetime(ty.to_token_stream(), "prov", "_");
-                let with_input = match temporary {
+                let with_input = match as_written {
                     true => quote! { with_input_or },
                     false => quote! { with_input },
                 };
@@ -295,7 +304,7 @@ pub(crate) fn factory_body(
                     true => rename_lifetime(ty.to_token_stream(), "prov", "_"),
                     false => ty.to_token_stream(),
                 };
-                let provide_input = match temporary {
+                let provide_input = match as_written {
                     true => quote! { ProvideInputOr::<#lifetime, #input_fn>::provide_input_or },
                     false => quote! { ProvideInput::<#lifetime, #input_fn>::provide_input },
                 };

@@ -1,5 +1,5 @@
 use crate::core::{
-    DeriveInput, Factory, borrow_fn, ensure_unreserved_lifetimes, error, fresh_ident,
+    DeriveInput, Factory, ensure_unreserved_lifetimes, error, fresh_ident, input_request,
     with_lint_attrs,
 };
 use crate::injectable::factory_body;
@@ -24,10 +24,13 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         false => quote! { 'prov: #(#lifetime_keys)+*, },
         true => quote! {},
     };
-    let input_fns = attributes
+    let input_bounds = attributes
         .inputs
         .iter()
-        .map(|x| borrow_fn(quote::ToTokens::to_token_stream(&*x.ty)))
+        .map(|x| {
+            let ty = quote::ToTokens::to_token_stream(&*x.ty);
+            input_request(ty, &quote! { 'prov }, &quote! { provider }).0
+        })
         .collect::<Vec<_>>();
     let where_predicates = input.where_predicates();
     let creation_output = factory_body(&generic_params, &attributes, false);
@@ -35,7 +38,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                #provider_param: #(::nject::__private::ProvideInput<'prov, #input_fns>)+*, #where_predicates
+                #provider_param: #(#input_bounds)+*, #where_predicates
         {
             #[inline]
             fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {

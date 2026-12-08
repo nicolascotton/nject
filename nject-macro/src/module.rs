@@ -1,6 +1,7 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, error, fresh_ident,
-    is_long_ref, member, shorten_shared_ref, shorten_shared_ref_to_borrow, with_lint_attrs,
+    input_request, is_long_ref, member, shorten_shared_ref, shorten_shared_ref_to_borrow,
+    with_lint_attrs,
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
@@ -58,17 +59,23 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|export| {
             let inputs = &export.factory.inputs;
             let value = &export.factory.body;
-            let input_fns = inputs
+            let (bounds, values): (Vec<_>, Vec<_>) = inputs
                 .iter()
-                .map(|i| borrow_fn(i.ty.to_token_stream()))
-                .collect::<Vec<_>>();
+                .map(|i| {
+                    input_request(
+                        i.ty.to_token_stream(),
+                        &quote! { 'prov },
+                        &quote! { provider },
+                    )
+                })
+                .unzip();
             Export {
                 ty: elide_to_prov(&export.ty),
                 body: quote! {
-                    #(let #inputs = ::nject::__private::ProvideInput::<'prov, #input_fns>::provide_input(provider);)*
+                    #(let #inputs = #values;)*
                     #value
                 },
-                inputs: input_fns,
+                inputs: bounds,
             }
         })
         .collect::<Vec<_>>();
@@ -147,7 +154,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             quote! {
                 impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #outlives #provider_param: #(::nject::__private::ProvideInput<'prov, #inputs>)+*, #where_predicates
+                        #outlives #provider_param: #(#inputs)+*, #where_predicates
                 {
                     #[inline]
                     fn inject_borrow(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -159,7 +166,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote! {
             impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                 where
-                    #outlives #provider_param: #(::nject::__private::ProvideInput<'prov, #inputs>)+*, #where_predicates
+                    #outlives #provider_param: #(#inputs)+*, #where_predicates
             {
                 #[inline]
                 fn inject(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -218,6 +225,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 /// the provider).
 struct Export {
     ty: Type,
+    /// The bounds requesting the factory inputs (see `input_request`).
     inputs: Vec<TokenStream2>,
     body: TokenStream2,
 }

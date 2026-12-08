@@ -241,6 +241,46 @@ pub fn borrow_fn(ty: TokenStream) -> TokenStream {
 /// The lifetime of the provider borrow in [`borrow_fn`]: it can't be `'prov`, declared by the impls.
 const BORROW_FN_LIFETIME: &str = "nject_prov";
 
+/// How a factory input, or a field, of type `ty` is requested from `provider` at the borrow
+/// `lifetime`: its bound, and its value. A type written with `'static` is requested with
+/// `nject::__private::ProvideInputOr`: as written if it doesn't name the provider borrow (ex:
+/// `&'static Config`), so that the temporary provider creating a field of a struct (see
+/// `crate::partial`) gives a long reference of the struct at its lifetime (ex: from `config: &'a
+/// Config` with `'a = 'static`), rather than for its own borrow. The other types with
+/// `nject::__private::ProvideInput`.
+pub fn input_request(
+    ty: TokenStream,
+    lifetime: &TokenStream,
+    provider: &TokenStream,
+) -> (TokenStream, TokenStream) {
+    let as_written = names_lifetime(ty.clone(), "static");
+    let input_fn = borrow_fn(ty);
+    match as_written {
+        true => (
+            quote! { ::nject::__private::ProvideInputOr<#lifetime, #input_fn> },
+            quote! { ::nject::__private::ProvideInputOr::<#lifetime, #input_fn>::provide_input_or(#provider) },
+        ),
+        false => (
+            quote! { ::nject::__private::ProvideInput<#lifetime, #input_fn> },
+            quote! { ::nject::__private::ProvideInput::<#lifetime, #input_fn>::provide_input(#provider) },
+        ),
+    }
+}
+
+/// Whether tokens name the lifetime `'name`, including in groups.
+pub fn names_lifetime(tokens: TokenStream, name: &str) -> bool {
+    let mut after_apostrophe = false;
+    tokens.into_iter().any(|token| {
+        let names = match &token {
+            TokenTree::Ident(i) => after_apostrophe && i == name,
+            TokenTree::Group(g) => names_lifetime(g.stream(), name),
+            _ => false,
+        };
+        after_apostrophe = matches!(&token, TokenTree::Punct(p) if p.as_char() == '\'');
+        names
+    })
+}
+
 /// Whether a type uses generic params of the struct (`Self` uses them all), type or lifetime.
 pub fn uses_params(params: &[&GenericParam], ty: &Type) -> bool {
     #[derive(Default)]

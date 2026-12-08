@@ -853,6 +853,55 @@ fn factory_input_after_a_source_not_naming_the_borrow_should_be_given_as_written
 }
 
 #[test]
+fn dependencies_of_fields_after_a_source_should_get_a_long_reference_as_written() {
+    // Given
+    struct Config(u16);
+    static CONFIG: Config = Config(5432);
+    struct Holder<T>(T);
+    static HOLDER: Holder<u16> = Holder(7);
+    #[injectable]
+    struct FromInput(#[inject(|config: &'static Config| config.0)] u16);
+    #[injectable]
+    struct FromField(&'static Config);
+    #[nject::inject(|config: &'static Config| Self(config.0))]
+    struct FromStruct(u16);
+    #[injectable]
+    struct FromGeneric<T: Copy + 'static>(#[inject(|holder: &'static Holder<T>| holder.0)] T);
+    #[injectable]
+    #[module]
+    #[export(u32, |config: &'static Config| u32::from(config.0) + 1)]
+    struct ExportModule;
+    #[injectable]
+    struct FromExport(#[inject(|value: u32| value)] u32);
+    #[injectable]
+    #[provider]
+    struct App<'a> {
+        // Long references with a lifetime of the struct, here `'static`.
+        #[provide]
+        #[inject(&CONFIG)]
+        config: &'a Config,
+        #[provide]
+        #[inject(&HOLDER)]
+        holder: &'a Holder<u16>,
+        #[import]
+        module: ExportModule,
+        from_input: FromInput,
+        from_field: FromField,
+        from_struct: FromStruct,
+        from_generic: FromGeneric<u16>,
+        from_export: FromExport,
+    }
+    // When
+    let app: App<'static> = init!();
+    // Then
+    assert_eq!(
+        (app.from_input.0, app.from_field.0.0, app.from_struct.0),
+        (5432, 5432, 5432)
+    );
+    assert_eq!((app.from_generic.0, app.from_export.0), (7, 5433));
+}
+
+#[test]
 fn generic_field_after_a_source_should_get_a_module_listed_in_init() {
     // Given
     #[injectable]
