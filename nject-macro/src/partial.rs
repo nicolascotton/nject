@@ -434,20 +434,43 @@ pub(crate) fn gen_partial(
         .zip(&visible_from)
         .enumerate()
         .map(|(n, ((ty, _, _), visible_from))| {
-            let long = syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t));
+            let parsed = syn::parse2::<Type>(ty.clone()).ok();
+            let long = parsed.as_ref().is_some_and(is_long_ref);
             let (number, ty) = (number(modules.len() + n), borrow_fn(ty.clone()));
             let visible_from = proc_macro2::Literal::usize_unsuffixed(*visible_from);
-            quote! { (::nject::__private::value_id::<#ty, &'prov ()>(), #visible_from, #number, #long) }
+            // A reference for the borrow (ex: given by a `#[provide]` field) names it, without
+            // evaluating its type: others can hide it (ex: in a path's elided lifetime).
+            let names_borrow = match parsed {
+                Some(Type::Reference(r))
+                    if r.lifetime.as_ref().is_some_and(|l| l.ident == "prov") =>
+                {
+                    quote! { true }
+                }
+                _ => quote! { ::nject::__private::names_borrow::<#ty, &'prov ()>() },
+            };
+            quote! {
+                (
+                    ::nject::__private::value_id::<#ty, &'prov ()>(),
+                    #visible_from,
+                    #number,
+                    #long,
+                    #names_borrow,
+                )
+            }
         })
         .collect::<Vec<_>>();
     let at_k = quote! { ::nject::__private::At<#k> };
     let context = quote! { ::nject::__private::Before<'prov, #at_k> };
     let selected = quote! { (#modules_tree, #slots_ty) };
-    let select_fields =
-        quote! { ::nject::__private::SelectFields<#requested, &'prov (), #context, #at_k> };
-    let key = quote! { <#selected as #select_fields>::Key };
-    let source_or =
-        quote! { ::nject::__private::SourceOr<'prov, #inj, #requested, #key, #injector, #mode> };
+    // A field selects among the sources it can get, its dependencies among all (see
+    // `nject::__private::SelectFields`).
+    let select_fields = |mode: &TokenStream| quote! { ::nject::__private::SelectFields<#requested, &'prov (), #context, #at_k, #mode> };
+    let key = |mode: &TokenStream| {
+        let select_fields = select_fields(mode);
+        quote! { <#selected as #select_fields>::Key }
+    };
+    let (select_fields_mode, key_mode) = (select_fields(&quote! { #mode }), key(&quote! { #mode }));
+    let source_or = quote! { ::nject::__private::SourceOr<'prov, #inj, #requested, #key_mode, #injector, #mode> };
     let provide_or =
         quote! { ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> };
     let for_borrow = quote! { ::nject::__private::ForBorrow };
@@ -457,8 +480,8 @@ pub(crate) fn gen_partial(
         outer_or(&Lifetime::new("'prov", Span::call_site()), &for_borrow),
         outer_or(&outer_borrow, &for_field),
     );
-    let self_source_or =
-        quote! { ::nject::__private::SourceOr<'prov, 'prov, #requested, #key, Self, #for_borrow> };
+    let (select_fields_borrow, key_borrow) = (select_fields(&for_borrow), key(&for_borrow));
+    let self_source_or = quote! { ::nject::__private::SourceOr<'prov, 'prov, #requested, #key_borrow, Self, #for_borrow> };
     let at_number = quote! { ::nject::__private::At<#number_param> };
     let field_at = quote! { ::nject::__private::FieldAt<'prov, #requested, #at_number, <#slots_ty as ::nject::__private::AsWritten<&'prov (), #at_number>>::Found> };
     let found = |mode: &TokenStream| quote! { ::nject::__private::SourceOr<'prov, #inj, #requested, (::nject::__private::Bool<true>, #at_number), #injector, #mode> };
@@ -540,7 +563,7 @@ pub(crate) fn gen_partial(
         impl<'prov, #slots_params> ::nject::__private::Values<&'prov ()> for #slots_ty
             where #where_predicates
         {
-            const VALUES: &'static [(::core::any::TypeId, usize, usize, bool)] = &[#(#values_list),*];
+            const VALUES: &'static [(::core::any::TypeId, usize, usize, bool, bool)] = &[#(#values_list),*];
         }
 
         #(#module_impls)*
@@ -565,7 +588,7 @@ pub(crate) fn gen_partial(
         #[doc(hidden)]
         impl<'prov, #inj, #params, #requested, #injector, #mode> #provide_or for #self_ty
             where
-                #selected: #select_fields,
+                #selected: #select_fields_mode,
                 Self: #source_or,
                 #where_predicates
         {
@@ -605,7 +628,7 @@ pub(crate) fn gen_partial(
         #[doc(hidden)]
         impl<'prov, #params, #requested> ::nject::Provider<'prov, #requested> for #self_ty
             where
-                #selected: #select_fields,
+                #selected: #select_fields_borrow,
                 Self: #self_source_or,
                 #where_predicates
         {

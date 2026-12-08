@@ -232,6 +232,7 @@ where
 {
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
     const BORROW: bool = true;
+    const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
 }
 
 impl<'prov, T, P: ImportAtShort<'prov, At<N>, T>, M: AsModule<P>, const N: usize>

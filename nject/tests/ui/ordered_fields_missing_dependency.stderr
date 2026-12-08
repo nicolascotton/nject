@@ -14,7 +14,7 @@ help: the trait `Provider<'_, Njecty>` is conditionally implemented for `__Nject
   --> tests/ui/ordered_fields_missing_dependency.rs:10:1
    |
 10 | #[injectable]
-   | ^^^^^^^^^^^^^ unsatisfied requirement introduced here: `__NjectPartialApp<'_, '_, _, _>: nject::__private::SourceOr<'_, '_, _, <(nject::__private::Empty, __NjectSlotsApp<'_>) as nject::__private::SelectFields<_, &(), nject::__private::Before<'_, nject::__private::At<_>>, nject::__private::At<_>>>::Key, __NjectPartialApp<'_, '_, _, _>, nject::__private::ForBorrow>`
+   | ^^^^^^^^^^^^^ unsatisfied requirement introduced here: `__NjectPartialApp<'_, '_, _, _>: nject::__private::SourceOr<'_, '_, _, <(nject::__private::Empty, __NjectSlotsApp<'_>) as nject::__private::SelectFields<_, &(), nject::__private::Before<'_, nject::__private::At<_>>, nject::__private::At<_>, nject::__private::ForBorrow>>::Key, __NjectPartialApp<'_, '_, _, _>, nject::__private::ForBorrow>`
    = note: required for `__NjectPartialApp<'nject_l, '_, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideInput<'nject_l, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing>`
 note: required for `Db` to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialApp<'nject_l, '_, Outer, 1>>`
   --> tests/ui/ordered_fields_missing_dependency.rs:6:1

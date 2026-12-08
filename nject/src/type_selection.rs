@@ -55,6 +55,18 @@ pub trait ExportTree<T, C> {
     /// Whether the last matching source is given with `ProvideAtBorrow` to a temporary provider:
     /// a long reference, or a module (see `crate::short`).
     const BORROW: bool = false;
+    /// The last matching source whose type doesn't name the provider borrow (see `names_borrow`),
+    /// or zero: the last one that the fields of a struct can get from its temporary provider, which
+    /// only lends the others for its borrow (see `ForField`).
+    const FIXED_LAST: usize = Self::LAST;
+}
+
+/// Whether a type written as a function of the provider borrow `F` (see `OfBorrow`) names the
+/// borrow: whether `F` differs from the function returning its type at the borrow of `C` for every
+/// borrow. A type id keeps the lifetimes bound by a function pointer, and erases the others.
+#[doc(hidden)]
+pub const fn names_borrow<F: OfBorrow<C>, C>() -> bool {
+    !same::<F, for<'b> fn(&'b ()) -> F::Value>()
 }
 
 impl<T, C> ExportTree<T, C> for Empty {
@@ -63,11 +75,21 @@ impl<T, C> ExportTree<T, C> for Empty {
 
 impl<T, C, F: OfBorrow<C>, const N: usize> ExportTree<T, C> for Leaf<F, N> {
     const LAST: usize = if same::<T, F::Value>() { N } else { 0 };
+    const FIXED_LAST: usize = if same::<T, F::Value>() && !names_borrow::<F, C>() {
+        N
+    } else {
+        0
+    };
 }
 
 impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L, R> {
     const LAST: usize = if R::LAST != 0 { R::LAST } else { L::LAST };
     const BORROW: bool = if R::LAST != 0 { R::BORROW } else { L::BORROW };
+    const FIXED_LAST: usize = if R::FIXED_LAST != 0 {
+        R::FIXED_LAST
+    } else {
+        L::FIXED_LAST
+    };
 }
 
 /// Exports of a module, on its struct then its fields. Only the index, not the type of the export,
@@ -78,6 +100,10 @@ pub trait ModuleExports<T, C> {
     const LAST: usize;
     /// Whether the last matching export is a long reference (see `crate::short`).
     const BORROW: bool = false;
+    /// Last matching export number whose type doesn't name the provider borrow, or zero: the last
+    /// one that the fields of a struct can get from its temporary provider (see
+    /// `ExportTree::FIXED_LAST`).
+    const FIXED_LAST: usize = Self::LAST;
 }
 
 impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ModuleLeaf<M, N>
@@ -88,6 +114,7 @@ where
     // Given to a temporary provider through `ModuleProvideShort`, which gives a long reference for
     // the borrow.
     const BORROW: bool = true;
+    const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
 }
 
 const LAST<T, C, E: ExportTree<T, C>>: usize = E::LAST;
@@ -462,11 +489,12 @@ pub struct ForBorrow;
 
 /// What the temporary provider creating a field of a struct asks for (see `ProvideOr`): the field
 /// itself, or a factory input not naming the provider borrow. Its type can't name the borrow of the
-/// temporary provider, unlike its dependencies: so it gets the sources of the temporary provider as
-/// written (see `AsWritten`), else what the provider creating the struct gives, at that provider's
-/// borrow, rather than for every borrow of the temporary provider. A generic arg of the struct
-/// keeps the lifetimes it names (ex: `T = &'a Config`). A type that no source gives is injected
-/// with the temporary provider, unless it has lifetimes (see `InjectField`).
+/// temporary provider, unlike its dependencies: so it gets the last source of the temporary
+/// provider not naming that borrow, as written (see `ExportTree::FIXED_LAST` and `AsWritten`), else
+/// what the provider creating the struct gives, at that provider's borrow, rather than for every
+/// borrow of the temporary provider. A generic arg of the struct keeps the lifetimes it names (ex:
+/// `T = &'a Config`). A type that no source gives is injected with the temporary provider, unless
+/// it has lifetimes (see `InjectField`).
 pub struct ForField;
 
 /// Provides `T` from the sources of a provider at the borrow `'prov`, else the value injected with

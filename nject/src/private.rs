@@ -17,7 +17,7 @@ pub use crate::type_selection::{
     ImportAt, ImportedOnce, ImportsDisjoint, IterateAll, IterateCount, IterateExports,
     IterateModule, IterateSome, IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports,
     ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, ProvideTo, Select,
-    SelectOr, SourceOr, provide_field,
+    SelectOr, SourceOr, names_borrow, provide_field,
 };
 use core::marker::gca;
 #[cfg(feature = "macro")]
@@ -51,13 +51,8 @@ impl<'prov, P: Provider<'prov, F::Value>, F: OfBorrow<&'prov ()>> ProvideInput<'
 }
 
 /// Whether the type of a factory input, written as a function of the provider borrow (see
-/// `OfBorrow`), names the borrow: whether it differs from the function returning its type at
-/// `'static` for every borrow. A type id keeps the lifetimes bound by a function pointer, and
-/// erases the others.
-const NAMES_BORROW<F: for<'b> OfBorrow<&'b ()>>: bool = {
-    core::mem::type_info::of::<F>()
-        != core::mem::type_info::of::<for<'b> fn(&'b ()) -> <F as OfBorrow<&'static ()>>::Value>()
-};
+/// `OfBorrow`), names the borrow (see `names_borrow`).
+const NAMES_BORROW<F: for<'b> OfBorrow<&'b ()>>: bool = names_borrow::<F, &'static ()>();
 
 /// Whether the type of a factory input names the provider borrow (see `NAMES_BORROW`), as an
 /// associated type: a `gca!` call takes no projection.
