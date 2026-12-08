@@ -393,6 +393,9 @@ fn gen_sources(
     let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let out = fresh_ident(format_ident!("nject_out"), &names);
     let short = Lifetime::new(&format!("'{out}"), out.span());
+    let inj = fresh_ident(format_ident!("nject_inj"), &names);
+    let inj = Lifetime::new(&format!("'{inj}"), inj.span());
+    let mode = fresh_ident(format_ident!("NjectMode"), &names);
     // The impls are hidden from the docs: their bounds name the provider's private sources, and
     // the documented `provide` and `iter` methods require them.
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
@@ -411,7 +414,7 @@ fn gen_sources(
     };
     if modules.is_empty() && entries.is_empty() {
         // No source: the value injected with the struct's temporary provider.
-        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>)> };
+        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #inj, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>), #mode> };
         let provider = injectable_impl(
             quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
@@ -420,11 +423,11 @@ fn gen_sources(
             #provider
 
             #[doc(hidden)]
-            impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
+            impl<'prov, #inj, #(#provider_generics,)* #requested, #injector, #mode> ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> for #provider_type
                 where #injector: #provide_to, #where_predicates
             {
                 #[inline]
-                fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
+                fn provide_or(&'prov self, injector: &#inj #injector) -> #requested {
                     <#injector as #provide_to>::provide_to(injector, self)
                 }
             }
@@ -617,7 +620,7 @@ fn gen_sources(
         }
     };
     let select_or = quote! { ::nject::__private::SelectOr<#requested, &'prov ()> };
-    let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, <#sources as #select_or>::Key> };
+    let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #inj, #requested, Self, <#sources as #select_or>::Key, #mode> };
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     quote! {
         #fallback
@@ -625,10 +628,11 @@ fn gen_sources(
         #(#provide_impls)*
         #iterable
 
-        // What the provider gives to the fields of a struct it creates, after the struct's sources:
-        // its selected source, else the value injected with the struct's temporary provider.
+        // What the provider gives to the fields of a struct it creates, after the struct's sources,
+        // and to their dependencies (see `nject::__private::ForField`): its selected source, else
+        // the value injected with the struct's temporary provider.
         #[doc(hidden)]
-        impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
+        impl<'prov, #inj, #(#provider_generics,)* #requested, #injector, #mode> ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> for #provider_type
             where
                 #sources: #select_or,
                 #injector: #provide_to,
@@ -636,7 +640,7 @@ fn gen_sources(
                 #where_predicates
         {
             #[inline]
-            fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
+            fn provide_or(&'prov self, injector: &#inj #injector) -> #requested {
                 <#injector as #provide_to>::provide_to(injector, self)
             }
         }
@@ -1322,7 +1326,7 @@ fn gen_scope_output(
                     quote! {
                         {
                             let provider = &#partial;
-                            ::nject::Provider::provide(provider)
+                            ::nject::__private::provide_field(provider)
                         }
                     }
                 },
@@ -1339,8 +1343,8 @@ fn gen_scope_output(
                 let ty = &f.ty;
                 match &partial {
                     Some(partial) if layered[i] => {
-                        let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { Self }, i);
-                        quote! { for<#borrow> #partial_ty: ::nject::Provider<#borrow, #ty>, }
+                        let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
+                        quote! { for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>, }
                     }
                     _ => quote! { Self: ::nject::Provider<'scope, #ty>, },
                 }

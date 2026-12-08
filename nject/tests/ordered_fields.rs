@@ -661,3 +661,159 @@ fn scope_field_should_get_the_long_references_of_its_provider() {
     // Then
     assert_eq!(scope.provide::<&Handler>().0, 7);
 }
+
+#[test]
+fn generic_field_after_a_source_should_get_a_reference_with_a_lifetime_of_the_provider_creating_it()
+{
+    // Given
+    struct Base(u8);
+    #[provider]
+    struct Outer<'b> {
+        #[provide]
+        base: &'b Base,
+    }
+    #[injectable]
+    #[provider]
+    struct App<T> {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        value: T,
+    }
+    let base = Base(5);
+    let outer = Outer { base: &base };
+    // When
+    let app: App<&Base> = outer.provide();
+    // Then
+    assert_eq!(app.value.0, 5);
+}
+
+#[test]
+fn generic_field_after_a_source_should_get_a_static_reference_from_a_static_provider() {
+    // Given
+    struct Base(u8);
+    static BASE: Base = Base(9);
+    #[provider]
+    struct Outer<'b> {
+        #[provide]
+        base: &'b Base,
+    }
+    #[injectable]
+    #[provider]
+    struct App<T> {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        value: T,
+    }
+    let outer: Outer<'static> = Outer { base: &BASE };
+    // When
+    let app: App<&'static Base> = outer.provide();
+    // Then
+    assert_eq!(app.value.0, 9);
+}
+
+#[test]
+fn generic_field_should_get_a_reference_with_a_lifetime_of_the_struct_from_a_field_before_it() {
+    // Given
+    struct Base(u8);
+    #[provider]
+    #[provide(&'prov Base, &self.0)]
+    struct Outer(Base);
+    #[injectable]
+    #[provider]
+    struct App<'b, T> {
+        #[provide]
+        #[inject(|_: &Base| &Base(6))]
+        base: &'b Base,
+        value: T,
+    }
+    let outer = Outer(Base(1));
+    // When
+    let app: App<&Base> = outer.provide();
+    // Then
+    assert_eq!(app.value.0, 6);
+}
+
+#[test]
+fn generic_field_should_get_a_reference_exported_by_a_module_imported_before_it() {
+    // Given
+    struct Base(u8);
+    static BASE: Base = Base(7);
+    #[module]
+    #[export(&'b Base, self.0)]
+    struct BaseModule<'b>(&'b Base);
+    #[provider]
+    #[provide(&'prov Base, &self.0)]
+    struct Outer(Base);
+    #[injectable]
+    #[provider]
+    struct App<'b, T> {
+        #[import]
+        #[inject(BaseModule(&BASE))]
+        module: BaseModule<'b>,
+        value: T,
+    }
+    let outer = Outer(Base(1));
+    // When
+    let app: App<&Base> = outer.provide();
+    // Then
+    assert_eq!(app.value.0, 7);
+}
+
+#[test]
+fn generic_field_of_a_struct_created_by_a_temporary_provider_should_get_the_references_before_it() {
+    // Given
+    struct Base(u8);
+    #[provider]
+    struct Outer<'b> {
+        #[provide]
+        base: &'b Base,
+    }
+    #[injectable]
+    #[provider]
+    struct Inner<T> {
+        #[provide]
+        #[inject(2u32)]
+        count: u32,
+        value: T,
+    }
+    // `Inner` is created after a source: by the temporary provider of `App`.
+    #[injectable]
+    #[provider]
+    struct App<'b, T, U> {
+        #[provide]
+        #[inject(|_: &Base| &Base(3))]
+        base: &'b Base,
+        from_outer: Inner<T>,
+        from_field: Inner<U>,
+    }
+    let base = Base(8);
+    let outer = Outer { base: &base };
+    // When
+    let app: App<&Base, &Base> = outer.provide();
+    // Then
+    assert_eq!((app.from_outer.value.0, app.from_field.value.0), (3, 3));
+}
+
+#[test]
+fn generic_field_after_a_source_should_get_a_module_listed_in_init() {
+    // Given
+    #[injectable]
+    #[module]
+    struct BaseModule(#[inject(4u8)] u8);
+    #[injectable]
+    #[provider]
+    struct App<T> {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        value: T,
+    }
+    // When
+    init! {
+        let app: App<&BaseModule> = BaseModule;
+    }
+    // Then
+    assert_eq!(app.value.0, 4);
+}
