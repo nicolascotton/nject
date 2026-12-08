@@ -1,5 +1,6 @@
-//! The fields of a provider, a module or a scope after its sources get the sources of the fields
-//! before them, else what the provider creating it gives.
+//! The fields of a provider, a module or a scope after its sources get what the struct gives with
+//! its own attributes and the sources of the fields before them, else what the provider creating it
+//! gives.
 
 use nject::{Injectable, Iterable, Provider, init, injectable, module, provider};
 use std::sync::Arc;
@@ -762,9 +763,12 @@ fn generic_field_should_get_a_reference_exported_by_a_module_imported_before_it(
 }
 
 #[test]
-fn generic_field_of_a_struct_created_by_a_temporary_provider_should_get_the_references_before_it() {
+fn field_after_a_source_with_lifetimes_that_no_source_gives_should_be_created_by_the_provider_creating_the_struct()
+ {
     // Given
     struct Base(u8);
+    #[injectable]
+    struct Uses<'b>(&'b Base);
     #[provider]
     struct Outer<'b> {
         #[provide]
@@ -778,22 +782,55 @@ fn generic_field_of_a_struct_created_by_a_temporary_provider_should_get_the_refe
         count: u32,
         value: T,
     }
-    // `Inner` is created after a source: by the temporary provider of `App`.
     #[injectable]
     #[provider]
     struct App<'b, T, U> {
         #[provide]
         #[inject(|_: &Base| &Base(3))]
         base: &'b Base,
-        from_outer: Inner<T>,
-        from_field: Inner<U>,
+        // Their types borrow for lifetimes of `Outer`: it creates them.
+        uses: T,
+        inner: Inner<U>,
     }
     let base = Base(8);
     let outer = Outer { base: &base };
     // When
-    let app: App<&Base, &Base> = outer.provide();
+    let app: App<Uses, &Base> = outer.provide();
     // Then
-    assert_eq!((app.from_outer.value.0, app.from_field.value.0), (3, 3));
+    assert_eq!((app.uses.0.0, app.inner.value.0), (8, 8));
+}
+
+#[test]
+fn factory_input_after_a_source_not_naming_the_borrow_should_be_given_as_written() {
+    // Given
+    struct Base(u8);
+    static BASE: Base = Base(9);
+    #[injectable]
+    struct Uses<'b>(&'b Base);
+    #[provider]
+    struct Outer<'b> {
+        #[provide]
+        base: &'b Base,
+    }
+    #[injectable]
+    #[provider]
+    struct App<T: Copy, U> {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        #[inject(|value: T| value)]
+        value: T,
+        #[inject(|base: &'static Base| base.0)]
+        byte: u8,
+        // Injected by `Outer`: its type borrows for a lifetime of `Outer`.
+        #[inject(|uses: U| uses)]
+        uses: U,
+    }
+    let outer: Outer<'static> = Outer { base: &BASE };
+    // When
+    let app: App<&Base, Uses> = outer.provide();
+    // Then
+    assert_eq!((app.value.0, app.byte, app.uses.0.0), (9, 9, 9));
 }
 
 #[test]
@@ -816,4 +853,121 @@ fn generic_field_after_a_source_should_get_a_module_listed_in_init() {
     }
     // Then
     assert_eq!(app.value.0, 4);
+}
+
+#[test]
+fn fields_after_the_sources_should_get_the_values_given_by_attributes_on_the_struct_not_using_it() {
+    // Given
+    struct Base(u8);
+    #[injectable]
+    struct Tagged(#[inject(|tag: u16, label: String| format!("{label}{tag}"))] String);
+    #[provider]
+    #[provide(u8, 1)]
+    #[provide(u16, 0)]
+    #[provide(String, "outer".to_owned())]
+    #[provide(&'prov Base, &self.0)]
+    struct Outer(Base);
+    #[injectable]
+    #[module]
+    // From the provider creating the module: the fields of `App` before it.
+    #[export(u16, |count: &u32| *count as u16 + 38)]
+    struct TagModule {
+        #[export]
+        #[inject(7u8)]
+        code: u8,
+        #[export]
+        tagged: Tagged,
+    }
+    #[injectable]
+    #[provider]
+    // From the provider creating the struct, and the fields before.
+    #[provide(String, |base: &Base, tag: &u32| format!("base{}-{tag}-", base.0))]
+    // Uses the struct: only given once it is complete.
+    #[provide(u16, self.offset as u16)]
+    #[provide(u8, 10)]
+    struct App {
+        // Before the sources: created by the provider creating the struct.
+        #[inject(|value: u8| value + 1)]
+        first: u8,
+        #[provide]
+        #[inject(2u32)]
+        count: u32,
+        #[inject(|value: u8| value + 1)]
+        offset: u8,
+        tagged: Tagged,
+        #[import]
+        module: TagModule,
+    }
+    let outer = Outer(Base(3));
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!((app.first, app.offset), (2, 11));
+    assert_eq!(app.tagged.0, "base3-2-0");
+    assert_eq!(
+        (app.module.code, app.module.tagged.0.as_str()),
+        (7, "base3-2-40")
+    );
+    assert_eq!(app.provide::<u16>(), 11);
+}
+
+#[test]
+fn values_given_by_attributes_on_the_struct_should_name_any_type() {
+    // Given
+    struct Conn;
+    // Named like a generic param of the temporary provider.
+    struct NjectOuter;
+    impl NjectOuter {
+        fn value() -> u8 {
+            6
+        }
+    }
+    #[injectable]
+    struct User(#[inject(|value: u8| value)] u8);
+    #[provider]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    #[provide(u8, NjectOuter::value())]
+    struct App {
+        #[provide]
+        #[inject(Conn)]
+        conn: Conn,
+        user: User,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.user.0, 6);
+}
+
+/// A value given with a path in the module, in the test below.
+fn ten() -> u8 {
+    10
+}
+
+#[test]
+#[allow(unused_qualifications)]
+fn values_given_by_attributes_on_the_struct_with_a_path_in_the_module_should_be_given() {
+    // Given
+    struct Conn;
+    #[injectable]
+    struct User(#[inject(|value: u8| value)] u8);
+    #[provider]
+    #[provide(u8, 1)]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    // `self::` names the module, not the struct.
+    #[provide(u8, self::ten())]
+    struct App {
+        #[provide]
+        #[inject(Conn)]
+        conn: Conn,
+        user: User,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.user.0, 10);
 }
