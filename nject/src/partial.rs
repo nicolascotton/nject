@@ -7,7 +7,8 @@
 //! (`At<K>`). Its selection only considers the sources of the fields before, so one type serves every
 //! field.
 
-use crate::type_selection::{At, Bool, ExportTree, IterateTree, OfBorrow};
+use crate::short::ProvideAtBorrow;
+use crate::type_selection::{At, Bool, ExportTree, IterateTree, OfBorrow, ProvideAt};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info;
@@ -77,13 +78,14 @@ impl<'prov, T, K, S: ExportTree<T, Before<'prov, K>>> SelectBefore<'prov, T, K, 
 }
 
 /// The values given by the source fields of a struct (`#[provide]` and `#[export]`), at the borrow
-/// of `C` (`&'prov ()`): their type, the index of their field, and their number (see `At`). The
-/// temporary provider selects from them in a single const, for every field: one `ExportTree` per
-/// value and field would cost rustc a trait obligation and a const for each.
+/// of `C` (`&'prov ()`): their type, the index of their field, their number (see `At`), and whether
+/// the fields get it with an impl of their own (see `AsWritten`). The temporary provider selects
+/// from them in a single const, for every field: one `ExportTree` per value and field would cost
+/// rustc a trait obligation and a const for each.
 #[doc(hidden)]
 pub trait Values<C> {
     /// The values, in the order of their fields.
-    const VALUES: &'static [(TypeId, usize, usize)];
+    const VALUES: &'static [(TypeId, usize, usize, bool)];
 }
 
 /// The type of a value written as a function of the provider borrow `F` (see `OfBorrow`), at the
@@ -100,7 +102,7 @@ const fn last_value<T, C, S: Values<C>>(field: usize) -> usize {
     let values = S::VALUES;
     let (mut i, mut last) = (0, 0);
     while i < values.len() {
-        let (value, index, number) = values[i];
+        let (value, index, number, _) = values[i];
         if index < field && value == id {
             last = number;
         }
@@ -133,6 +135,57 @@ impl<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index> SelectFields<T, C, 
         Bool<{ gca!(FOUND_BEFORE::<T, C, CM, M, S, K>) }>,
         At<{ gca!(LAST_BEFORE::<T, C, CM, M, S, K>) }>,
     );
+}
+
+/// Whether the fields get the source number `K` of a temporary provider with `ProvideAt`, as
+/// written, rather than for the borrow of the temporary provider (`ProvideAtBorrow`, see
+/// `ForField`): a long reference, which has an impl for each, or a module. The other values have a
+/// single impl.
+const AS_WRITTEN<C, S: Values<C>, K: Index>: bool = {
+    let values = S::VALUES;
+    let (mut i, mut as_written) = (0, true);
+    while i < values.len() {
+        let (_, _, number, long) = values[i];
+        if number == K::N {
+            as_written = long;
+        }
+        i += 1;
+    }
+    as_written
+};
+
+/// Whether the fields get the source `K` of a temporary provider with `ProvideAt` (see
+/// `AS_WRITTEN`), from its values `Self`, at the borrow of `C`.
+#[doc(hidden)]
+pub trait AsWritten<C, K> {
+    /// `Bool<true>` for `ProvideAt`.
+    type Found;
+}
+
+impl<C, S: Values<C>, K: Index> AsWritten<C, K> for S {
+    type Found = Bool<{ gca!(AS_WRITTEN::<C, S, K>) }>;
+}
+
+/// The source `K` of a temporary provider, given to a field with `ProvideAt` for `Bool<true>`, else
+/// with `ProvideAtBorrow` (see `AsWritten`).
+#[doc(hidden)]
+pub trait FieldAt<'prov, T, K, Found> {
+    /// Constructs the source.
+    fn field_at(&'prov self) -> T;
+}
+
+impl<'prov, T, P: ProvideAt<'prov, T, K>, K> FieldAt<'prov, T, K, Bool<true>> for P {
+    #[inline(always)]
+    fn field_at(&'prov self) -> T {
+        self.provide_at()
+    }
+}
+
+impl<'prov, T, P: ProvideAtBorrow<'prov, T, K>, K> FieldAt<'prov, T, K, Bool<false>> for P {
+    #[inline(always)]
+    fn field_at(&'prov self) -> T {
+        self.provide_at_borrow()
+    }
 }
 
 /// The index of the field that a temporary provider creates (`At<K>`).

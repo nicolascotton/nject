@@ -5,8 +5,8 @@
 use crate::__private::AsModule;
 use crate::short::{IterateModuleShort, ModuleProvideShort};
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateAll, IterateModule, IterateSources, IterateTree, ModuleExports,
-    ModuleProvide, Node, ProvideOr, same,
+    At, Bool, ExportTree, ForBorrow, ForField, IterateAll, IterateModule, IterateSources,
+    IterateTree, ModuleExports, ModuleProvide, Node, ProvideOr, same,
 };
 use crate::{Injectable, Iter, Iterable, Provider};
 use core::marker::{PhantomData, gca};
@@ -368,55 +368,67 @@ where
     }
 }
 
-// What the intermediate provider gives to the fields of a struct after its sources (see
-// `ProvideOr`): the listed modules and their exports, else the value injected with `Q`.
-impl<'p, T: Injectable<'p, Q>, Q> ProvideOr<'p, T, Q> for WithModules<()> {
+// What the intermediate provider gives to the fields of a struct after its sources, and their
+// dependencies (see `ProvideOr`): the listed modules and their exports, else the value injected
+// with `Q`.
+impl<'p, 'q, T: Injectable<'q, Q>, Q, M> ProvideOr<'p, 'q, T, Q, M> for WithModules<()> {
     #[inline]
-    fn provide_or(&'p self, injector: &'p Q) -> T {
+    fn provide_or(&'p self, injector: &'q Q) -> T {
         T::inject(injector)
     }
 }
 
-impl<'p, T, Q, S: Valid + InitKey<T, &'p ()>> ProvideOr<'p, T, Q> for WithModules<S>
+impl<'p, 'q, T, Q, M, S: Valid + InitKey<T, &'p ()>> ProvideOr<'p, 'q, T, Q, M> for WithModules<S>
 where
-    Self: InitOr<'p, T, <S as InitKey<T, &'p ()>>::Key, Q>,
+    Self: InitOr<'p, 'q, T, <S as InitKey<T, &'p ()>>::Key, Q, M>,
 {
     #[inline]
-    fn provide_or(&'p self, injector: &'p Q) -> T {
-        <Self as InitOr<'p, T, <S as InitKey<T, &'p ()>>::Key, Q>>::value_or(self, injector)
+    fn provide_or(&'p self, injector: &'q Q) -> T {
+        <Self as InitOr<'p, 'q, T, <S as InitKey<T, &'p ()>>::Key, Q, M>>::value_or(self, injector)
     }
 }
 
-pub trait InitOr<'p, T, Key, Q> {
-    fn value_or(&'p self, injector: &'p Q) -> T;
+pub trait InitOr<'p, 'q, T, Key, Q, M> {
+    fn value_or(&'p self, injector: &'q Q) -> T;
 }
 
-impl<'p, T: Injectable<'p, Q>, S, Q> InitOr<'p, T, At<0>, Q> for WithModules<S> {
+impl<'p, 'q, T: Injectable<'q, Q>, S, Q, M> InitOr<'p, 'q, T, At<0>, Q, M> for WithModules<S> {
     #[inline]
-    fn value_or(&'p self, injector: &'p Q) -> T {
+    fn value_or(&'p self, injector: &'q Q) -> T {
         T::inject(injector)
     }
 }
 
-impl<'p, T, S, Q> InitOr<'p, T, At<1>, Q> for WithModules<S>
+impl<'p, 'q, T, S, Q, M> InitOr<'p, 'q, T, At<1>, Q, M> for WithModules<S>
 where
     Self: InitAt<'p, T, At<1>>,
 {
     #[inline]
-    fn value_or(&'p self, _: &'p Q) -> T {
+    fn value_or(&'p self, _: &'q Q) -> T {
         self.value()
     }
 }
 
-// An export of a listed module, for a temporary provider: a long reference for the borrow (see
+// An export of a listed module, to a dependency: a long reference for the borrow (see
 // `crate::short`).
-impl<'p, T, S: Lookup<T, &'p ()>, Q> InitOr<'p, T, At<2>, Q> for WithModules<S>
+impl<'p, 'q, T, S: Lookup<T, &'p ()>, Q> InitOr<'p, 'q, T, At<2>, Q, ForBorrow> for WithModules<S>
 where
     S::Module: ModuleProvideShort<'p, T, Self>,
 {
     #[inline]
-    fn value_or(&'p self, _: &'p Q) -> T {
+    fn value_or(&'p self, _: &'q Q) -> T {
         self.0.module_provide_short(self)
+    }
+}
+
+// To a field, as it gives it.
+impl<'p, 'q, T, S, Q> InitOr<'p, 'q, T, At<2>, Q, ForField> for WithModules<S>
+where
+    Self: InitAt<'p, T, At<2>>,
+{
+    #[inline]
+    fn value_or(&'p self, _: &'q Q) -> T {
+        self.value()
     }
 }
 

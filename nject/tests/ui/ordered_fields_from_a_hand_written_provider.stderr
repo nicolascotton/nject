@@ -4,30 +4,30 @@ error[E0277]: `HandWritten` cannot provide `Db`
 28 |     let _ = App::inject(&HandWritten);
    |             ^^^ `Db` is not provided by `HandWritten`
    |
-help: the trait `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, HandWritten, 1>>` is not implemented for `HandWritten`
+help: the trait `for<'nject_l> nject::__private::ProvideOr<'_, 'nject_l, Db, __NjectPartialApp<'nject_l, '_, HandWritten, 1>, nject::__private::ForField>` is not implemented for `HandWritten`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:19:1
    |
 19 | struct HandWritten;
    | ^^^^^^^^^^^^^^^^^^
    = note: `HandWritten` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
    = note: the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
-help: the following other types implement trait `nject::__private::ProvideOr<'prov, T, Q>`
+help: the following other types implement trait `nject::__private::ProvideOr<'prov, 'inj, T, Q, M>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |
  9 | #[injectable]
-   | ^^^^^^^^^^^^^ `__NjectPartialApp<'nject_l, NjectOuter, NJECT_K>`
+   | ^^^^^^^^^^^^^ `__NjectPartialApp<'nject_l, 'nject_o, NjectOuter, NJECT_K>`
 10 | #[provider]
    | ^^^^^^^^^^^ `App`
-note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, HandWritten, 1>>`
+note: required for `__NjectPartialApp<'nject_l, '_, HandWritten, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, 'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, '_, HandWritten, 1>, nject::__private::ForField>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |
  9 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, HandWritten, 1>>`
-note: required for `__NjectPartialApp<'nject_l, HandWritten, 1>` to implement `for<'nject_l> Provider<'nject_l, Db>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, 'nject_l, Db, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, '_, HandWritten, 1>, nject::__private::ForField>`
+note: required for `__NjectPartialApp<'nject_l, '_, HandWritten, 1>` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, 'nject_l, Db, __NjectPartialApp<'nject_l, '_, HandWritten, 1>, nject::__private::ForField>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |
  9 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Provider<'nject_l, Db>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, 'nject_l, Db, __NjectPartialApp<'nject_l, '_, HandWritten, 1>, nject::__private::ForField>`
 note: required for `App` to implement `Injectable<'_, HandWritten>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |

@@ -102,11 +102,18 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
             (Some(partial), true) => {
                 let partial_ty = partial.ty(
                     &borrow.to_token_stream(),
+                    &quote! { 'prov },
                     &provider_param.to_token_stream(),
                     i,
                 );
-                layered_bounds.extend(required.into_iter().map(|(t, ty)| {
-                    quote! { for<#borrow> #partial_ty: #t<#borrow, #ty>, }
+                // The field itself is given at the borrow of the provider creating the struct (see
+                // `nject::__private::ForField`), its factory inputs for every borrow of the
+                // temporary provider.
+                layered_bounds.extend(required.into_iter().map(|(t, ty)| match attr {
+                    None => quote! {
+                        for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>,
+                    },
+                    Some(_) => quote! { for<#borrow> #partial_ty: #t<#borrow, #ty>, },
                 }));
             }
             _ => bounds.extend(
@@ -121,7 +128,9 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let value = |i: usize, layered: bool| match (&attributes[i], layered) {
         (Some(attr), layered) => factory_body(&generic_params, attr, layered),
         (None, false) => quote! { provider.provide() },
-        (None, true) => quote! { ::nject::Provider::provide(provider) },
+        (None, true) => {
+            quote! { ::nject::__private::provide_field(provider) }
+        }
     };
     let creation_output = match &partial {
         // Without a temporary provider, the fields are created in the struct expression.

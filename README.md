@@ -542,7 +542,7 @@ fn main() {
 #### Limitations
 1. The fields after the sources don't get what the struct gives with `#[provide]` and `#[export]` attributes on the struct itself, or with field factories using `self` or `Self`: the struct is only complete once all its fields are created.
 1. A field whose type or factory inputs use a lifetime of the struct (ex: `config: &'a Config`) is created by the provider creating the struct: it borrows that provider for the struct's lifetime.
-1. The fields after the sources, and their dependencies, get a reference given with a lifetime of a provider or of a module (ex: from `#[provide] config: &'a Config`) for the borrow of that provider only: they can't request it for longer (ex: as a `&'static Config`, from a provider created with `'static`).
+1. The fields after the sources get a reference given with a lifetime of a provider or of a module (ex: from `#[provide] config: &'a Config`) for that lifetime. Their dependencies and factory inputs get it for the borrow of the provider only, and can't borrow for longer (ex: a `&'static Config` from a provider created with `'static`, or a generic field given a type with a lifetime that nject injects, like `T = Repository<'a>`).
 1. A struct whose fields get the fields before them is created by providers created by nject: `#[provider]`s, their scopes and `init!`. A hand-written `Provider` can't create it, as it can't tell its sources apart from the values it injects. For the same reason, the fields after the sources, and their dependencies, can't be of a type that implements `Injectable` for a specific provider only (ex: `impl<'prov> Injectable<'prov, MyProvider> for Value`).
 
 ### Initialize modules created from other modules

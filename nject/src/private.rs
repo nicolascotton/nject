@@ -4,8 +4,8 @@
 use crate::Provider;
 pub use crate::init_context::WithModules;
 pub use crate::partial::{
-    Before, Creating, Fields, InScope, Index, IterateBefore, Precedes, SelectBefore, SelectFields,
-    Values, value_id,
+    AsWritten, Before, Creating, FieldAt, Fields, InScope, Index, IterateBefore, Precedes,
+    SelectBefore, SelectFields, Values, value_id,
 };
 pub use crate::short::{
     ImportAtShort, IterateModuleShort, LongLeaf, ModuleKeyShort, ModuleProvideShort,
@@ -13,10 +13,11 @@ pub use crate::short::{
     ShortModuleLeaf,
 };
 pub use crate::type_selection::{
-    At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule, IterateSome,
-    IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
-    ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, ProvideTo, Select, SelectOr, SourceOr,
+    At, Bool, DistinctImports, Empty, ExportTree, Exported, ForBorrow, ForField, HasExport,
+    ImportAt, ImportedOnce, ImportsDisjoint, IterateAll, IterateCount, IterateExports,
+    IterateModule, IterateSome, IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports,
+    ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, ProvideTo, Select,
+    SelectOr, SourceOr, provide_field,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{

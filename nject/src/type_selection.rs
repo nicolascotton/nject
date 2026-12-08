@@ -455,7 +455,20 @@ impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
     );
 }
 
-/// Provides `T` from the sources of a provider, else the value injected with `Q` (see `ProvideTo`).
+/// What the temporary provider creating a field of a struct asks for (see `ProvideOr`): a
+/// dependency of the field, for every borrow of the temporary provider.
+pub struct ForBorrow;
+
+/// What the temporary provider creating a field of a struct asks for (see `ProvideOr`): the field
+/// itself. Its type can't name the borrow of the temporary provider, unlike its dependencies: so it
+/// gets the sources of the temporary provider as written (see `AsWritten`), else what the provider
+/// creating the struct gives, at that provider's borrow, rather than for every borrow of the
+/// temporary provider. A generic arg of the struct keeps the lifetimes it names (ex: `T = &'a
+/// Config`).
+pub struct ForField;
+
+/// Provides `T` from the sources of a provider at the borrow `'prov`, else the value injected with
+/// `Q`, borrowed for `'inj` (see `ProvideTo`). `M` tells what it is for: `ForBorrow` or `ForField`.
 ///
 /// The temporary provider creating the fields of a struct after its sources asks the provider
 /// creating the struct this way: a type that no source gives is injected with the temporary
@@ -467,13 +480,22 @@ impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
     note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
     note = "the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct"
 )]
-pub trait ProvideOr<'prov, T, Q> {
+pub trait ProvideOr<'prov, 'inj, T, Q, M> {
     /// Provides the value, injecting it with `injector` if no source gives it.
-    fn provide_or(&'prov self, injector: &'prov Q) -> T;
+    fn provide_or(&'prov self, injector: &'inj Q) -> T;
 }
 
-/// The selected source of a temporary provider (see `SelectFields`): `ProvideAt` for
-/// `(Bool<true>, At<N>)`, else what the provider creating the struct gives (`ProvideOr`). Each
+/// Provides a field of a struct with its temporary provider `provider` (see `ForField`).
+#[doc(hidden)]
+#[inline(always)]
+pub fn provide_field<'prov, T, P: ProvideOr<'prov, 'prov, T, P, ForField>>(
+    provider: &'prov P,
+) -> T {
+    provider.provide_or(provider)
+}
+
+/// The selected source of a temporary provider (see `SelectFields`) for `M` (see `ProvideOr`): its
+/// source for `(Bool<true>, At<N>)`, else what the provider creating the struct gives. Each
 /// temporary provider implements it for its own type: a dependency of a field goes through as few
 /// steps as possible, which keeps longer dependency chains within the recursion limit.
 #[doc(hidden)]
@@ -482,16 +504,16 @@ pub trait ProvideOr<'prov, T, Q> {
     label = "`{T}` is not provided by `{Self}`",
     note = "`{Self}` is the temporary provider creating a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
 )]
-pub trait SourceOr<'prov, T, Key, Q> {
+pub trait SourceOr<'prov, 'inj, T, Key, Q, M> {
     /// Provides the value.
-    fn source_or(&'prov self, injector: &'prov Q) -> T;
+    fn source_or(&'prov self, injector: &'inj Q) -> T;
 }
 
 /// What a provider `O` gives to the temporary provider of a struct it creates (`Self`, see
 /// `ProvideOr`), for the key of its source of `T` (see `SelectOr`): its source, with `ProvideAt`,
-/// or `ProvideAtBorrow` (see `crate::short`), else the value injected with the temporary provider. A trait of the
-/// temporary provider rather than of `O`: when a dependency is missing, rustc reports it with this
-/// message, rather than the one of the provider's request.
+/// or with `ProvideAtBorrow` to a dependency (see `crate::short`), else the value injected with the
+/// temporary provider. A trait of the temporary provider rather than of `O`: when a dependency is
+/// missing, rustc reports it with this message, rather than the one of the provider's request.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{T}` cannot be provided by `{O}`",
@@ -499,32 +521,43 @@ pub trait SourceOr<'prov, T, Key, Q> {
     note = "`{O}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
     note = "a field after the sources of a struct is created by a temporary provider (`{Self}`): it gives the sources of the fields before it, then what the provider creating the struct gives"
 )]
-pub trait ProvideTo<'prov, T, O, Key> {
+pub trait ProvideTo<'prov, 'inj, T, O, Key, M> {
     /// Provides the value from `provider`, or injects it with `self`.
-    fn provide_to(&'prov self, provider: &'prov O) -> T;
+    fn provide_to(&'inj self, provider: &'prov O) -> T;
 }
 
-impl<'prov, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
-    ProvideTo<'prov, T, O, (Bool<true>, At<N>, Bool<false>)> for Q
+impl<'prov, 'inj, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize, M>
+    ProvideTo<'prov, 'inj, T, O, (Bool<true>, At<N>, Bool<false>), M> for Q
 {
     #[inline(always)]
-    fn provide_to(&'prov self, provider: &'prov O) -> T {
+    fn provide_to(&'inj self, provider: &'prov O) -> T {
         provider.provide_at()
     }
 }
 
-impl<'prov, T, O: ProvideAtBorrow<'prov, T, At<N>>, Q, const N: usize>
-    ProvideTo<'prov, T, O, (Bool<true>, At<N>, Bool<true>)> for Q
+impl<'prov, 'inj, T, O: ProvideAtBorrow<'prov, T, At<N>>, Q, const N: usize>
+    ProvideTo<'prov, 'inj, T, O, (Bool<true>, At<N>, Bool<true>), ForBorrow> for Q
 {
     #[inline(always)]
-    fn provide_to(&'prov self, provider: &'prov O) -> T {
+    fn provide_to(&'inj self, provider: &'prov O) -> T {
         provider.provide_at_borrow()
     }
 }
 
-impl<'prov, T: Injectable<'prov, Q>, O, Q, K, B> ProvideTo<'prov, T, O, (Bool<false>, K, B)> for Q {
+impl<'prov, 'inj, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
+    ProvideTo<'prov, 'inj, T, O, (Bool<true>, At<N>, Bool<true>), ForField> for Q
+{
     #[inline(always)]
-    fn provide_to(&'prov self, _: &'prov O) -> T {
+    fn provide_to(&'inj self, provider: &'prov O) -> T {
+        provider.provide_at()
+    }
+}
+
+impl<'prov, 'inj, T: Injectable<'inj, Q>, O, Q, K, B, M>
+    ProvideTo<'prov, 'inj, T, O, (Bool<false>, K, B), M> for Q
+{
+    #[inline(always)]
+    fn provide_to(&'inj self, _: &'prov O) -> T {
         T::inject(self)
     }
 }
