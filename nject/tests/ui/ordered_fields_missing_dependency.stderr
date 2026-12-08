@@ -59,7 +59,7 @@ help: the trait `for<'nject_l> nject::__private::ProvideOr<'nject_l, 'nject_l, &
 29 | struct Root;
    | ^^^^^^^^^^^
    = note: `Root` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
+   = note: the fields of a struct get what it gives with attributes on it, those after its sources the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
 help: the trait `nject::__private::ProvideOr<'_, '_, Njecty, NjectInjector, NjectMode>` is conditionally implemented for `Root`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1
    |

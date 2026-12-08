@@ -1,6 +1,6 @@
-//! The fields of a provider, a module or a scope after its sources get what the struct gives with
-//! its own attributes and the sources of the fields before them, else what the provider creating it
-//! gives.
+//! The fields of a provider, a module or a scope get what the struct gives with its own attributes,
+//! those after its sources the sources of the fields before them, else what the provider creating
+//! it gives.
 
 use nject::{Injectable, Iterable, Provider, init, injectable, module, provider};
 use std::sync::Arc;
@@ -875,7 +875,7 @@ fn generic_field_after_a_source_should_get_a_module_listed_in_init() {
 }
 
 #[test]
-fn fields_after_the_sources_should_get_the_values_given_by_attributes_on_the_struct_not_using_it() {
+fn fields_should_get_the_values_given_by_attributes_on_the_struct_not_using_it() {
     // Given
     struct Base(u8);
     #[injectable]
@@ -905,7 +905,7 @@ fn fields_after_the_sources_should_get_the_values_given_by_attributes_on_the_str
     #[provide(u16, self.offset as u16)]
     #[provide(u8, 10)]
     struct App {
-        // Before the sources: created by the provider creating the struct.
+        // Before the sources: gets the attributes on the struct too.
         #[inject(|value: u8| value + 1)]
         first: u8,
         #[provide]
@@ -921,13 +921,48 @@ fn fields_after_the_sources_should_get_the_values_given_by_attributes_on_the_str
     // When
     let app: App = outer.provide();
     // Then
-    assert_eq!((app.first, app.offset), (2, 11));
+    assert_eq!((app.first, app.offset), (11, 11));
     assert_eq!(app.tagged.0, "base3-2-0");
     assert_eq!(
         (app.module.code, app.module.tagged.0.as_str()),
         (7, "base3-2-40")
     );
     assert_eq!(app.provide::<u16>(), 11);
+}
+
+#[test]
+fn fields_of_a_struct_without_sources_should_get_the_values_given_by_attributes_on_the_struct() {
+    // Given
+    struct Pool(u16);
+    #[provider]
+    #[provide(u16, 1)]
+    struct Outer;
+    #[injectable]
+    #[module]
+    #[export(u16, 5432)]
+    struct PoolModule {
+        // Its first source: gets the attributes on the struct.
+        #[export]
+        #[inject(|port: u16| Pool(port))]
+        pool: Pool,
+    }
+    #[injectable]
+    #[provider]
+    #[provide(u16, 8080)]
+    struct App {
+        #[inject(|port: u16| format!(":{port}"))]
+        address: String,
+    }
+    // When
+    let module: PoolModule = Outer.provide();
+    let app: App = Outer.provide();
+    let initialized: App = init!();
+    // Then
+    assert_eq!(module.pool.0, 5432);
+    assert_eq!(
+        (app.address.as_str(), initialized.address.as_str()),
+        (":8080", ":8080")
+    );
 }
 
 #[test]

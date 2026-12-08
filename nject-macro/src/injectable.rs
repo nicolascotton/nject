@@ -46,8 +46,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     // no source gives is created by the provider creating the struct (see
     // `nject::__private::InjectField`).
     let sources = source_fields(&fields);
-    // The fields after a source also get the struct's own `#[provide]`s and `#[export]`s not
-    // using `self`.
+    // All the fields get the struct's own `#[provide]`s and `#[export]`s not using `self`.
     let struct_values = struct_values(input);
     let struct_values = struct_values
         .iter()
@@ -57,7 +56,8 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         .iter()
         .enumerate()
         .map(|(i, attr)| {
-            let after_source = sources.first().is_some_and(|s| i > s.index);
+            let after_source =
+                !struct_values.is_empty() || sources.first().is_some_and(|s| i > s.index);
             let needs_provider = attr.as_ref().is_none_or(|a| !a.inputs.is_empty());
             after_source && needs_provider
         })

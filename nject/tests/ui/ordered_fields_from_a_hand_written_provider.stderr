@@ -10,7 +10,7 @@ help: the trait `for<'nject_l> nject::__private::ProvideOr<'_, 'nject_l, Db, __N
 19 | struct HandWritten;
    | ^^^^^^^^^^^^^^^^^^
    = note: `HandWritten` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
+   = note: the fields of a struct get what it gives with attributes on it, those after its sources the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct
 help: the following other types implement trait `nject::__private::ProvideOr<'prov, 'inj, T, Q, M>`
   --> tests/ui/ordered_fields_from_a_hand_written_provider.rs:9:1
    |

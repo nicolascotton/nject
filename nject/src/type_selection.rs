@@ -500,8 +500,8 @@ pub struct ForField;
 /// Provides `T` from the sources of a provider at the borrow `'prov`, else the value injected with
 /// `Q`, borrowed for `'inj` (see `ProvideTo`). `M` tells what it is for: `ForBorrow` or `ForField`.
 ///
-/// The temporary provider creating the fields of a struct after its sources asks the provider
-/// creating the struct this way: a type that no source gives is injected with the temporary
+/// The temporary provider creating the fields of a struct asks the provider creating the struct
+/// this way: a type that no source gives is injected with the temporary
 /// provider, so that its dependencies get the sources of the fields created before. For a field, a
 /// type with lifetimes is injected with the provider creating the struct (see `InjectField`).
 #[doc(hidden)]
@@ -509,7 +509,7 @@ pub struct ForField;
     message = "`{Self}` cannot provide `{T}`",
     label = "`{T}` is not provided by `{Self}`",
     note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "the fields of a struct after its sources get the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct"
+    note = "the fields of a struct get what it gives with attributes on it, those after its sources the sources of the fields before them, then what the provider creating the struct gives: only providers created by nject (`#[provider]`, their scopes and `init!`) can create such a struct"
 )]
 pub trait ProvideOr<'prov, 'inj, T, Q, M> {
     /// Provides the value, injecting it with `injector` if no source gives it.
@@ -533,7 +533,7 @@ pub fn provide_field<'prov, T, P: ProvideOr<'prov, 'prov, T, P, ForField>>(
 #[diagnostic::on_unimplemented(
     message = "`{T}` cannot be provided by `{Self}`",
     label = "`{T}` is not provided by `{Self}`",
-    note = "`{Self}` is the temporary provider creating a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
+    note = "`{Self}` is the temporary provider creating a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
 )]
 pub trait SourceOr<'prov, 'inj, T, Key, Q, M> {
     /// Provides the value.
@@ -551,7 +551,7 @@ pub trait SourceOr<'prov, 'inj, T, Key, Q, M> {
     message = "`{T}` cannot be provided by `{O}`",
     label = "`{T}` is not provided by `{O}`",
     note = "`{O}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "a field after the sources of a struct is created by a temporary provider (`{Self}`): it gives the sources of the fields before it, then what the provider creating the struct gives"
+    note = "a field of a struct is created by a temporary provider (`{Self}`): it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
 )]
 pub trait ProvideTo<'prov, 'inj, T, O, Key, M> {
     /// Provides the value from `provider`, or injects it with `self`.

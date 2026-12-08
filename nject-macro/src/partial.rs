@@ -1,8 +1,9 @@
-//! The temporary provider creating the fields of a struct after its sources (see
-//! `nject::__private::Before`): one hidden struct per struct, holding the provider creating the
-//! struct and the slots of its source fields, filled as they are created. Its const param `K` is the
-//! index of the field it creates: its selection only considers the sources of the fields before it,
-//! so one type serves every field.
+//! The temporary provider creating the fields of a struct after its sources, or all its fields if
+//! it gives values with its own attributes not using `self` (see `nject::__private::Before`): one
+//! hidden struct per struct, holding the provider creating the struct and the slots of its source
+//! fields, filled as they are created. Its const param `K` is the index of the field it creates:
+//! its selection only considers the sources of the fields before it, so one type serves every
+//! field.
 
 use crate::core::{
     FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, fresh_ident, is_long_ref,
@@ -112,6 +113,7 @@ impl Partial {
             let mut #local = #ident {
                 #(#slots: ::core::option::Option::None,)*
                 owner: ::core::marker::PhantomData,
+                borrow: ::core::marker::PhantomData,
             };
         }
     }
@@ -538,7 +540,7 @@ pub(crate) fn gen_partial(
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     let iterate_all = quote! { ::nject::__private::IterateAll<'prov, #requested> };
     let doc = format!(
-        "The temporary provider creating a field of `{owner}` after its sources: it gives the sources of the fields before it, else what the provider creating `{owner}` gives."
+        "The temporary provider creating a field of `{owner}`: it gives what `{owner}` gives with attributes on it and the sources of the fields before it, else what the provider creating `{owner}` gives."
     );
     let slots_doc =
         format!("The source fields of `{owner}` created so far, for its temporary provider.");
@@ -557,6 +559,8 @@ pub(crate) fn gen_partial(
         #vis struct #slots_ident<#slots_params> where #where_predicates {
             #(#slot_defs,)*
             owner: ::core::marker::PhantomData<fn() -> #owner_ty>,
+            // A struct without source fields gives values only with its own attributes.
+            borrow: ::core::marker::PhantomData<&#borrow ()>,
         }
 
         #[doc(hidden)]
