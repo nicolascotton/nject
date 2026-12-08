@@ -29,7 +29,7 @@ note: required for `Db` to implement `for<'nject_l> Injectable<'nject_l, __Nject
    |
  6 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Outer, (nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Outer, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>)>`
 note: required for `Outer` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Db, __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_missing_dependency.rs:19:1
    |
@@ -55,7 +55,7 @@ error[E0277]: `&'nject_l Missing` cannot be provided by `Root`
 33 |     let _scope = Root.scope(RequestId(1));
    |                       ^^^^^ `&'nject_l Missing` is not provided by `Root`
    |
-help: the trait `for<'nject_l> nject::__private::ProvideTo<'nject_l, &'nject_l Missing, Root, (nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `__NjectPartialRootScope<'nject_l, '_, Root, 1>`
+help: the trait `for<'nject_l> nject::__private::ProvideTo<'nject_l, &'nject_l Missing, Root, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>)>` is not implemented for `__NjectPartialRootScope<'nject_l, '_, Root, 1>`
   --> tests/ui/ordered_fields_missing_dependency.rs:26:1
    |
 26 | #[provider]
@@ -88,7 +88,7 @@ note: required for `Db` to implement `for<'nject_l> Injectable<'nject_l, __Nject
    |
  6 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> Injectable<'nject_l, __NjectPartialRootScope<'nject_l, '_, Root, 1>>`
-   = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Root, (nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Db, Root, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>)>`
    = note: 3 redundant requirements hidden
    = note: required for `__NjectPartialRootScope<'nject_l, '_, Root, 1>` to implement `for<'nject_l> Provider<'nject_l, Db>`
 note: required by a bound in `Root::scope`

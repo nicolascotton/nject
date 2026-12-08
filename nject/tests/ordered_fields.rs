@@ -520,3 +520,144 @@ fn field_should_decorate_the_source_of_its_type_given_by_a_field_before_it() {
     assert_eq!(app.provide::<Arc<dyn Greeter>>().greet(), "[log] hello");
     assert_eq!(app.iter::<u32>().collect::<Vec<_>>(), [32, 42]);
 }
+
+#[test]
+fn fields_after_the_sources_should_get_the_long_references_of_the_provider_creating_the_struct() {
+    // Given
+    struct Config(u8);
+    struct Seen(u8, Vec<u8>);
+    impl<'prov, P> Injectable<'prov, P> for Seen
+    where
+        P: Provider<'prov, &'prov Config> + Iterable<'prov, &'prov Config>,
+    {
+        fn inject(provider: &'prov P) -> Self {
+            let last: &Config = provider.provide();
+            Self(last.0, provider.iter().map(|c| c.0).collect())
+        }
+    }
+    #[module]
+    #[export(&'a Config, self.0)]
+    struct ConfigModule<'a>(&'a Config);
+    // References with its own lifetime: they can outlive its borrow.
+    #[provider]
+    #[provide(&'a Config, self.second)]
+    struct Outer<'a> {
+        #[import]
+        module: ConfigModule<'a>,
+        #[provide]
+        first: &'a Config,
+        second: &'a Config,
+    }
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        seen: Seen,
+    }
+    let (zero, one, two) = (Config(0), Config(1), Config(2));
+    let outer = Outer {
+        module: ConfigModule(&zero),
+        first: &one,
+        second: &two,
+    };
+    fn outlives_the_borrow<'a>(outer: &Outer<'a>) -> &'a Config {
+        outer.provide()
+    }
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!((app.seen.0, app.seen.1), (1, vec![0, 2, 1]));
+    assert_eq!(outlives_the_borrow(&outer).0, 1);
+}
+
+#[test]
+fn field_should_get_the_long_references_exported_by_a_module_imported_before_it() {
+    // Given
+    struct Dep(u8);
+    struct Seen(u8, usize);
+    impl<'prov, P> Injectable<'prov, P> for Seen
+    where
+        P: Provider<'prov, &'prov Dep> + Iterable<'prov, &'prov Dep>,
+    {
+        fn inject(provider: &'prov P) -> Self {
+            let dep: &Dep = provider.provide();
+            Self(dep.0, provider.iter().count())
+        }
+    }
+    #[injectable]
+    #[module]
+    #[export(&'a Dep, self.0)]
+    struct DepModule<'a>(&'a Dep);
+    #[provider]
+    #[provide(&'prov Dep, &self.0)]
+    struct Outer(Dep);
+    #[injectable]
+    #[provider]
+    struct App<'a> {
+        #[import]
+        deps: DepModule<'a>,
+        seen: Seen,
+    }
+    let outer = Outer(Dep(5));
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!((app.seen.0, app.seen.1), (5, 2));
+}
+
+#[test]
+fn field_after_a_source_should_get_the_long_references_of_a_module_listed_in_init() {
+    // Given
+    struct Config(u8);
+    #[injectable]
+    #[module]
+    struct Holder(
+        #[export]
+        #[inject(Config(9))]
+        Config,
+    );
+    #[injectable]
+    #[module]
+    #[export(&'a Config, self.0)]
+    struct ConfigModule<'a>(&'a Config);
+    #[injectable]
+    struct Uses(#[inject(|config: &Config| config.0)] u8);
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(1u16)]
+        tag: u16,
+        uses: Uses,
+    }
+    // When
+    init! {
+        let app: App = Holder, ConfigModule<'_>;
+    }
+    // Then
+    assert_eq!(app.uses.0, 9);
+}
+
+#[test]
+fn scope_field_should_get_the_long_references_of_its_provider() {
+    // Given
+    struct Config(u8);
+    struct RequestId(u8);
+    #[injectable]
+    struct Handler(#[inject(|id: &RequestId, config: &Config| id.0 + config.0)] u8);
+    #[provider]
+    #[scope(#[arg] RequestId)]
+    #[scope(Handler)]
+    struct Root<'a> {
+        #[provide]
+        config: &'a Config,
+    }
+    let config = Config(4);
+    let root = Root { config: &config };
+    // When
+    let scope = root.scope(RequestId(3));
+    // Then
+    assert_eq!(scope.provide::<&Handler>().0, 7);
+}

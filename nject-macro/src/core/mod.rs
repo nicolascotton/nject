@@ -380,6 +380,28 @@ pub fn shorten_shared_ref(
     (quote! {}, quote! {}, quote! { #ty }, value)
 }
 
+/// Whether a type is a shared reference with a lifetime of its own (not `'static`, nor the provider
+/// borrow `'prov`): a "long" reference (see `nject::__private::LongLeaf`), given with a second impl
+/// to the temporary providers creating the fields of a struct, for their borrow.
+pub fn is_long_ref(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(r) if r.mutability.is_none()
+        && r.lifetime.as_ref().is_some_and(|l| l.ident != "static" && l.ident != "prov"))
+}
+
+/// `shorten_shared_ref`, for the provider borrow only (`'prov: 'short`): what `&'prov self`
+/// implies the reference outlives. Unlike `'long: 'short`, valid in a bound for every borrow.
+pub fn shorten_shared_ref_to_borrow(
+    ty: &Type,
+    value: TokenStream,
+    short: &Lifetime,
+) -> (TokenStream, TokenStream, TokenStream, TokenStream) {
+    let (param, outlives, output_ty, result) = shorten_shared_ref(ty, value, short);
+    match outlives.is_empty() {
+        true => (param, outlives, output_ty, result),
+        false => (param, quote! { 'prov: #short, }, output_ty, result),
+    }
+}
+
 /// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a
 /// reference to the field, `Type` a reference of another type (ex: `#[export(dyn Trait)]`), and
 /// `TypeExpr` the value of a factory taking the reference.

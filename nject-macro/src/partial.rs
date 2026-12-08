@@ -4,7 +4,10 @@
 //! index of the field it creates: its selection only considers the sources of the fields before it,
 //! so one type serves every field.
 
-use crate::core::{FieldFactoryExpr, borrow_fn, fresh_ident, shorten_shared_ref};
+use crate::core::{
+    FieldFactoryExpr, borrow_fn, fresh_ident, is_long_ref, shorten_shared_ref,
+    shorten_shared_ref_to_borrow,
+};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Field, GenericParam, Ident, Lifetime, Type, Visibility};
@@ -222,8 +225,10 @@ pub(crate) fn gen_partial(
     let module_impls = modules.iter().enumerate().map(|(n, (s, (_, slot)))| {
         let (number, module) = (number(n), module_type(&s.field.ty));
         let as_module = as_module(module);
-        let provide = quote! { ::nject::__private::ModuleProvide<'prov, #requested, Self> };
-        let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, Self> };
+        // The temporary provider only gives values for its borrow: the modules' long exports too
+        // (see `nject::__private::LongLeaf`).
+        let provide = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, Self> };
+        let iterate = quote! { ::nject::__private::IterateModuleShort<'prov, #requested, Self> };
         quote! {
             #[doc(hidden)]
             impl<'prov, #params, #requested> ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<#number>> for #self_ty
@@ -234,20 +239,20 @@ pub(crate) fn gen_partial(
             {
                 #[inline]
                 fn provide_at(&'prov self) -> #requested {
-                    <#as_module::Module as #provide>::module_provide(#as_module::as_module(self.slots.#slot.unwrap()), self)
+                    <#as_module::Module as #provide>::module_provide_short(#as_module::as_module(self.slots.#slot.unwrap()), self)
                 }
             }
 
             #[doc(hidden)]
-            impl<'prov, #params, #requested> ::nject::__private::ImportAt<'prov, ::nject::__private::At<#number>, #requested> for #self_ty
+            impl<'prov, #params, #requested> ::nject::__private::ImportAtShort<'prov, ::nject::__private::At<#number>, #requested> for #self_ty
                 where
                     #where_predicates
                     #module: ::nject::__private::AsModule<&'prov ()>,
                     #as_module::Module: #iterate,
             {
                 #[inline]
-                fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                    <#as_module::Module as #iterate>::nth(#as_module::as_module(self.slots.#slot.unwrap()), self, index)
+                fn nth_export_short(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                    <#as_module::Module as #iterate>::nth_short(#as_module::as_module(self.slots.#slot.unwrap()), self, index)
                 }
             }
         }
@@ -261,18 +266,17 @@ pub(crate) fn gen_partial(
         .enumerate()
         .map(|(n, (ty, body))| {
             let number = number(modules.len() + n);
-            let (output_param, mut outlives, output_ty, result) =
+            // A long reference (ex: with a lifetime of the struct) is only given for the borrow of
+            // the temporary provider, which `&'prov self` implies it outlives: a bound for every
+            // borrow (`for<'l>`) would else require it to be `'static`.
+            let (output_param, outlives, output_ty, result) =
                 match syn::parse2::<Type>(ty.clone()) {
+                    Ok(parsed) if is_long_ref(&parsed) => {
+                        shorten_shared_ref_to_borrow(&parsed, body.clone(), &short)
+                    }
                     Ok(parsed) => shorten_shared_ref(&parsed, body.clone(), &short),
                     Err(_) => (quote! {}, quote! {}, ty.clone(), body.clone()),
                 };
-            // A reference with a lifetime of the struct is only given for the borrow of the
-            // temporary provider, which `&'prov self` implies it outlives: a bound for every borrow
-            // (`for<'l>`) would else require it to be `'static`.
-            let is_static = matches!(syn::parse2::<Type>(ty.clone()), Ok(Type::Reference(r)) if r.lifetime.as_ref().is_some_and(|l| l.ident == "static"));
-            if !outlives.is_empty() && !is_static {
-                outlives = quote! { 'prov: #short, };
-            }
             quote! {
                 #[doc(hidden)]
                 impl<'prov, #output_param #params> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
@@ -294,7 +298,7 @@ pub(crate) fn gen_partial(
                 let (number, module) = (number(n), module_type(&s.field.ty));
                 (
                     s.index,
-                    quote! { ::nject::__private::ModuleLeaf<#module, #number> },
+                    quote! { ::nject::__private::ShortModuleLeaf<#module, #number> },
                 )
             })
             .collect::<Vec<_>>(),

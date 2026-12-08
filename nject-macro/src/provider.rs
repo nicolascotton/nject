@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, member, shorten_shared_ref, type_key::import_key,
-    uses_params, with_lint_attrs,
+    ensure_path_only_attr, error, fresh_ident, is_long_ref, member, shorten_shared_ref,
+    shorten_shared_ref_to_borrow, type_key::import_key, uses_params, with_lint_attrs,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
@@ -255,6 +255,7 @@ fn gen_import_impls(
             // See the `ProvideAt` impls of the imports in `gen_sources` for `AsModule<&'prov ()>`.
             let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
             let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #self_type> };
+            let iterate_short = quote! { ::nject::__private::IterateModuleShort<'prov, #requested, #self_type> };
             quote! {
                 impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAt<'prov, ::nject::__private::At<#number>, #requested> for #self_type
                     where
@@ -265,6 +266,18 @@ fn gen_import_impls(
                     #[inline]
                     fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
                         <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), self, index)
+                    }
+                }
+
+                impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAtShort<'prov, ::nject::__private::At<#number>, #requested> for #self_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        #as_module::Module: #iterate_short,
+                {
+                    #[inline]
+                    fn nth_export_short(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                        <#as_module::Module as #iterate_short>::nth_short(#as_module::as_module(&self.#path), self, index)
                     }
                 }
             }
@@ -398,7 +411,7 @@ fn gen_sources(
     };
     if modules.is_empty() && entries.is_empty() {
         // No source: the value injected with the struct's temporary provider.
-        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>)> };
+        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>)> };
         let provider = injectable_impl(
             quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
@@ -458,6 +471,23 @@ fn gen_sources(
                         )
                     }
                 }
+
+                // For the temporary providers of the structs it creates: a long reference for the
+                // borrow (see `nject::__private::LongLeaf`).
+                impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::ProvideAtBorrow<'prov, #requested, ::nject::__private::At<#number>> for #provider_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        <#module as ::nject::__private::AsModule<&'prov ()>>::Module: ::nject::__private::ModuleProvideShort<'prov, #requested, #provider_type>,
+                {
+                    #[inline]
+                    fn provide_at_borrow(&'prov self) -> #requested {
+                        <<#module as ::nject::__private::AsModule<&'prov ()>>::Module as ::nject::__private::ModuleProvideShort<'prov, #requested, #provider_type>>::module_provide_short(
+                            <#module as ::nject::__private::AsModule<&'prov ()>>::as_module(&self.#path),
+                            self,
+                        )
+                    }
+                }
             }
         },
     );
@@ -466,11 +496,27 @@ fn gen_sources(
             ProvideEntry { ty, body, inputs },
             number,
         )| {
-            let (output_param, outlives, output_ty, result) =
-                match syn::parse2::<Type>(ty.clone()) {
-                    Ok(parsed) => shorten_shared_ref(&parsed, body.clone(), &short),
-                    Err(_) => (quote! {}, quote! {}, ty.clone(), body.clone()),
-                };
+            let parsed = syn::parse2::<Type>(ty.clone()).ok();
+            let (output_param, outlives, output_ty, result) = match &parsed {
+                Some(parsed) => shorten_shared_ref(parsed, body.clone(), &short),
+                None => (quote! {}, quote! {}, ty.clone(), body.clone()),
+            };
+            // A long reference, for the temporary providers of the structs it creates: for the
+            // borrow (see `nject::__private::LongLeaf`).
+            let borrow_impl = parsed.as_ref().filter(|p| is_long_ref(p)).map(|parsed| {
+                let (output_param, outlives, output_ty, result) =
+                    shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
+                quote! {
+                    impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
+                        where #outlives #where_predicates #(Self: ::nject::__private::ProvideInput<'prov, #inputs>,)*
+                    {
+                        #[inline]
+                        fn provide_at_borrow(&'prov self) -> #output_ty {
+                           #result
+                        }
+                    }
+                }
+            });
             quote! {
                 impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
                     where #outlives #where_predicates #(Self: ::nject::__private::ProvideInput<'prov, #inputs>,)*
@@ -480,6 +526,8 @@ fn gen_sources(
                        #result
                     }
                 }
+
+                #borrow_impl
             }
         },
     );
@@ -492,17 +540,39 @@ fn gen_sources(
             })
             .collect::<Vec<_>>(),
     );
-    let provides_tree = crate::module::export_tree(
-        &entries
+    let value_leaves = |long_leaf: proc_macro2::TokenStream| {
+        crate::module::export_tree(
+            &entries
+                .iter()
+                .zip(provide_numbers)
+                .map(|(ProvideEntry { ty, .. }, number)| {
+                    let long = syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t));
+                    let ty = borrow_fn(ty.clone());
+                    match long {
+                        true => quote! { #long_leaf<#ty, #number> },
+                        false => quote! { ::nject::__private::Leaf<#ty, #number> },
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let provides_tree = value_leaves(quote! { ::nject::__private::LongLeaf });
+    let sources = quote! { ::nject::__private::Node<#modules_tree, #provides_tree> };
+    // The sources iterated for the temporary providers of the structs it creates: the long
+    // references, and the modules' long exports, for the borrow (see `nject::__private::LongLeaf`).
+    let short_modules_tree = crate::module::export_tree(
+        &modules
             .iter()
-            .zip(provide_numbers)
-            .map(|(ProvideEntry { ty, .. }, number)| {
-                let ty = borrow_fn(ty.clone());
-                quote! { ::nject::__private::Leaf<#ty, #number> }
+            .zip(module_numbers)
+            .map(|(ImportedModule { ty: module, .. }, number)| {
+                quote! { ::nject::__private::ShortModuleLeaf<#module, #number> }
             })
             .collect::<Vec<_>>(),
     );
-    let sources = quote! { ::nject::__private::Node<#modules_tree, #provides_tree> };
+    let short_sources = {
+        let short_provides_tree = value_leaves(quote! { ::nject::__private::ShortLeaf });
+        quote! { ::nject::__private::Node<#short_modules_tree, #short_provides_tree> }
+    };
     let select = quote! { ::nject::__private::Select<#requested, &'prov ()> };
     let selected =
         quote! { ::nject::__private::ProvideAt<'prov, #requested, <#sources as #select>::Key> };
@@ -574,15 +644,15 @@ fn gen_sources(
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::IterateAll<'prov, #requested> for #provider_type
             where
-                #sources: #iterate_tree,
+                #short_sources: #iterate_tree,
                 #distinct_bound
                 #where_predicates
         {
-            const LEN: usize = <#sources as #iterate_tree>::COUNT;
+            const LEN: usize = <#short_sources as #iterate_tree>::COUNT;
 
             #[inline]
             fn nth_all(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                <#sources as #iterate_tree>::nth(self, index)
+                <#short_sources as #iterate_tree>::nth(self, index)
             }
         }
 
