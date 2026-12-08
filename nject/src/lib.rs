@@ -20,6 +20,7 @@ use core::{fmt, iter::FusedIterator, marker::PhantomData};
 pub mod __private;
 mod init_context;
 mod partial;
+mod short;
 mod type_selection;
 
 #[cfg(feature = "macro")]

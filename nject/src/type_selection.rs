@@ -10,6 +10,7 @@
 //! The traits are hidden from the docs so that their impls on user types are too.
 
 use crate::__private::{AsModule, RefInjectable};
+use crate::short::ProvideAtBorrow;
 use crate::{Injectable, Provider};
 use core::marker::{PhantomData, gca};
 
@@ -50,6 +51,9 @@ pub struct Empty;
 pub trait ExportTree<T, C> {
     /// Last matching source number, or zero.
     const LAST: usize;
+    /// Whether the last matching source is given with `ProvideAtBorrow` to a temporary provider:
+    /// a long reference, or a module (see `crate::short`).
+    const BORROW: bool = false;
 }
 
 impl<T, C> ExportTree<T, C> for Empty {
@@ -62,6 +66,7 @@ impl<T, C, F: OfBorrow<C>, const N: usize> ExportTree<T, C> for Leaf<F, N> {
 
 impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L, R> {
     const LAST: usize = if R::LAST != 0 { R::LAST } else { L::LAST };
+    const BORROW: bool = if R::LAST != 0 { R::BORROW } else { L::BORROW };
 }
 
 /// Exports of a module, on its struct then its fields. Only the index, not the type of the export,
@@ -70,6 +75,8 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L
 pub trait ModuleExports<T, C> {
     /// Last matching export number, in the order they are written, or zero.
     const LAST: usize;
+    /// Whether the last matching export is a long reference (see `crate::short`).
+    const BORROW: bool = false;
 }
 
 impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ModuleLeaf<M, N>
@@ -77,6 +84,9 @@ where
     M::Module: ModuleExports<T, &'prov ()>,
 {
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
+    // Given to a temporary provider through `ModuleProvideShort`, which gives a long reference for
+    // the borrow.
+    const BORROW: bool = true;
 }
 
 const LAST<T, C, E: ExportTree<T, C>>: usize = E::LAST;
@@ -112,7 +122,7 @@ pub trait ModuleProvide<'prov, T, P> {
     fn module_provide(&'prov self, provider: &'prov P) -> T;
 }
 
-const MODULE_LAST<T, C, M: ModuleExports<T, C>>: usize = M::LAST;
+pub(crate) const MODULE_LAST<T, C, M: ModuleExports<T, C>>: usize = M::LAST;
 
 /// A lifetime-free key projection for a module's exports.
 #[doc(hidden)]
@@ -425,17 +435,24 @@ where
     }
 }
 
-/// `(Bool<true>, At<N>)` for the last source of `T`, `(Bool<false>, At<0>)` when no source gives
-/// it. A pair rather than a key chosen in a `where` clause: a blanket impl's bounds are evaluated by
-/// `rustdoc` for every type it documents.
+/// `(Bool<true>, At<N>, Bool<borrow>)` for the last source of `T`, where `borrow` tells to give it
+/// with `ProvideAtBorrow` (see `ExportTree::BORROW`), `(Bool<false>, At<0>, Bool<false>)` when no
+/// source gives it. A tuple rather than a key chosen in a `where` clause: a blanket impl's bounds
+/// are evaluated by `rustdoc` for every type it documents.
 #[doc(hidden)]
 pub trait SelectOr<T, C> {
     /// The key of the source.
     type Key;
 }
 
+const BORROW_OF<T, C, E: ExportTree<T, C>>: bool = E::BORROW;
+
 impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
-    type Key = (<E as HasExport<T, C>>::Found, <E as Select<T, C>>::Key);
+    type Key = (
+        <E as HasExport<T, C>>::Found,
+        <E as Select<T, C>>::Key,
+        Bool<{ gca!(BORROW_OF::<T, C, E>) }>,
+    );
 }
 
 /// Provides `T` from the sources of a provider, else the value injected with `Q` (see `ProvideTo`).
@@ -471,8 +488,8 @@ pub trait SourceOr<'prov, T, Key, Q> {
 }
 
 /// What a provider `O` gives to the temporary provider of a struct it creates (`Self`, see
-/// `ProvideOr`), for the key of its source of `T` (see `SelectOr`): its source (`ProvideAt`) for
-/// `(Bool<true>, At<N>)`, else the value injected with the temporary provider. A trait of the
+/// `ProvideOr`), for the key of its source of `T` (see `SelectOr`): its source, with `ProvideAt`,
+/// or `ProvideAtBorrow` (see `crate::short`), else the value injected with the temporary provider. A trait of the
 /// temporary provider rather than of `O`: when a dependency is missing, rustc reports it with this
 /// message, rather than the one of the provider's request.
 #[doc(hidden)]
@@ -488,7 +505,7 @@ pub trait ProvideTo<'prov, T, O, Key> {
 }
 
 impl<'prov, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
-    ProvideTo<'prov, T, O, (Bool<true>, At<N>)> for Q
+    ProvideTo<'prov, T, O, (Bool<true>, At<N>, Bool<false>)> for Q
 {
     #[inline(always)]
     fn provide_to(&'prov self, provider: &'prov O) -> T {
@@ -496,7 +513,16 @@ impl<'prov, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
     }
 }
 
-impl<'prov, T: Injectable<'prov, Q>, O, Q, K> ProvideTo<'prov, T, O, (Bool<false>, K)> for Q {
+impl<'prov, T, O: ProvideAtBorrow<'prov, T, At<N>>, Q, const N: usize>
+    ProvideTo<'prov, T, O, (Bool<true>, At<N>, Bool<true>)> for Q
+{
+    #[inline(always)]
+    fn provide_to(&'prov self, provider: &'prov O) -> T {
+        provider.provide_at_borrow()
+    }
+}
+
+impl<'prov, T: Injectable<'prov, Q>, O, Q, K, B> ProvideTo<'prov, T, O, (Bool<false>, K, B)> for Q {
     #[inline(always)]
     fn provide_to(&'prov self, _: &'prov O) -> T {
         T::inject(self)

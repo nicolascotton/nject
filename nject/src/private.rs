@@ -7,6 +7,11 @@ pub use crate::partial::{
     Before, Creating, Fields, InScope, Index, IterateBefore, Precedes, SelectBefore, SelectFields,
     Values, value_id,
 };
+pub use crate::short::{
+    ImportAtShort, IterateModuleShort, LongLeaf, ModuleKeyShort, ModuleProvideShort,
+    ProvideAtBorrow, ProvideShortIf, RefInjectableBorrow, RefShort, RefShortIf, ShortLeaf,
+    ShortModuleLeaf,
+};
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
     ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule, IterateSome,

@@ -1,6 +1,6 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, error, fresh_ident,
-    member, shorten_shared_ref, with_lint_attrs,
+    is_long_ref, member, shorten_shared_ref, shorten_shared_ref_to_borrow, with_lint_attrs,
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
@@ -82,17 +82,56 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             body,
         });
     }
-    let tree = export_tree(
-        &exports
-            .iter()
-            .enumerate()
-            .map(|(i, export)| {
-                let ty = borrow_fn(export.ty.to_token_stream());
-                let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
-                quote! { ::nject::__private::Leaf<#ty, #index> }
-            })
-            .collect::<Vec<_>>(),
-    );
+    // Long references (see `nject::__private::LongLeaf`) are given to the temporary providers
+    // creating the fields of a struct for their borrow: selected in a `LongLeaf`, and iterated for
+    // them in a `ShortLeaf` of a second tree.
+    let leaves = |long_leaf: TokenStream2| {
+        export_tree(
+            &exports
+                .iter()
+                .enumerate()
+                .map(|(i, export)| {
+                    let ty = borrow_fn(export.ty.to_token_stream());
+                    let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
+                    match is_long_ref(&export.ty) {
+                        true => quote! { #long_leaf<#ty, #index> },
+                        false => quote! { ::nject::__private::Leaf<#ty, #index> },
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let tree = leaves(quote! { ::nject::__private::LongLeaf });
+    let short_tree = leaves(quote! { ::nject::__private::ShortLeaf });
+    let iterate_module =
+        quote! { ::nject::__private::IterateModule<'prov, #requested, #provider_param> };
+    // Without long exports, iterated as for the provider itself.
+    let iterate_short = match exports.iter().any(|e| is_long_ref(&e.ty)) {
+        true => quote! {
+            impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModuleShort<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
+                where #short_tree: ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>, #where_predicates
+            {
+                const COUNT: usize = <#short_tree as ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>>::COUNT;
+
+                #[inline]
+                fn nth_short(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                    <#short_tree as ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>>::nth(self, provider, index)
+                }
+            }
+        },
+        false => quote! {
+            impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModuleShort<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
+                where Self: #iterate_module, #where_predicates
+            {
+                const COUNT: usize = <Self as #iterate_module>::COUNT;
+
+                #[inline]
+                fn nth_short(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                    <Self as #iterate_module>::nth(self, provider, index)
+                }
+            }
+        },
+    };
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
         let Export { ty, inputs, body } = export;
@@ -101,6 +140,22 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         // type on the value: in particular an export declared `'static` must really be static.
         let (output_param, outlives, output_ty, result) =
             shorten_shared_ref(ty, body.clone(), &short);
+        // A long reference, for the temporary providers: for the borrow.
+        let borrow_impl = is_long_ref(ty).then(|| {
+            let (output_param, outlives, output_ty, result) =
+                shorten_shared_ref_to_borrow(ty, body.clone(), &short);
+            quote! {
+                impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
+                    where
+                        #outlives #provider_param: #(::nject::__private::ProvideInput<'prov, #inputs>)+*, #where_predicates
+                {
+                    #[inline]
+                    fn inject_borrow(&'prov self, provider: &'prov #provider_param) -> #output_ty {
+                        #result
+                    }
+                }
+            }
+        });
         quote! {
             impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                 where
@@ -111,6 +166,8 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     #result
                 }
             }
+
+            #borrow_impl
         }
     });
 
@@ -123,6 +180,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             where #where_predicates
         {
             const LAST: usize = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::LAST;
+            const BORROW: bool = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::BORROW;
         }
 
         impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModule<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
@@ -135,6 +193,8 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 <#tree as #iterate>::nth(self, provider, index)
             }
         }
+
+        #iterate_short
     };
 
     Ok(with_lint_attrs(

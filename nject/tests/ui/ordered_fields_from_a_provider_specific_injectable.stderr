@@ -12,7 +12,7 @@ help: the trait `Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>` is
 10 | impl<'prov> Injectable<'prov, Outer> for Special {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Outer`, found `__NjectPartialApp<'nject_l, Outer, 1>`
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Special, Outer, (nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Special, Outer, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>)>`
 note: required for `Outer` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
    |
