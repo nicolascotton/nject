@@ -41,12 +41,13 @@ fn parse_named_bracketed_entries<T: Parse>(input: ParseStream, name: &str) -> sy
 }
 
 /// A single export entry:
-/// `{ field = [...], module = [...], index = [...], key = [...], uses_import = [bool] }`
+/// `{ field = [...], module = [...], index = [...], key = [...], uses_import = [bool],
+/// borrows = [bool] }`
 ///
-/// The exported type is `<module as nject::Export<'prov, index, Provider>>::Ty`, resolved in the module's
-/// scope. `key` is its written type (with the import's generic args), used to merge it with the
-/// other sources of the same type (see `group_sources`). `uses_import` tells whether `key` uses
-/// the import's type or const generic args or `Self` (the imported module type), written where
+/// The exported type is `<module as nject::Export<'prov, index, Provider>>::Ty`, resolved in the
+/// module's scope. `key` is its written type (with the import's generic args), used to merge it
+/// with the other sources of the same type (see `group_sources`). `uses_import` tells whether `key`
+/// uses the import's type or const generic args or `Self` (the imported module type), written where
 /// the module is imported.
 struct ExportEntry {
     field: TokenStream2,
@@ -54,6 +55,9 @@ struct ExportEntry {
     index: TokenStream2,
     key: TokenStream2,
     uses_import: bool,
+    /// Whether the type borrows generic params of the module for the provider borrow (ex:
+    /// `&'prov T`): it then requires the module to outlive the borrow (see `nject::Export`).
+    borrows: bool,
 }
 
 impl ExportEntry {
@@ -180,6 +184,9 @@ impl Parse for Entry {
         let uses_import =
             syn::parse2::<syn::LitBool>(parse_named_bracketed_tokens(&content, "uses_import")?)?
                 .value;
+        content.parse::<Token![,]>()?;
+        let borrows =
+            syn::parse2::<syn::LitBool>(parse_named_bracketed_tokens(&content, "borrows")?)?.value;
         let _ = content.parse::<Token![,]>();
 
         Ok(Entry::Export(ExportEntry {
@@ -188,6 +195,7 @@ impl Parse for Entry {
             index,
             key,
             uses_import,
+            borrows,
         }))
     }
 }
@@ -298,11 +306,13 @@ fn gen_provider_impl(
     let index = &entry.index;
     let where_clause = with_trailing_comma(where_clause);
 
-    // Defer the module's factory requirements to the call site. `Module: 'prov`
-    // lets export types borrow the module or its generic params (e.g. `&'prov T`).
+    // Defer the module's factory requirements to the call site. `Module: 'prov` lets an export type
+    // borrow the generic params of the module for the borrow (ex: `&'prov T`). Only then: a bound
+    // for every borrow (`for<'p>`, ex: in generic code) would require the module to be `'static`.
+    let outlives = entry.borrows.then(|| quote! { 'prov + });
     quote! {
         impl<'prov, #provider_generics> ::nject::Provider<'prov, #ty> for #provider_type
-            where #where_clause #module: 'prov + ::nject::RefInjectable<'prov, #index, #ty, #provider_type>
+            where #where_clause #module: #outlives ::nject::RefInjectable<'prov, #index, #ty, #provider_type>
         {
             #[inline]
             fn provide(&'prov self) -> #ty {
@@ -434,7 +444,8 @@ fn gen_iterable_impl(
                 let module = &entry.module;
                 let entry_index = &entry.index;
                 let entry_ty = entry.ty(provider_type);
-                quote! { #module: 'prov + ::nject::RefIterable<'prov, #entry_index, #entry_ty, #provider_type>, }
+                let outlives = entry.borrows.then(|| quote! { 'prov + });
+                quote! { #module: #outlives ::nject::RefIterable<'prov, #entry_index, #entry_ty, #provider_type>, }
             }
             Source::Provide(provide) => {
                 let index = &provide.index;
@@ -449,9 +460,12 @@ fn gen_iterable_impl(
     // `nject::Iter` creates the values by position, with `nth_value`.
     quote! {
         impl<'prov, #provider_generics> ::nject::Iterable<'prov, #ty> for #provider_type
-            where Self: 'prov, #where_clause #(#source_bounds)*
+            where #where_clause #(#source_bounds)*
         {
-            type Iter = ::nject::Iter<'prov, Self, #ty>;
+            type Iter
+                = ::nject::Iter<'prov, Self, #ty>
+            where
+                Self: 'prov;
 
             #[inline]
             fn iter(&'prov self) -> Self::Iter {

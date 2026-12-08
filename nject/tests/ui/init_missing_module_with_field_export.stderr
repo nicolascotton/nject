@@ -27,6 +27,7 @@ note: required for `ModulesListedInInit` to implement `nject::Provider<'_, &Conf
    |
 31 |     let _provider: Provider = init!();
    |                               ^^^^^^^ type parameter would need to implement `nject::Provider<'_, &Config>`
+   = note: required for `ModulesListedInInit` to implement `nject::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>`
    = note: 4 redundant requirements hidden
    = note: required for `ModulesListedInInit` to implement `nject::Provider<'_, Provider>`
    = note: required for `ModulesListedInInit` to implement `nject::InitProvider<'_, Provider>`

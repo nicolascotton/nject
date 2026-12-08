@@ -1,7 +1,8 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident,
-    input_param_bounds, provided_type,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, borrow_fn, elide_to_prov, error, fresh_ident,
+    names_lifetime,
     type_key::{tokens_key, tokens_written_key},
+    used_params,
 };
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -99,9 +100,27 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             None => struct_export_groups.push((key, vec![export])),
         }
     }
-    // (export index, group's first written type) for each struct export, in declaration order.
-    // Using the group's first type guarantees exports already merged in this module keep identical
-    // keys at the provider (ex: `&'prov Self` and `&'prov Module` imported through a `use` alias).
+    // The bounds of the generic params that an export type borrows for the provider borrow (ex:
+    // `T: 'prov` for `&'prov T`), which make it valid. Only these: a provider can then be bound for
+    // every borrow (`for<'p>`, ex: in generic code) with exports that don't borrow its modules'
+    // params for the borrow, without the modules and their generic args being `'static`.
+    let borrow_bounds = |ty: &Type| -> TokenStream2 {
+        if !names_lifetime(ty.to_token_stream(), "prov") {
+            return TokenStream2::new();
+        }
+        let bounds = used_params(&generic_params, ty)
+            .into_iter()
+            .map(|p| match p {
+                GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
+                GenericParam::Type(t) => t.ident.to_token_stream(),
+                GenericParam::Const(c) => c.ident.to_token_stream(),
+            });
+        quote! { #(#bounds: 'prov,)* }
+    };
+    // (export index, group's first written type, whether it borrows generic params for the
+    // provider borrow) for each struct export, in declaration order. Using the group's first type
+    // guarantees exports already merged in this module keep identical keys at the provider (ex:
+    // `&'prov Self` and `&'prov Module` imported through a `use` alias).
     let struct_type_exports = struct_exports
         .iter()
         .map(|e| {
@@ -112,11 +131,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 .position(|(k, _)| *k == key)
                 .unwrap();
             let group_ty = export_type(struct_export_groups[index].1[0]);
-            (index, group_ty)
+            let borrows = !borrow_bounds(&group_ty).is_empty();
+            (index, group_ty, borrows)
         })
         .collect::<Vec<_>>();
-
-    let lifetime_keys = input.lifetime_keys();
 
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
@@ -125,13 +143,18 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
         None => quote! {},
     };
-    let export_type_params = generic_params
-        .iter()
-        .filter_map(|p| match p {
-            GenericParam::Type(t) => Some(&t.ident),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    // The factory inputs of an export, as functions of the provider borrow (see `borrow_fn`): their
+    // bounds, and their values.
+    let input_fns = |inputs: &[PatType]| {
+        inputs
+            .iter()
+            .map(|i| borrow_fn(i.ty.to_token_stream()))
+            .collect::<Vec<_>>()
+    };
+    let input_values = |inputs: &[PatType]| {
+        let fns = input_fns(inputs);
+        quote! { #(let #inputs = ::nject::ProvideInput::<'prov, #fns>::provide_input(provider);)* }
+    };
     let struct_export_outputs = struct_export_groups
         .iter()
         .enumerate()
@@ -147,18 +170,15 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 (ty, inputs, value)
             }).collect::<Vec<_>>();
             let iter_match_outputs = values.iter().enumerate().map(|(index,(_, inputs, value))| {
+                let inputs = input_values(inputs);
                 quote! {
                     #index => {
-                        #(let #inputs = provider.provide();)*
+                        #inputs
                         #value
                     },
                 }
             });
-            let prov_types = values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| provided_type(&i.ty)));
-            let input_bounds = input_param_bounds(
-                &generic_params,
-                values.iter().flat_map(|(_, inputs, _)| inputs.iter().map(|i| &*i.ty)),
-            );
+            let prov_types = values.iter().flat_map(|(_, inputs, _)| input_fns(inputs));
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).
@@ -166,8 +186,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefIterable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #input_bounds
-                        #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(::nject::ProvideInput<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param, index: usize) -> #ty {
@@ -179,14 +198,12 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 }
             };
 
-            // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`).
-            // This holds wherever a `&'prov` reference to the module exists.
+            // Export types may borrow the module or its params for `'prov` (ex: `&'prov T`): only
+            // then they require them to outlive it (see `nject::Export`).
+            let borrow_bounds = borrow_bounds(ty);
             let export_output = quote! {
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::Export<'prov, #export_index, #provider_param> for #ident<#(#generic_keys),*>
-                    where
-                        #(#lifetime_keys: 'prov,)*
-                        #(#export_type_params: 'prov,)*
-                        #where_predicates
+                    where #borrow_bounds #where_predicates
                 {
                     type Ty = #ty;
                 }
@@ -194,19 +211,18 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             let (_, inputs, value) = values.last().unwrap();
             let ty = &group_ty;
-            let prov_types = inputs.iter().map(|i| provided_type(&i.ty));
-            let input_bounds = input_param_bounds(&generic_params, inputs.iter().map(|i| &*i.ty));
+            let prov_types = input_fns(inputs);
+            let inputs = input_values(inputs);
             quote!{
                 #export_output
 
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefInjectable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #input_bounds
-                        #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(::nject::ProvideInput<'prov, #prov_types>)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param) -> #ty {
-                        #(let #inputs = provider.provide();)*
+                        #inputs
                         #value
                     }
                 }
@@ -226,6 +242,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             GenericParam::Lifetime(_) => None,
         })
         .collect::<HashSet<_>>();
+    let lifetime_keys = input.lifetime_keys();
     let type_param_idents = generic_params
         .iter()
         .filter_map(|p| match p {
@@ -528,7 +545,7 @@ fn substitute_generics(ts: TokenStream2, substitution: &Substitution) -> TokenSt
 fn gen_module_macro(
     input: &DeriveInput,
     ident: &syn::Ident,
-    struct_type_exports: &[(usize, Type)],
+    struct_type_exports: &[(usize, Type, bool)],
     needs_family: bool,
 ) -> TokenStream2 {
     let macro_name = unique_macro_name(input, ident);
@@ -545,7 +562,7 @@ fn gen_module_macro(
     } else {
         tokens_key(&quote!(#ident<#(#args),*>))
     };
-    let exports_self_ref = struct_type_exports.iter().any(|(_, ty)| {
+    let exports_self_ref = struct_type_exports.iter().any(|(_, ty, _)| {
         let Type::Reference(r) = ty else { return false };
         let inner = &r.elem;
         let key = tokens_key(&quote!(#inner));
@@ -606,7 +623,7 @@ fn gen_module_macro(
             .map(|(i, _)| format!("__nject_g{i}"))
             .chain(["__nject_module_ty".to_owned()])
             .collect::<Vec<_>>();
-        let export_entries = struct_type_exports.iter().map(|(index, ty)| {
+        let export_entries = struct_type_exports.iter().map(|(index, ty, borrows)| {
             let index = proc_macro2::Literal::usize_unsuffixed(*index);
             let key = substitute_generics(quote!(#ty), &substitution);
             let uses_import = uses_vars(&key, &import_vars);
@@ -617,6 +634,7 @@ fn gen_module_macro(
                     index = [#index],
                     key = [#key],
                     uses_import = [#uses_import],
+                    borrows = [#borrows],
                 }
             }
         });

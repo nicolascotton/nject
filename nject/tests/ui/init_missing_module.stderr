@@ -24,6 +24,7 @@ note: required for `ModulesListedInInit` to implement `nject::Provider<'_, u16>`
    |
 26 |     let _provider: Provider = init!();
    |                               ^^^^^^^ type parameter would need to implement `nject::Provider<'_, u16>`
+   = note: required for `ModulesListedInInit` to implement `nject::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u16>`
 note: required for `PoolModule` to implement `Injectable<'_, ModulesListedInInit>`
   --> tests/ui/init_missing_module.rs:12:1
    |

@@ -1,6 +1,6 @@
 mod common;
 pub use common::*;
-use nject::{injectable, provider};
+use nject::{injectable, module, provider};
 use std::rc::Rc;
 
 #[provider]
@@ -243,4 +243,81 @@ fn generic_provider_with_type_param_named_value_should_provide_and_iterate() {
     let provider = Provider::<()>(M, PhantomData);
     assert_eq!(provider.provide::<u8>(), 42);
     assert_eq!(provider.iter::<u8>().collect::<Vec<_>>(), vec![42]);
+}
+
+#[test]
+fn bounds_for_every_provider_borrow_should_accept_providers_with_lifetimes() {
+    // Given
+    use core::marker::PhantomData;
+    struct Dep(u8);
+    struct Wrapper<T>(T);
+    #[injectable]
+    struct Facade<'a>(&'a Dep);
+    // Factory inputs using a type param of the injectable.
+    #[injectable]
+    struct Unwrapped<T: Copy>(#[inject(|wrapper: &Wrapper<T>| wrapper.0)] T);
+    #[nject::inject(|wrapper: &Wrapper<T>| Self(wrapper.0))]
+    struct Injected<T: Copy>(T);
+    #[module]
+    #[export(&'prov Dep, self.0)]
+    #[export(u16, |wrapper: &Wrapper<T>| u16::from(wrapper.0.as_ref()[0]))]
+    struct BorrowingModule<'a, T: AsRef<[u8]>>(&'a Dep, PhantomData<T>);
+    #[injectable]
+    #[module]
+    #[export(u32, 9)]
+    struct ScopeModule;
+    #[provider]
+    #[provide(u8, |dep: &Dep, wrapper: &Wrapper<T>| dep.0 + wrapper.0.as_ref()[0])]
+    #[scope(#[import] ScopeModule)]
+    struct Provider<'a, T: AsRef<[u8]>> {
+        #[import]
+        module: BorrowingModule<'a, T>,
+        #[provide]
+        wrapper: Wrapper<T>,
+    }
+    // Bounds for every borrow (`for<'p>`): the provider and its type args don't have to be
+    // `'static`.
+    fn values<P, T: Copy + AsRef<[u8]>>(provider: &P) -> (Vec<u16>, Vec<u8>)
+    where
+        for<'p> P: nject::Provider<'p, &'p Dep>
+            + nject::Provider<'p, &'p Wrapper<T>>
+            + nject::Provider<'p, u8>
+            + nject::Provider<'p, u16>
+            + nject::Provider<'p, Facade<'p>>
+            + nject::Provider<'p, Unwrapped<T>>
+            + nject::Provider<'p, Injected<T>>
+            + nject::Iterable<'p, &'p Dep>,
+    {
+        let dep: &Dep = provider.provide();
+        let wrapper: &Wrapper<T> = provider.provide();
+        let sum: u8 = provider.provide();
+        let exported: u16 = provider.provide();
+        let facade: Facade = provider.provide();
+        let unwrapped: Unwrapped<T> = provider.provide();
+        let injected: Injected<T> = provider.provide();
+        let provided = [
+            dep.0,
+            wrapper.0.as_ref()[0],
+            sum,
+            facade.0.0,
+            unwrapped.0.as_ref()[0],
+            injected.0.as_ref()[0],
+        ];
+        let mut provided = provided.map(u16::from).to_vec();
+        provided.push(exported);
+        (provided, provider.iter().map(|dep: &Dep| dep.0).collect())
+    }
+    let dep = Dep(5);
+    let bytes = [2u8]; // A local: `T` is `&[u8]` borrowing it.
+    let provider = Provider {
+        module: BorrowingModule(&dep, PhantomData),
+        wrapper: Wrapper(&bytes[..]),
+    };
+    // When
+    let from_provider = values(&provider);
+    let from_scope = values(&provider.scope());
+    // Then
+    let expected = (vec![5, 2, 7, 5, 2, 2, 2], vec![5]);
+    assert_eq!(from_provider, expected);
+    assert_eq!(from_scope, expected);
 }

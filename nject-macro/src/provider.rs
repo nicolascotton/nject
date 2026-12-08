@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, input_param_bounds, lint_attrs, provided_type,
-    shorten_shared_ref, type_key::written_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, at_borrow, borrow_fn, collection::group_by,
+    elide_to_prov, ensure_path_only_attr, error, fresh_ident, lint_attrs, shorten_shared_ref,
+    type_key::written_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -757,8 +757,8 @@ fn gen_providers_for_provide_attr_on_struct(
                 ProvideStructInput::TypeExpr(t, v) => (t, vec![], v),
                 ProvideStructInput::TypeExprFact(t, i, v) => (t, i, v),
             };
-            let input_types = inputs.iter().map(|i| provided_type(&i.ty));
-            let input_bounds = input_param_bounds(generic_params, inputs.iter().map(|i| &*i.ty));
+            // The inputs as functions of the provider borrow (see `borrow_fn`).
+            let input_types = inputs.iter().map(|i| borrow_fn(i.ty.to_token_stream()));
             let (ty, inputs, input_types, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -793,12 +793,11 @@ fn gen_providers_for_provide_attr_on_struct(
                 }
             };
             let body = quote! {
-                #(let #inputs = self.provide();)*
+                #(let #inputs = ::nject::ProvideInput::<'prov, #input_types>::provide_input(self);)*
                 #value
             };
             let bounds = quote! {
-                #input_bounds
-                #(Self: ::nject::Provider<'prov, #input_types>,)*
+                #(Self: ::nject::ProvideInput<'prov, #input_types>,)*
                 #where_predicates
             };
             gen_provide_at(
@@ -837,7 +836,11 @@ fn gen_factory_input_checks(
         })
         .map(|input| {
             // `Self` is the provider, which this function names: it isn't in an `impl`.
-            let ty = replace_self(provided_type(&input.ty), &provider_type, None);
+            let ty = replace_self(
+                at_borrow(borrow_fn(input.ty.to_token_stream())),
+                &provider_type,
+                None,
+            );
             // Errors point at the input type, the turbofish argument.
             quote_spanned! {input.ty.span()=>
                 let _ = provider.provide::<#ty>();
