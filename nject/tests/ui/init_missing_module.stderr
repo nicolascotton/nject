@@ -22,14 +22,14 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
    |
    | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, u16>`
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u16>`
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u16>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
   --> tests/ui/init_missing_module.rs:12:1
    |
 12 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, nject::__private::WithModules<()>>`
    = note: 3 redundant requirements hidden
+   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Dep<Provider>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, Provider>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::InitProvider<'_, Provider>`
    = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

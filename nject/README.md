@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. With Rust's default recursion limit, dependency chains of about 40 levels with sources (`#[provide]` or imports), or 60 without sources, compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 80 or 125 levels respectively. The dependencies of a field created from what its struct gives (see [Create fields from the fields before them](#create-fields-from-the-fields-before-them)) reach about half these depths. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
+1. With Rust's default recursion limit, dependency chains of about 60 levels compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 120 levels. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};
@@ -189,7 +189,7 @@ fn main() {
 ```
 #### Limitations
 1. A provider with sources (`#[provide]`s or imports) is meant to be requested with specified types: it chooses between its sources by comparing types, which must be known. In generic code, a request needs a bound when its type, or the type of a source, uses a generic parameter: ex: a method of `Provider<T>(#[provide] T)` requesting `Dep`, unrelated to `T`, from `&'prov self` needs `where Self: nject::Provider<'prov, Dep>` (`nject::Iterable` to iterate). The bound is checked where the types are known. The same goes for a provider importing a generic module (`#[import] M` or `#[import] Module<T>`). Without the bound, compilation fails.
-1. A reference given with a lifetime of the provider or of a module (ex: `#[provide(&'a Config, self.config)]`) can be requested for as long as that lifetime, even beyond the provider borrow (ex: `fn config<'a>(provider: &Provider<'a>) -> &'a Config`). So it can't be requested through a bound for every provider borrow (ex: `for<'p> P: nject::Provider<'p, &'p Config>`), unless that lifetime is `'static`. Given with the borrow (`&'prov Config`, or `&Config`), it can't outlive the borrow, but can be requested through such bounds.
+1. A reference given with a lifetime of the provider or of a module (ex: `#[provide(&'a Config, self.config)]`) can be requested for as long as that lifetime, even beyond the provider borrow (ex: `fn config<'a>(provider: &Provider<'a>) -> &'a Config`). So it can't be requested through a bound for every provider borrow (ex: `for<'p> P: nject::Provider<'p, &'p Config>`), unless that lifetime is `'static`. Given with the borrow (`&'prov Config`, or `&Config`), it can't outlive the borrow, but can be requested through such bounds. So can the values created from it with a factory input (ex: `|config: &Config| ...`), which asks for it for the borrow.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};

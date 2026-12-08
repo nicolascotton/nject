@@ -26,23 +26,19 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
    |
    | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-note: required for `Provider` to implement `nject::__private::ProvideAt<'_, NotInjectable, nject::__private::At<0>>`
-  --> tests/ui/missing_dependency_with_imports.rs:14:1
-   |
-14 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `nject::__private::ProvideAt<'_, NotInjectable, nject::__private::At<0>>`
-note: required for `Provider` to implement `nject::Provider<'_, NotInjectable>`
-  --> tests/ui/missing_dependency_with_imports.rs:14:1
-   |
-14 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, NotInjectable>`
+   = note: required for `Provider` to implement `nject::__private::Resolve<'_, nject::__private::Dep<NotInjectable>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `Facade` to implement `Injectable<'_, Provider>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
  5 | #[injectable]
    | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, Provider>`
-   = note: 2 redundant requirements hidden
-   = note: required for `Provider` to implement `nject::Provider<'_, Facade>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Provider` to implement `nject::__private::Resolve<'_, nject::__private::Dep<Facade>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+note: required for `Provider` to implement `nject::Provider<'_, Facade>`
+  --> tests/ui/missing_dependency_with_imports.rs:14:1
+   |
+14 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, Facade>`
 note: required by a bound in `Provider::provide`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |

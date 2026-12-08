@@ -1,7 +1,8 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, is_long_ref, member, shorten_shared_ref,
-    shorten_shared_ref_to_borrow, type_key::import_key, uses_params, with_lint_attrs,
+    ensure_path_only_attr, error, fresh_ident, input_request, is_long_ref, member, request_bound,
+    request_value, shorten_shared_ref, shorten_shared_ref_to_borrow, type_key::import_key,
+    uses_params, with_lint_attrs, written_request,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
@@ -89,6 +90,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
     )?;
     let distinct_check = distinct_imports_check(&modules, &[]);
     let sources_output = gen_sources(
+        ident,
         &generic_params,
         &quote! { #ident<#(#generic_keys),*> },
         &where_predicates,
@@ -131,7 +133,14 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
     let where_predicates = input.where_predicates();
     let ident = &input.ident;
     let provider_type = quote! { #ident<#(#generic_keys),*> };
-    let sources = gen_sources(&generic_params, &provider_type, &where_predicates, &[], &[]);
+    let sources = gen_sources(
+        ident,
+        &generic_params,
+        &provider_type,
+        &where_predicates,
+        &[],
+        &[],
+    );
     let methods = gen_methods(ident, &generic_params, &generic_keys, &where_predicates);
     quote! {
         #sources
@@ -168,9 +177,9 @@ fn gen_methods(
         {
             /// Iterates over the values of the requested type exported by the imported modules, in
             /// import order and in the order each module writes them, then over those given by the
-            /// `#[provide]` attributes, in the order they are written. In a scope, the scope's modules
-            /// come after its provider's modules, and its fields and `#[provide]`s after its
-            /// provider's `#[provide]`s. The last value is the one `provide` returns.
+            /// `#[provide]` attributes, in the order they are written. In a scope, the scope's
+            /// modules come after its provider's modules, and its fields and `#[provide]`s after
+            /// its provider's `#[provide]`s. The last value is the one `provide` returns.
             ///
             /// The provider implements `nject::Iterable` for each type it iterates over: generic
             /// code can require them in bounds.
@@ -380,6 +389,7 @@ fn collect_names(
 /// directly, for its injectable types. Its compile errors then show the bound that fails more
 /// often (ex: a module that `init!` must list before another).
 fn gen_sources(
+    ident: &Ident,
     provider_generics: &[&GenericParam],
     provider_type: &proc_macro2::TokenStream,
     where_predicates: &proc_macro2::TokenStream,
@@ -390,12 +400,9 @@ fn gen_sources(
     let module_tys = modules.iter().map(|m| &m.ty);
     let names = quote! { #provider_type #(#provider_generics)* #where_predicates #(#module_tys)* #(#types)* };
     let requested = fresh_ident(format_ident!("Njecty"), &names);
-    let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let out = fresh_ident(format_ident!("nject_out"), &names);
     let short = Lifetime::new(&format!("'{out}"), out.span());
-    let inj = fresh_ident(format_ident!("nject_inj"), &names);
-    let inj = Lifetime::new(&format!("'{inj}"), inj.span());
-    let mode = fresh_ident(format_ident!("NjectMode"), &names);
+    let request = fresh_ident(format_ident!("NjectRequest"), &names);
     // The impls are hidden from the docs: their bounds name the provider's private sources, and
     // the documented `provide` and `iter` methods require them.
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
@@ -413,8 +420,7 @@ fn gen_sources(
         }
     };
     if modules.is_empty() && entries.is_empty() {
-        // No source: the value injected with the struct's temporary provider.
-        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #inj, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>), #mode> };
+        // No source: the value injected with the provider (see `nject::__private::KeyOf`).
         let provider = injectable_impl(
             quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
@@ -423,13 +429,10 @@ fn gen_sources(
             #provider
 
             #[doc(hidden)]
-            impl<'prov, #inj, #(#provider_generics,)* #requested, #injector, #mode> ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> for #provider_type
-                where #injector: #provide_to, #where_predicates
+            impl<'prov, #(#provider_generics,)* #request> ::nject::__private::KeyOf<#request, &'prov ()> for #provider_type
+                where #where_predicates
             {
-                #[inline]
-                fn provide_or(&'prov self, injector: &#inj #injector) -> #requested {
-                    <#injector as #provide_to>::provide_to(injector, self)
-                }
+                type K = (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>, ::nject::__private::At<0>);
             }
 
             #[doc(hidden)]
@@ -445,10 +448,6 @@ fn gen_sources(
             }
         };
     }
-    let fallback = injectable_impl(
-        quote! { ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<0>> },
-        quote! { provide_at },
-    );
     let numbers = (1..=modules.len() + entries.len())
         .map(proc_macro2::Literal::usize_unsuffixed)
         .collect::<Vec<_>>();
@@ -499,6 +498,10 @@ fn gen_sources(
             ProvideEntry { ty, body, inputs },
             number,
         )| {
+            let inputs = inputs
+                .iter()
+                .map(|request| request_bound(&quote! { Self }, request, &quote! { 'prov }))
+                .collect::<Vec<_>>();
             let parsed = syn::parse2::<Type>(ty.clone()).ok();
             let (output_param, outlives, output_ty, result) = match &parsed {
                 Some(parsed) => shorten_shared_ref(parsed, body.clone(), &short),
@@ -511,7 +514,7 @@ fn gen_sources(
                     shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
                 quote! {
                     impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                        where #outlives #where_predicates #(Self: ::nject::__private::ProvideInput<'prov, #inputs>,)*
+                        where #outlives #where_predicates #(#inputs)*
                     {
                         #[inline]
                         fn provide_at_borrow(&'prov self) -> #output_ty {
@@ -522,7 +525,7 @@ fn gen_sources(
             });
             quote! {
                 impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                    where #outlives #where_predicates #(Self: ::nject::__private::ProvideInput<'prov, #inputs>,)*
+                    where #outlives #where_predicates #(#inputs)*
                 {
                     #[inline]
                     fn provide_at(&'prov self) -> #output_ty {
@@ -576,9 +579,26 @@ fn gen_sources(
         let short_provides_tree = value_leaves(quote! { ::nject::__private::ShortLeaf });
         quote! { ::nject::__private::Node<#short_modules_tree, #short_provides_tree> }
     };
-    let select = quote! { ::nject::__private::Select<#requested, &'prov ()> };
-    let selected =
-        quote! { ::nject::__private::ProvideAt<'prov, #requested, <#sources as #select>::Key> };
+    // The selection of a request, from the marker of the sources (see `nject::__private::Sources`).
+    let marker = SourcesMarker::new(
+        ident,
+        provider_generics,
+        where_predicates,
+        provider_type,
+        &modules
+            .iter()
+            .map(|m| m.ty.to_token_stream())
+            .collect::<Vec<_>>(),
+        entries.iter().map(|e| e.ty.clone()),
+    );
+    let marker_ty = &marker.ty;
+    let marker_sources = replace_self(sources.clone(), provider_type, None);
+    let (marker_params, marker_predicates) = (&marker.params, &marker.predicates);
+    let request_value_ty = quote! { <#request as ::nject::__private::Request<&'prov ()>>::Value };
+    let marker_output = marker.declaration();
+    let dep = quote! { ::nject::__private::Dep<#requested> };
+    let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
+    let provide_value = request_value(&dep, &quote! { self });
     // Generic imports may be the same module for some generic args: checked where the provider is
     // used. Concrete imports are checked where they're declared (see `distinct_imports_check`).
     let distinct_bound = (modules.len() > 1 && modules.iter().any(|m| m.is_generic))
@@ -619,30 +639,31 @@ fn gen_sources(
             }
         }
     };
-    let select_or = quote! { ::nject::__private::SelectOr<#requested, &'prov ()> };
-    let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #inj, #requested, Self, <#sources as #select_or>::Key, #mode> };
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     quote! {
-        #fallback
         #(#module_impls)*
         #(#provide_impls)*
         #iterable
+        #marker_output
 
-        // What the provider gives to the fields of a struct it creates, after the struct's sources,
-        // and to their dependencies (see `nject::__private::ForField`): its selected source, else
-        // the value injected with the struct's temporary provider.
         #[doc(hidden)]
-        impl<'prov, #inj, #(#provider_generics,)* #requested, #injector, #mode> ::nject::__private::ProvideOr<'prov, #inj, #requested, #injector, #mode> for #provider_type
+        impl<'prov, #(#marker_params,)* #request> ::nject::__private::Sources<#request, &'prov ()> for #marker_ty
             where
-                #sources: #select_or,
-                #injector: #provide_to,
-                #distinct_bound
+                #request: ::nject::__private::Request<&'prov ()>,
+                #marker_sources: ::nject::__private::ExportTree<#request_value_ty, &'prov ()>,
+                #marker_predicates
+        {
+            const SELECTION: ::nject::__private::Selection = ::nject::__private::select::<#request, &'prov (), #marker_sources>();
+        }
+
+        // The key of a request (see `nject::__private::KeyOf`): from the marker of the sources.
+        #[doc(hidden)]
+        impl<'prov, #(#provider_generics,)* #request> ::nject::__private::KeyOf<#request, &'prov ()> for #provider_type
+            where
+                #marker_ty: ::nject::__private::KeyFrom<#request, &'prov ()>,
                 #where_predicates
         {
-            #[inline]
-            fn provide_or(&'prov self, injector: &#inj #injector) -> #requested {
-                <#injector as #provide_to>::provide_to(injector, self)
-            }
+            type K = <#marker_ty as ::nject::__private::KeyFrom<#request, &'prov ()>>::K;
         }
 
         #[doc(hidden)]
@@ -663,17 +684,183 @@ fn gen_sources(
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::Provider<'prov, #requested> for #provider_type
             where
-                Self: #selected,
-                #sources: #select,
                 #distinct_bound
+                #provide_bound
                 #where_predicates
         {
             #[inline]
             fn provide(&'prov self) -> #requested {
-                <Self as #selected>::provide_at(self)
+                #provide_value
             }
         }
     }
+}
+
+/// A marker type standing for the sources of a provider or a scope (see
+/// `nject::__private::Sources`): the key of a request is built from its consts, which name neither
+/// the provider's private types nor the generic params that its sources don't use. Generic code can
+/// then select a source without bounds when the sources don't use the generic params. Its params
+/// are the lifetimes of the provider, and the type and const params that its sources use, with
+/// the bounds and `where` predicates naming no other param. It holds the provider type, or without
+/// some of its params the module types, so that rustc infers the bounds that their types imply (ex:
+/// `T: 'a` for `Module<'a, T>` holding a `&'a T`).
+struct SourcesMarker {
+    ident: Ident,
+    /// The params, with their bounds.
+    params: Vec<proc_macro2::TokenStream>,
+    /// The fields of the declaration, using the params.
+    phantoms: Vec<proc_macro2::TokenStream>,
+    predicates: proc_macro2::TokenStream,
+    ty: proc_macro2::TokenStream,
+}
+
+impl SourcesMarker {
+    fn new(
+        owner: &Ident,
+        generics: &[&GenericParam],
+        where_predicates: &proc_macro2::TokenStream,
+        provider_type: &proc_macro2::TokenStream,
+        module_types: &[proc_macro2::TokenStream],
+        value_types: impl Iterator<Item = proc_macro2::TokenStream>,
+    ) -> Self {
+        let source_types = module_types
+            .iter()
+            .cloned()
+            .chain(value_types)
+            .map(|ty| syn::parse2::<Type>(replace_self(ty, provider_type, None)).ok())
+            .collect::<Vec<_>>();
+        let used = |param: &GenericParam| match param {
+            GenericParam::Lifetime(_) => true,
+            _ => source_types.iter().any(|ty| match (ty, param) {
+                (Some(ty), GenericParam::Const(c)) => {
+                    names_any(ty.to_token_stream(), &[c.ident.to_token_stream()])
+                }
+                (Some(ty), _) => uses_params(&[param], ty),
+                // A type that doesn't parse may use any param.
+                (None, _) => true,
+            }),
+        };
+        let (kept, dropped): (Vec<&GenericParam>, Vec<&GenericParam>) =
+            generics.iter().copied().partition(|p| used(p));
+        let dropped_names = dropped.iter().map(|p| param_name(p)).collect::<Vec<_>>();
+        let names_dropped = |tokens: proc_macro2::TokenStream| names_any(tokens, &dropped_names);
+        let params = kept
+            .iter()
+            .map(|p| match names_dropped(p.to_token_stream()) {
+                // Its bounds name a dropped param: without them.
+                true => bare_param(p),
+                false => p.to_token_stream(),
+            })
+            .collect::<Vec<_>>();
+        let predicates = match dropped.is_empty() {
+            true => where_predicates.clone(),
+            false => {
+                let parsed = syn::parse::Parser::parse2(
+                    Punctuated::<syn::WherePredicate, Token![,]>::parse_terminated,
+                    where_predicates.clone(),
+                )
+                .unwrap_or_default();
+                let kept = parsed
+                    .into_iter()
+                    .filter(|p| !names_dropped(p.to_token_stream()));
+                quote! { #(#kept,)* }
+            }
+        };
+        let phantoms = match dropped.is_empty() {
+            true => vec![quote! { *const #provider_type }],
+            false => kept
+                .iter()
+                .filter_map(|p| match p {
+                    GenericParam::Lifetime(l) => {
+                        let lifetime = &l.lifetime;
+                        Some(quote! { &#lifetime () })
+                    }
+                    GenericParam::Type(t) => {
+                        let ident = &t.ident;
+                        Some(quote! { *const #ident })
+                    }
+                    GenericParam::Const(_) => None,
+                })
+                .chain(module_types.iter().map(|ty| {
+                    let ty = replace_self(ty.clone(), provider_type, None);
+                    quote! { *const #ty }
+                }))
+                .collect(),
+        };
+        let ident = format_ident!("__NjectSources{}", owner);
+        let keys = kept.iter().map(|p| param_name(p));
+        let ty = quote! { #ident<#(#keys),*> };
+        Self {
+            ident,
+            params,
+            phantoms,
+            predicates,
+            ty,
+        }
+    }
+
+    fn declaration(&self) -> proc_macro2::TokenStream {
+        let (ident, params, phantoms) = (&self.ident, &self.params, &self.phantoms);
+        let predicates = &self.predicates;
+        let doc = format!(
+            "The sources of `{}`, for the selection of its requests.",
+            &ident.to_string()["__NjectSources".len()..]
+        );
+        quote! {
+            #[doc = #doc]
+            #[doc(hidden)]
+            pub struct #ident<#(#params),*>(::core::marker::PhantomData<(#(#phantoms,)*)>)
+                where #predicates;
+        }
+    }
+}
+
+/// The name of a generic param, as an argument (ex: `'a`, `T`, `N`).
+fn param_name(param: &GenericParam) -> proc_macro2::TokenStream {
+    match param {
+        GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
+        GenericParam::Type(t) => t.ident.to_token_stream(),
+        GenericParam::Const(c) => c.ident.to_token_stream(),
+    }
+}
+
+/// A generic param without bounds (an unsized type param is allowed).
+fn bare_param(param: &GenericParam) -> proc_macro2::TokenStream {
+    match param {
+        GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
+        GenericParam::Type(t) => {
+            let ident = &t.ident;
+            quote! { #ident: ?::core::marker::Sized }
+        }
+        GenericParam::Const(c) => {
+            let (ident, ty) = (&c.ident, &c.ty);
+            quote! { const #ident: #ty }
+        }
+    }
+}
+
+/// Whether tokens name one of `names` (params: identifiers or lifetimes), including in groups.
+fn names_any(tokens: proc_macro2::TokenStream, names: &[proc_macro2::TokenStream]) -> bool {
+    let names = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    fn visit(tokens: proc_macro2::TokenStream, names: &[String]) -> bool {
+        let mut after_apostrophe = false;
+        tokens.into_iter().any(|token| {
+            let found = match &token {
+                TokenTree::Ident(i) => {
+                    let name = match after_apostrophe {
+                        true => format!("'{i}"),
+                        false => i.to_string(),
+                    };
+                    names.contains(&name)
+                }
+                TokenTree::Group(g) => visit(g.stream(), names),
+                _ => false,
+            };
+            after_apostrophe = matches!(&token, TokenTree::Punct(p) if p.as_char() == '\'');
+            found
+        })
+    }
+    visit(tokens, &names)
 }
 
 /// Rejects a module imported more than once, compared by type: whatever the paths, aliases or
@@ -833,9 +1020,9 @@ fn gen_unified_scope_imports(
 struct ProvideEntry {
     ty: proc_macro2::TokenStream,
     body: proc_macro2::TokenStream,
-    /// The factory inputs as functions of the provider borrow (see `borrow_fn`), for their bounds.
-    /// Even concrete providers need these: otherwise a factory which selects itself compiles into
-    /// unbounded runtime recursion.
+    /// The requests of the factory inputs (see `input_request`), for their bounds. Even concrete
+    /// providers need these: otherwise a factory which selects itself compiles into unbounded
+    /// runtime recursion.
     inputs: Vec<proc_macro2::TokenStream>,
 }
 
@@ -888,15 +1075,19 @@ fn provide_entries_on_struct(
         .map(|a| a.parse_args::<TypedFactory>().unwrap())
         .map(|t| {
             let (ty, inputs, value) = (elide_to_prov(&t.ty), t.factory.inputs, t.factory.body);
-            let input_fns = inputs
+            let requests = inputs
                 .iter()
                 .map(|i| {
-                    let ty = borrow_fn(i.ty.to_token_stream());
+                    let request = input_request(i.ty.to_token_stream());
                     match scope {
-                        Some(s) => replace_self(ty, &s.provider_type, None),
-                        None => ty,
+                        Some(s) => replace_self(request, &s.provider_type, None),
+                        None => request,
                     }
                 })
+                .collect::<Vec<_>>();
+            let values = requests
+                .iter()
+                .map(|request| request_value(request, &quote! { self }))
                 .collect::<Vec<_>>();
             let (ty, inputs, value) = match scope {
                 None => (
@@ -931,10 +1122,10 @@ fn provide_entries_on_struct(
             ProvideEntry {
                 ty,
                 body: quote! {
-                    #(let #inputs = ::nject::__private::ProvideInput::<'prov, #input_fns>::provide_input(self);)*
+                    #(let #inputs = #values;)*
                     #value
                 },
-                inputs: input_fns,
+                inputs: requests,
             }
         });
     input_provide_outputs.collect()
@@ -1235,7 +1426,7 @@ fn gen_scope_output(
             .collect::<Vec<_>>();
         provide_entries.extend(provide_entries_on_fields(&quote! {}, &scope_fields_without_names, &scope_provide_indexes));
         let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
-        let provide_outputs = gen_sources(&scope_generic_params, &scope_type, where_predicates, &modules, &provide_entries);
+        let provide_outputs = gen_sources(&scope_ident, &scope_generic_params, &scope_type, where_predicates, &modules, &provide_entries);
         // Its dependencies can use the scope (ex: to resolve values later), as an injectable
         // rather than a source: its type uses the provider's generic params, which would require
         // bounds for every selection in generic code. A provider's `#[provide(&'prov Self, self)]`
@@ -1320,10 +1511,11 @@ fn gen_scope_output(
                 },
                 (false, Some(partial)) if layered[i] => {
                     let partial = partial.value(&quote! { Self }, &quote! { self }, i);
+                    let value = request_value(&written_request(scope_fields[i].ty.to_token_stream()), &quote! { provider });
                     quote! {
                         {
                             let provider = &#partial;
-                            ::nject::__private::provide_field(provider)
+                            #value
                         }
                     }
                 },
@@ -1341,7 +1533,8 @@ fn gen_scope_output(
                 match &partial {
                     Some(partial) if layered[i] => {
                         let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
-                        quote! { for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>, }
+                        let bound = request_bound(&partial_ty, &written_request(ty.to_token_stream()), &borrow.to_token_stream());
+                        quote! { for<#borrow> #bound }
                     }
                     _ => quote! { Self: ::nject::Provider<'scope, #ty>, },
                 }
@@ -1349,8 +1542,8 @@ fn gen_scope_output(
             .collect::<Vec<_>>();
         let scope_construction = match &partial {
             None => quote! { #scope_ident(#(#scope_field_provides,)* self) },
-            // Each field in a local, so that the fields after it can borrow it from the slots, until
-            // the last field created by the temporary provider.
+            // Each field in a local, so that the fields after it can borrow it from the slots,
+            // until the last field created by the temporary provider.
             Some(partial) => {
                 let last_layered = layered.iter().rposition(|l| *l).unwrap_or_default();
                 let locals = (0..scope_fields.len()).map(local).collect::<Vec<_>>();

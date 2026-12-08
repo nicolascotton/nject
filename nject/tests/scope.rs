@@ -566,16 +566,11 @@ fn provide_on_struct_calling_self_provide_should_resolve_with_the_scope() {
     #[provider]
     #[provide(String, format!("{}:{}", self.prefix, self.provide::<&str>()))]
     #[provide(Option<String>, { let name: &str = self.provide(); Some(name.to_owned()) })]
+    // Given by the root, and by the scope with its arg, which wins.
+    #[provide(&'prov str, "root")]
     #[scope(#[arg] &'scope str)]
     struct Root {
         prefix: &'static str,
-    }
-
-    // Provided by the root only: the scope provides its own `&str`, its arg.
-    impl<'prov> nject::Provider<'prov, &'prov str> for Root {
-        fn provide(&'prov self) -> &'prov str {
-            "root"
-        }
     }
 
     let root = Root { prefix: "user" };
@@ -599,16 +594,11 @@ fn provide_on_struct_with_factory_should_resolve_inputs_with_the_scope() {
     // Given
     #[provider]
     #[provide(String, |name: &str| format!("{}:{name}", self.prefix))]
+    // Given by the root, and by the scope with its arg, which wins.
+    #[provide(&'prov str, "root")]
     #[scope(#[arg] &'scope str)]
     struct Root {
         prefix: &'static str,
-    }
-
-    // Provided by the root only: the scope provides its own `&str`, its arg.
-    impl<'prov> nject::Provider<'prov, &'prov str> for Root {
-        fn provide(&'prov self) -> &'prov str {
-            "root"
-        }
     }
 
     let root = Root { prefix: "user" };
