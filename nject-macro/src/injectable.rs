@@ -6,7 +6,7 @@ use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_s
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{Field, GenericParam, Ident, Lifetime, PatType, Type};
+use syn::{Field, GenericParam, Ident, Lifetime, PatType};
 
 pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream> {
     input.ensure_struct(
@@ -42,8 +42,9 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     };
     let where_predicates = input.where_predicates();
 
-    // The fields after a source get its sources (see `crate::partial`), unless their type or factory
-    // inputs use a lifetime of the struct: they borrow the provider creating it, for that lifetime.
+    // The fields after a source get its sources (see `crate::partial`). A type with lifetimes that
+    // no source gives is created by the provider creating the struct (see
+    // `nject::__private::InjectField`).
     let sources = source_fields(&fields);
     // The fields after a source also get the struct's own `#[provide]`s and `#[export]`s not
     // using `self`.
@@ -52,25 +53,13 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         .iter()
         .filter(|v| !struct_value_uses_self(v))
         .collect::<Vec<_>>();
-    let lifetime_params = generic_params
+    let layered = attributes
         .iter()
-        .filter(|p| matches!(p, GenericParam::Lifetime(_)))
-        .copied()
-        .collect::<Vec<_>>();
-    let borrows_owner = |ty: &Type| uses_params(&lifetime_params, ty);
-    let layered = fields
-        .iter()
-        .zip(&attributes)
         .enumerate()
-        .map(|(i, (field, attr))| {
+        .map(|(i, attr)| {
             let after_source = sources.first().is_some_and(|s| i > s.index);
             let needs_provider = attr.as_ref().is_none_or(|a| !a.inputs.is_empty());
-            let borrows = borrows_owner(&field.ty)
-                || attr
-                    .iter()
-                    .flat_map(|a| &a.inputs)
-                    .any(|input| borrows_owner(&input.ty));
-            after_source && needs_provider && !borrows
+            after_source && needs_provider
         })
         .collect::<Vec<_>>();
     let partial = layered.contains(&true).then(|| {

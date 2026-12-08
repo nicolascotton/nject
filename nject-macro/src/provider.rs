@@ -1288,8 +1288,7 @@ fn gen_scope_output(
         };
         let scope_methods = gen_methods(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates);
         // The scope's fields are its sources: each field after the first gets the fields before it
-        // (see `crate::partial`), unless it is an arg, or its type uses a lifetime of the scope (it
-        // borrows the provider).
+        // (see `crate::partial`), unless it is an arg.
         let sources = scope_fields_without_names.iter().zip(&scope_provide_indexes).enumerate()
             .map(|(index, (field, (_, provides)))| {
                 let exports = scope_import_field_indexes.contains(&index);
@@ -1297,12 +1296,8 @@ fn gen_scope_output(
                 SourceField { index, field, exports, values }
             })
             .collect::<Vec<_>>();
-        let scope_lifetimes = scope_generic_params.iter()
-            .filter(|p| matches!(p, GenericParam::Lifetime(_)))
-            .copied()
-            .collect::<Vec<_>>();
-        let layered = scope_fields.iter().enumerate()
-            .map(|(i, f)| i > 0 && !arg_scope_fields[i] && !uses_params(&scope_lifetimes, &f.ty))
+        let layered = (0..scope_fields.len())
+            .map(|i| i > 0 && !arg_scope_fields[i])
             .collect::<Vec<_>>();
         let partial = layered.contains(&true).then(|| gen_partial(PartialInput {
             owner: &scope_ident,
