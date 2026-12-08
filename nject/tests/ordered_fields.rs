@@ -1,0 +1,476 @@
+//! The fields of a provider, a module or a scope after its sources get the sources of the fields
+//! before them, else what the provider creating it gives.
+
+use nject::{Injectable, Iterable, Provider, init, injectable, module, provider};
+
+struct ConnStr(&'static str);
+
+#[injectable]
+struct Db(#[inject(|conn: &ConnStr| conn.0)] &'static str);
+
+#[test]
+fn field_after_a_provide_field_should_get_its_value() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(ConnStr("postgres://app"))]
+        conn: ConnStr,
+        #[provide]
+        db: Db,
+    }
+    // When
+    let app: App = init!();
+    // Then
+    assert_eq!(app.provide::<&Db>().0, "postgres://app");
+}
+
+#[test]
+fn module_imported_after_another_should_be_created_from_its_exports() {
+    // Given
+    #[injectable]
+    struct Config(#[inject(5432)] u16);
+    #[injectable]
+    #[module]
+    struct ConfigModule {
+        #[export]
+        config: Config,
+    }
+    struct Pool {
+        port: u16,
+    }
+    #[injectable]
+    #[module]
+    struct PoolModule {
+        #[inject(|config: &Config| Pool { port: config.0 })]
+        #[export]
+        pool: Pool,
+    }
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] ConfigModule, #[import] PoolModule);
+    // When
+    let provider: Provider = init!();
+    // Then
+    assert_eq!(provider.provide::<&Pool>().port, 5432);
+}
+
+#[test]
+fn module_field_after_an_export_field_should_get_its_value() {
+    // Given
+    #[injectable]
+    #[module]
+    struct DbModule {
+        #[export]
+        #[inject(ConnStr("postgres://module"))]
+        conn: ConnStr,
+        #[export]
+        db: Db,
+    }
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] DbModule);
+    // When
+    let provider: Provider = init!();
+    // Then
+    assert_eq!(provider.provide::<&Db>().0, "postgres://module");
+}
+
+#[test]
+fn sources_of_the_fields_before_should_win_over_the_provider_creating_the_struct() {
+    // Given
+    struct Endpoint(String);
+    impl<'prov, P: Provider<'prov, &'prov ConnStr> + Provider<'prov, u16>> Injectable<'prov, P>
+        for Endpoint
+    {
+        fn inject(provider: &'prov P) -> Self {
+            let conn: &ConnStr = provider.provide();
+            let port: u16 = provider.provide();
+            Self(format!("{}:{port}", conn.0))
+        }
+    }
+    #[provider]
+    #[provide(&'prov ConnStr, &self.0)]
+    #[provide(u16, 5432)]
+    struct Outer(ConnStr);
+    #[injectable]
+    #[provider]
+    struct App {
+        // Before the sources: from the provider creating the struct.
+        before: Endpoint,
+        #[provide]
+        #[inject(ConnStr("inner"))]
+        conn: ConnStr,
+        // After: from the field above, and from the provider creating the struct.
+        after: Endpoint,
+    }
+    let outer = Outer(ConnStr("outer"));
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!(
+        (app.before.0, app.after.0),
+        ("outer:5432".into(), "inner:5432".into())
+    );
+}
+
+#[test]
+fn fields_after_a_source_should_iterate_the_provider_creating_the_struct_then_the_fields_before() {
+    // Given
+    struct Values(Vec<u8>, u8);
+    impl<'prov, P: Iterable<'prov, u8> + Provider<'prov, u8>> Injectable<'prov, P> for Values {
+        fn inject(provider: &'prov P) -> Self {
+            Self(provider.iter().collect(), provider.provide())
+        }
+    }
+    #[provider]
+    #[provide(u8, 1)]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide(u8, |two| *two)]
+        #[inject(2)]
+        two: u8,
+        #[provide(u8, |three| *three)]
+        #[inject(3)]
+        three: u8,
+        values: Values,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!((app.values.0, app.values.1), (vec![1, 2, 3], 3));
+}
+
+#[test]
+fn field_using_a_lifetime_of_the_struct_should_be_created_by_the_provider_creating_it() {
+    // Given
+    struct Dep(u8);
+    #[provider]
+    struct Outer(#[provide] Dep);
+    #[injectable]
+    #[provider]
+    struct App<'a> {
+        #[provide]
+        #[inject(ConnStr("inner"))]
+        conn: ConnStr,
+        // Borrows the provider creating the struct, for the lifetime of the struct.
+        dep: &'a Dep,
+        db: Db,
+    }
+    let outer = Outer(Dep(7));
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!((app.dep.0, app.db.0), (7, "inner"));
+}
+
+#[test]
+fn generic_struct_created_by_a_provider_borrowing_locals_should_create_its_fields_in_order() {
+    // Given
+    struct Wrapper<T>(T);
+    struct Dep(u8);
+    #[module]
+    #[export(&'prov Dep, self.0)]
+    struct DepModule<'a>(&'a Dep);
+    #[provider]
+    struct Outer<'a, T>(#[import] DepModule<'a>, #[provide] Wrapper<T>);
+    #[injectable]
+    #[provider]
+    struct App<T: Copy + AsRef<[u8]>> {
+        #[provide]
+        #[inject(|dep: &Dep| dep.0)]
+        byte: u8,
+        // Inputs using `T`, and the field before.
+        #[inject(|byte: &u8, data: &Wrapper<T>| byte + data.0.as_ref()[0])]
+        sum: u8,
+        #[inject(|data: &Wrapper<T>| data.0)]
+        data: T,
+    }
+    let (dep, bytes) = (Dep(5), [2u8]); // Locals: `T` is `&[u8]` borrowing one.
+    let outer = Outer(DepModule(&dep), Wrapper(&bytes[..]));
+    // When
+    let app: App<&[u8]> = outer.provide();
+    // Then
+    assert_eq!((app.sum, app.data), (7, &[2u8][..]));
+}
+
+#[test]
+fn init_with_listed_modules_should_create_fields_in_order() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u16, self.0)]
+    struct PortModule(#[inject(5432)] u16);
+    struct Endpoint(String);
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(ConnStr("listed"))]
+        conn: ConnStr,
+        #[inject(|conn: &ConnStr, port: u16| Endpoint(format!("{}:{port}", conn.0)))]
+        endpoint: Endpoint,
+    }
+    // When
+    let app: App = init!(PortModule);
+    // Then
+    assert_eq!(app.endpoint.0, "listed:5432");
+}
+
+#[test]
+fn nested_provider_should_create_its_fields_in_order_from_the_fields_before_it() {
+    // Given
+    struct Endpoint(String);
+    #[injectable]
+    #[provider]
+    struct Inner {
+        #[provide]
+        #[inject(5432u16)]
+        port: u16,
+        #[inject(|conn: &ConnStr, port: &u16| Endpoint(format!("{}:{port}", conn.0)))]
+        endpoint: Endpoint,
+    }
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(ConnStr("nested"))]
+        conn: ConnStr,
+        inner: Inner,
+    }
+    // When
+    let app: App = init!();
+    // Then
+    assert_eq!(app.inner.endpoint.0, "nested:5432");
+}
+
+#[test]
+fn scope_field_should_get_the_scope_fields_before_it() {
+    // Given
+    struct RequestId(u32);
+    #[injectable]
+    struct Handler(#[inject(|id: &RequestId, port: u16| format!("{}:{port}", id.0))] String);
+    #[injectable]
+    #[module]
+    #[export(u16, 8080)]
+    struct PortModule;
+    #[injectable]
+    #[provider]
+    #[scope(#[arg] RequestId)]
+    #[scope(#[import] PortModule)]
+    #[scope(Handler)]
+    struct Root;
+    let root: Root = init!();
+    // When
+    let scope = root.scope(RequestId(7));
+    // Then
+    assert_eq!(scope.provide::<&Handler>().0, "7:8080");
+}
+
+#[test]
+fn fields_between_many_sources_should_get_the_sources_before_them() {
+    // Given
+    struct Seen(u8, Vec<u8>);
+    impl<'prov, P: Iterable<'prov, u8> + Provider<'prov, u8>> Injectable<'prov, P> for Seen {
+        fn inject(provider: &'prov P) -> Self {
+            Self(provider.provide(), provider.iter().collect())
+        }
+    }
+    #[injectable]
+    #[module]
+    #[export(u8, 10)]
+    struct TenModule;
+    #[provider]
+    #[provide(u8, 0)]
+    struct Outer;
+    // Enough sources for a tree of three levels, with fields between them.
+    #[injectable]
+    #[provider]
+    struct App {
+        first: Seen,
+        #[provide(u8, |v| *v)]
+        #[inject(1)]
+        a: u8,
+        after_a: Seen,
+        #[provide(u8, |v| *v)]
+        #[inject(2)]
+        b: u8,
+        #[provide(u8, |v| *v)]
+        #[inject(3)]
+        c: u8,
+        after_c: Seen,
+        #[import]
+        ten: TenModule,
+        // A module before the values: they win, and it is iterated first.
+        after_ten: Seen,
+        #[provide(u8, |v| *v)]
+        #[inject(4)]
+        d: u8,
+        #[provide(u8, |v| *v)]
+        #[inject(5)]
+        e: u8,
+        #[provide(u8, |v| *v)]
+        #[inject(6)]
+        f: u8,
+        #[provide(u8, |v| *v)]
+        #[inject(7)]
+        g: u8,
+        last: Seen,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    let seen = [
+        &app.first,
+        &app.after_a,
+        &app.after_c,
+        &app.after_ten,
+        &app.last,
+    ];
+    assert_eq!(
+        seen.map(|s| (s.0, s.1.clone())),
+        [
+            (0, vec![0]),
+            (1, vec![0, 1]),
+            (3, vec![0, 1, 2, 3]),
+            (3, vec![0, 10, 1, 2, 3]),
+            (7, vec![0, 10, 1, 2, 3, 4, 5, 6, 7]),
+        ]
+    );
+}
+
+#[test]
+fn reference_field_with_a_lifetime_of_the_struct_should_be_given_to_the_fields_after_it() {
+    // Given
+    struct Config(u8);
+    #[injectable]
+    struct Port(#[inject(|config: &Config| config.0)] u8);
+    #[provider]
+    #[provide(&'prov Config, &self.0)]
+    struct Outer(Config);
+    #[injectable]
+    #[provider]
+    struct App<'a> {
+        #[provide]
+        config: &'a Config,
+        port: Port,
+    }
+    let outer = Outer(Config(4));
+    // When
+    let app: App = outer.provide();
+    // Then
+    assert_eq!(app.port.0, 4);
+}
+
+#[test]
+fn field_factory_using_the_struct_should_not_be_given_to_the_fields_after_it() {
+    // Given
+    struct Name(&'static str);
+    #[injectable]
+    struct Greeting(#[inject(|greeting: String| greeting)] String);
+    #[provider]
+    #[provide(String, "outer".to_owned())]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    struct App {
+        #[inject("!")]
+        suffix: &'static str,
+        // Use the struct, only complete once all its fields are created.
+        #[provide(String, |name| format!("{}{}", name.0, self.suffix))]
+        #[provide(Option<String>, |name| Self::greet(name))]
+        #[inject(Name("hi"))]
+        name: Name,
+        greeting: Greeting,
+    }
+    impl App {
+        fn greet(name: &Name) -> Option<String> {
+            Some(name.0.to_owned())
+        }
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.greeting.0, "outer");
+    assert_eq!(app.provide::<String>(), "hi!");
+    assert_eq!(app.provide::<Option<String>>().as_deref(), Some("hi"));
+}
+
+#[test]
+fn imported_field_should_give_its_exports_and_its_provides_to_the_fields_after_it() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u16, 7)]
+    struct PortModule;
+    #[injectable]
+    struct Uses(#[inject(|_module: &PortModule, port: u16| port)] u16);
+    #[provider]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    struct App {
+        #[import]
+        #[provide]
+        ports: PortModule,
+        uses: Uses,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.uses.0, 7);
+}
+
+#[test]
+fn struct_created_by_a_scope_should_inject_the_scope_into_the_fields_after_its_sources() {
+    // Given
+    struct RequestId(u8);
+    struct Conn(u8);
+    #[injectable]
+    struct UsesScope(#[inject(|scope: &RootScope| scope.0.0)] u8);
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide]
+        #[inject(Conn(1))]
+        conn: Conn,
+        uses: UsesScope,
+    }
+    #[injectable]
+    #[provider]
+    #[scope(#[arg] RequestId)]
+    struct Root;
+    let root: Root = init!();
+    let scope = root.scope(RequestId(9));
+    // When
+    let app: App = scope.provide();
+    // Then
+    assert_eq!((app.uses.0, app.conn.0), (9, 1));
+}
+
+#[test]
+fn scope_field_should_get_the_scope_fields_before_it_then_its_provider() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u16, 2)]
+    struct ScopeModule;
+    #[injectable]
+    struct Seen(#[inject(|port: u16| port)] u16);
+    #[injectable]
+    #[provider]
+    #[provide(u16, 1)]
+    #[scope(#[import] ScopeModule)]
+    #[scope(Seen)]
+    struct Root;
+    let root: Root = init!();
+    // When
+    let scope = root.scope();
+    // Then
+    // The scope's import is before `Seen`: it wins over the provider. The scope itself gives the
+    // provider's `#[provide]`, which wins over the modules.
+    assert_eq!((scope.provide::<&Seen>().0, scope.provide::<u16>()), (2, 1));
+}

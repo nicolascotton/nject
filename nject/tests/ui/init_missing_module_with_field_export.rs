@@ -24,9 +24,10 @@ struct PoolModule {
 
 #[injectable]
 #[provider]
-struct Provider(#[import] ConfigModule, #[import] PoolModule);
+struct Provider(#[import] PoolModule, #[import] ConfigModule);
 
 fn main() {
-    // `PoolModule` is created from the export of `ConfigModule`, which must be listed.
+    // `PoolModule` is created from the export of `ConfigModule`, imported after it: `ConfigModule`
+    // must be listed.
     let _provider: Provider = init!();
 }

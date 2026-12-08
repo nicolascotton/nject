@@ -12,7 +12,7 @@ help: the following other types implement trait `Injectable<'prov, Provider>`
 3 | #[provider]
   | ^^^^^^^^^^^
   | |
-  | `&'nject_out PScope<'scope>` implements `Injectable<'prov, PScope<'scope>>`
+  | `&'nject_out PScope<'prov>` implements `Injectable<'prov, NjectInScope>`
   | `PScope<'scope>` implements `Injectable<'prov, NjectProvider>`
   |
  ::: src/type_selection.rs

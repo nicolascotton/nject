@@ -1,7 +1,7 @@
 error[E0277]: `&Config` cannot be provided by `nject::__private::WithModules<()>`
-  --> tests/ui/init_missing_module_with_field_export.rs:31:31
+  --> tests/ui/init_missing_module_with_field_export.rs:32:31
    |
-31 |     let _provider: Provider = init!();
+32 |     let _provider: Provider = init!();
    |                               ^^^^^^^ `&Config` is not provided by `nject::__private::WithModules<()>`
    |
    = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports

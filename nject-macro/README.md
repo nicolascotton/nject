@@ -480,8 +480,73 @@ fn main() {
 #### Limitations
 1. Exports and `#[provide]`s of shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be provided or iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
 
+### Create fields from the fields before them
+The fields of a provider, a module or a scope are created in order. Those after its sources (its imported modules, and the fields it gives with `#[provide]` or `#[export]`) get the sources of the fields before them, then what the provider creating it gives, including their own dependencies. A module imported after another can be created from its exports.
+```rust
+use nject::{init, injectable, module, provider};
+
+struct ConnectionString(&'static str);
+
+#[injectable]
+struct Database {
+    #[inject(|connection_string: &ConnectionString| connection_string.0.to_owned())]
+    url: String,
+}
+
+#[injectable]
+#[module]
+#[export(u16, 5432)]
+struct PortModule;
+
+#[injectable]
+#[module]
+struct PoolModule {
+    // Created from the export of `PortModule`, imported before it.
+    #[inject(|port: u16| format!("pool:{port}"))]
+    #[export]
+    pool: String,
+}
+
+struct RequestId(u32);
+
+#[injectable]
+struct Handler(#[inject(|id: &RequestId, database: &Database| format!("{}@{}", id.0, database.url))] String);
+
+#[injectable]
+#[provider]
+#[scope(#[arg] RequestId)]
+#[scope(Handler)]
+struct Provider {
+    #[provide]
+    #[inject(ConnectionString("postgres://localhost/app"))]
+    connection_string: ConnectionString,
+    // Created from the field above.
+    #[provide]
+    database: Database,
+    #[import]
+    port: PortModule,
+    #[import]
+    pool: PoolModule,
+}
+
+fn main() {
+    let provider: Provider = init!();
+    assert_eq!(provider.provide::<&Database>().url, "postgres://localhost/app");
+    assert_eq!(provider.provide::<&String>(), "pool:5432");
+
+    // A scope's fields are created from its fields before them, and from its provider.
+    let scope = provider.scope(RequestId(7));
+    assert_eq!(scope.provide::<&Handler>().0, "7@postgres://localhost/app");
+}
+```
+#### Limitations
+1. The fields after the sources don't get what the struct gives with `#[provide]` and `#[export]` attributes on the struct itself, or with field factories using `self` or `Self`: the struct is only complete once all its fields are created.
+1. A field whose type or factory inputs use a lifetime of the struct (ex: `config: &'a Config`) is created by the provider creating the struct: it borrows that provider for the struct's lifetime.
+1. The fields after the sources can't get a reference that the provider creating the struct gives with a lifetime of its own, unless that lifetime is `'static` (ex: from `#[provide] config: &'a Config`, or `#[provide(&'a Config, self.config)]`, see [generic providers](#works-with-generic-providers)). Give it with the borrow instead: `#[provide(&'prov Config, self.config)]`.
+1. A struct whose fields get the fields before them is created by providers created by nject: `#[provider]`s, their scopes and `init!`. A hand-written `Provider` can't create it, as it can't tell its sources apart from the values it injects. For the same reason, the fields after the sources, and their dependencies, can't be of a type that implements `Injectable` for a specific provider only (ex: `impl<'prov> Injectable<'prov, MyProvider> for Value`).
+
 ### Initialize modules created from other modules
-`init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`).
+`init!()` creates a provider and the modules it imports from scratch: a module gets the exports of the modules imported before it. When creating a module requires the exports of a module that the provider doesn't import before it, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`).
 ```rust
 use nject::{init, injectable, module, provider};
 
