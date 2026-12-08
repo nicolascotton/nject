@@ -12,21 +12,17 @@ help: the trait `Injectable<'nject_l, __NjectPartialApp<'nject_l, Outer, 1>>` is
 10 | impl<'prov> Injectable<'prov, Outer> for Special {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `Outer`, found `__NjectPartialApp<'nject_l, Outer, 1>`
-note: required for `Outer` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
-  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
-   |
- 6 | #[provider]
-   | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideTo<'nject_l, Special, Outer, (nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `Outer` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
   --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:6:1
    |
  6 | #[provider]
    | ^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::Fallback<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Special, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::ProvideOr<'nject_l, Special, __NjectPartialApp<'nject_l, Outer, 1>>`
+note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Special, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
+  --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:17:1
+   |
+17 | #[injectable]
+   | ^^^^^^^^^^^^^ type parameter would need to implement `for<'nject_l> nject::__private::SourceOr<'nject_l, Special, (nject::__private::Bool<false>, nject::__private::At<0>), __NjectPartialApp<'nject_l, Outer, 1>>`
 note: required for `__NjectPartialApp<'nject_l, Outer, 1>` to implement `for<'nject_l> Provider<'nject_l, Special>`
   --> tests/ui/ordered_fields_from_a_provider_specific_injectable.rs:17:1
    |

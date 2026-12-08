@@ -2,6 +2,7 @@
 //! before them, else what the provider creating it gives.
 
 use nject::{Injectable, Iterable, Provider, init, injectable, module, provider};
+use std::sync::Arc;
 
 struct ConnStr(&'static str);
 
@@ -473,4 +474,49 @@ fn scope_field_should_get_the_scope_fields_before_it_then_its_provider() {
     // The scope's import is before `Seen`: it wins over the provider. The scope itself gives the
     // provider's `#[provide]`, which wins over the modules.
     assert_eq!((scope.provide::<&Seen>().0, scope.provide::<u16>()), (2, 1));
+}
+
+#[test]
+fn field_should_decorate_the_source_of_its_type_given_by_a_field_before_it() {
+    // Given
+    trait Greeter: Send + Sync {
+        fn greet(&self) -> String;
+    }
+    struct Hello;
+    impl Greeter for Hello {
+        fn greet(&self) -> String {
+            "hello".into()
+        }
+    }
+    struct Logged(Arc<dyn Greeter>);
+    impl Greeter for Logged {
+        fn greet(&self) -> String {
+            format!("[log] {}", self.0.greet())
+        }
+    }
+    #[injectable]
+    #[module]
+    #[export(Arc<dyn Greeter>, Arc::new(Hello))]
+    struct GreeterModule;
+    #[injectable]
+    #[provider]
+    struct App {
+        #[import]
+        greeters: GreeterModule,
+        // Gets the module's greeter: the last source, it gives the decorated one.
+        #[provide(Arc<dyn Greeter>, |logged| logged.clone())]
+        #[inject(|inner: Arc<dyn Greeter>| Arc::new(Logged(inner)) as Arc<dyn Greeter>)]
+        logged: Arc<dyn Greeter>,
+        #[provide(u32, |value| *value)]
+        #[inject(32)]
+        base: u32,
+        #[provide(u32, |value| *value)]
+        #[inject(|inner: u32| inner + 10)]
+        decorated: u32,
+    }
+    // When
+    let app: App = init!();
+    // Then
+    assert_eq!(app.provide::<Arc<dyn Greeter>>().greet(), "[log] hello");
+    assert_eq!(app.iter::<u32>().collect::<Vec<_>>(), [32, 42]);
 }

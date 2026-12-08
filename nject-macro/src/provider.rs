@@ -380,20 +380,6 @@ fn gen_sources(
     let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let out = fresh_ident(format_ident!("nject_out"), &names);
     let short = Lifetime::new(&format!("'{out}"), out.span());
-    // What the provider gives to the fields of a struct it creates, after the struct's sources
-    // (see `nject::__private::ProvideOr`): its sources, else the value injected with the struct's
-    // temporary provider.
-    let fallback_impl = quote! {
-        #[doc(hidden)]
-        impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::Fallback<'prov, #requested, #injector> for #provider_type
-            where #requested: ::nject::Injectable<'prov, #injector>, #where_predicates
-        {
-            #[inline]
-            fn fallback(&'prov self, injector: &'prov #injector) -> #requested {
-                <#requested as ::nject::Injectable<'prov, #injector>>::inject(injector)
-            }
-        }
-    };
     // The impls are hidden from the docs: their bounds name the provider's private sources, and
     // the documented `provide` and `iter` methods require them.
     let injectable_impl = |trait_ref: proc_macro2::TokenStream,
@@ -411,21 +397,22 @@ fn gen_sources(
         }
     };
     if modules.is_empty() && entries.is_empty() {
+        // No source: the value injected with the struct's temporary provider.
+        let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, (::nject::__private::Bool<false>, ::nject::__private::At<0>)> };
         let provider = injectable_impl(
             quote! { ::nject::Provider<'prov, #requested> },
             quote! { provide },
         );
         return quote! {
             #provider
-            #fallback_impl
 
             #[doc(hidden)]
             impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
-                where Self: ::nject::__private::Fallback<'prov, #requested, #injector>, #where_predicates
+                where #injector: #provide_to, #where_predicates
             {
                 #[inline]
                 fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
-                    <Self as ::nject::__private::Fallback<'prov, #requested, #injector>>::fallback(self, injector)
+                    <#injector as #provide_to>::provide_to(injector, self)
                 }
             }
 
@@ -560,26 +547,27 @@ fn gen_sources(
         }
     };
     let select_or = quote! { ::nject::__private::SelectOr<#requested, &'prov ()> };
-    let source_or = quote! { ::nject::__private::SourceOr<'prov, #requested, <#sources as #select_or>::Key, #injector> };
+    let provide_to = quote! { ::nject::__private::ProvideTo<'prov, #requested, Self, <#sources as #select_or>::Key> };
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     quote! {
         #fallback
         #(#module_impls)*
         #(#provide_impls)*
         #iterable
-        #fallback_impl
 
+        // What the provider gives to the fields of a struct it creates, after the struct's sources:
+        // its selected source, else the value injected with the struct's temporary provider.
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested, #injector> ::nject::__private::ProvideOr<'prov, #requested, #injector> for #provider_type
             where
                 #sources: #select_or,
-                Self: #source_or,
+                #injector: #provide_to,
                 #distinct_bound
                 #where_predicates
         {
             #[inline]
             fn provide_or(&'prov self, injector: &'prov #injector) -> #requested {
-                <Self as #source_or>::source_or(self, injector)
+                <#injector as #provide_to>::provide_to(injector, self)
             }
         }
 

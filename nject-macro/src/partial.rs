@@ -160,6 +160,8 @@ pub(crate) fn gen_partial(
     let requested = fresh_ident(format_ident!("Njecty"), &names);
     let injector = fresh_ident(format_ident!("NjectInjector"), &names);
     let k = fresh_ident(format_ident!("NJECT_K"), &names);
+    let number_param = fresh_ident(format_ident!("NJECT_N"), &names);
+    let key_param = fresh_ident(format_ident!("NjectKey"), &names);
     let borrow = Lifetime::new(
         &format!("'{}", fresh_ident(format_ident!("nject_l"), &names)),
         Span::call_site(),
@@ -329,7 +331,7 @@ pub(crate) fn gen_partial(
         quote! { ::nject::__private::SelectFields<#requested, &'prov (), #context, #at_k> };
     let source_or = quote! { ::nject::__private::SourceOr<'prov, #requested, <#selected as #select_fields>::Key, #injector> };
     let provide_or = quote! { ::nject::__private::ProvideOr<'prov, #requested, #injector> };
-    let self_provide_or = quote! { ::nject::__private::ProvideOr<'prov, #requested, Self> };
+    let self_source_or = quote! { ::nject::__private::SourceOr<'prov, #requested, <#selected as #select_fields>::Key, Self> };
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     let iterate_all = quote! { ::nject::__private::IterateAll<'prov, #requested> };
     let doc = format!(
@@ -393,12 +395,24 @@ pub(crate) fn gen_partial(
             }
         }
 
+        // The selected source of the fields before, else what the provider creating the struct
+        // gives (see `nject::__private::SourceOr`).
         #[doc(hidden)]
-        impl<'prov, #params, #requested, #injector> ::nject::__private::Fallback<'prov, #requested, #injector> for #self_ty
+        impl<'prov, #params, #requested, #injector, const #number_param: usize> ::nject::__private::SourceOr<'prov, #requested, (::nject::__private::Bool<true>, ::nject::__private::At<#number_param>), #injector> for #self_ty
+            where Self: ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<#number_param>>, #where_predicates
+        {
+            #[inline]
+            fn source_or(&'prov self, _: &'prov #injector) -> #requested {
+                <Self as ::nject::__private::ProvideAt<'prov, #requested, ::nject::__private::At<#number_param>>>::provide_at(self)
+            }
+        }
+
+        #[doc(hidden)]
+        impl<'prov, #params, #requested, #injector, #key_param> ::nject::__private::SourceOr<'prov, #requested, (::nject::__private::Bool<false>, #key_param), #injector> for #self_ty
             where #outer: #provide_or, #where_predicates
         {
             #[inline]
-            fn fallback(&'prov self, injector: &'prov #injector) -> #requested {
+            fn source_or(&'prov self, injector: &'prov #injector) -> #requested {
                 let outer: &'prov #outer = self.outer;
                 <#outer as #provide_or>::provide_or(outer, injector)
             }
@@ -406,11 +420,14 @@ pub(crate) fn gen_partial(
 
         #[doc(hidden)]
         impl<'prov, #params, #requested> ::nject::Provider<'prov, #requested> for #self_ty
-            where Self: #self_provide_or, #where_predicates
+            where
+                #selected: #select_fields,
+                Self: #self_source_or,
+                #where_predicates
         {
             #[inline]
             fn provide(&'prov self) -> #requested {
-                <Self as #self_provide_or>::provide_or(self, self)
+                <Self as #self_source_or>::source_or(self, self)
             }
         }
 

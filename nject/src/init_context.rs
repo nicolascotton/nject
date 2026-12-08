@@ -4,8 +4,8 @@
 
 use crate::__private::AsModule;
 use crate::type_selection::{
-    At, Bool, ExportTree, Fallback, IterateAll, IterateModule, IterateSources, IterateTree,
-    ModuleExports, ModuleProvide, Node, ProvideOr, same,
+    At, Bool, ExportTree, IterateAll, IterateModule, IterateSources, IterateTree, ModuleExports,
+    ModuleProvide, Node, ProvideOr, same,
 };
 use crate::{Injectable, Iter, Iterable, Provider};
 use core::marker::gca;
@@ -300,13 +300,10 @@ pub trait InitOr<'p, T, Key, Q> {
     fn value_or(&'p self, injector: &'p Q) -> T;
 }
 
-impl<'p, T, S, Q> InitOr<'p, T, At<0>, Q> for WithModules<S>
-where
-    Self: Fallback<'p, T, Q>,
-{
+impl<'p, T: Injectable<'p, Q>, S, Q> InitOr<'p, T, At<0>, Q> for WithModules<S> {
     #[inline]
     fn value_or(&'p self, injector: &'p Q) -> T {
-        self.fallback(injector)
+        T::inject(injector)
     }
 }
 
@@ -327,13 +324,6 @@ where
     #[inline]
     fn value_or(&'p self, _: &'p Q) -> T {
         self.value()
-    }
-}
-
-impl<'p, T: Injectable<'p, Q>, S, Q> Fallback<'p, T, Q> for WithModules<S> {
-    #[inline]
-    fn fallback(&'p self, injector: &'p Q) -> T {
-        T::inject(injector)
     }
 }
 

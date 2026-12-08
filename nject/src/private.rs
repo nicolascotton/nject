@@ -8,10 +8,10 @@ pub use crate::partial::{
     Values, value_id,
 };
 pub use crate::type_selection::{
-    At, Bool, DistinctImports, Empty, ExportTree, Exported, Fallback, HasExport, ImportAt,
-    ImportedOnce, ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule,
-    IterateSome, IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey,
-    ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, Select, SelectOr, SourceOr,
+    At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
+    ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule, IterateSome,
+    IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
+    ModuleProvide, Node, OfBorrow, ProvideAt, ProvideOr, ProvideTo, Select, SelectOr, SourceOr,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{
