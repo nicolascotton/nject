@@ -1,7 +1,8 @@
 //! The temporary provider creating a field of a struct after its sources (a provider's `#[import]`
-//! and `#[provide]` fields, a module's `#[export]` fields, a scope's fields): it gives what the
-//! struct gives with its own attributes not using `self` and the sources of the fields before it,
-//! else what the provider creating the struct gives (see `ProvideOr`).
+//! and `#[provide]` fields, a module's `#[export]` fields, a scope's fields), or any field of a
+//! struct giving values with its own attributes not using `self`: it gives these values and the
+//! sources of the fields before it, else what the provider creating the struct gives (see
+//! `ProvideOr`).
 //!
 //! The macros generate it per struct: it holds the provider creating the struct, a reference to the
 //! slots of the source fields, filled as they are created, and the index of the field it creates

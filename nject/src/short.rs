@@ -1,13 +1,12 @@
-//! The sources given to the temporary providers creating the fields of a struct after its sources
-//! (see `ProvideOr`). A shared reference given with a lifetime of a provider or of a module (ex:
-//! `#[provide] config: &'a Config`, or `#[export(&'a Dep, self.0)]`), a "long" reference, can be
-//! requested for as long as that lifetime, even beyond the provider borrow. So it can't be
-//! requested through a bound for every borrow (`for<'p>`) unless that lifetime is `'static`, and
-//! the dependencies of the fields of a struct are requested through such bounds, for every borrow
-//! of their temporary provider. To them, a long reference is given for the provider borrow instead,
-//! which `&'prov self` implies that lifetime outlives: with `ProvideAtBorrow` and
-//! `RefInjectableBorrow`, rather than `ProvideAt` and `RefInjectable`. The fields themselves get it
-//! as written (see `ForField`).
+//! The sources given to the temporary providers creating the fields of a struct (see `ProvideOr`).
+//! A shared reference given with a lifetime of a provider or of a module (ex: `#[provide] config:
+//! &'a Config`, or `#[export(&'a Dep, self.0)]`), a "long" reference, can be requested for as long
+//! as that lifetime, even beyond the provider borrow. So it can't be requested through a bound for
+//! every borrow (`for<'p>`) unless that lifetime is `'static`, and the dependencies of the fields
+//! of a struct are requested through such bounds, for every borrow of their temporary provider. To
+//! them, a long reference is given for the provider borrow instead, which `&'prov self` implies
+//! that lifetime outlives: with `ProvideAtBorrow` and `RefInjectableBorrow`, rather than
+//! `ProvideAt` and `RefInjectable`. The fields themselves get it as written (see `ForField`).
 
 use crate::__private::{AsModule, RefInjectable};
 use crate::type_selection::{

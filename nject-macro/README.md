@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. With Rust's default recursion limit, dependency chains of about 40 levels with sources (`#[provide]` or imports), or 60 without sources, compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 80 or 125 levels respectively. The dependencies of a field created from the fields before it (see [Create fields from the fields before them](#create-fields-from-the-fields-before-them)) reach about half these depths. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
+1. With Rust's default recursion limit, dependency chains of about 40 levels with sources (`#[provide]` or imports), or 60 without sources, compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 80 or 125 levels respectively. The dependencies of a field created from what its struct gives (see [Create fields from the fields before them](#create-fields-from-the-fields-before-them)) reach about half these depths. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};
@@ -481,7 +481,7 @@ fn main() {
 1. Exports and `#[provide]`s of shared references can shorten their outer lifetime: `&'static Config` and `&'prov Config` can be provided or iterated together on a stack provider. An alias hiding the outer reference, or a lifetime inside a wrapper such as `Cell<&'a Config>`, still requires matching lifetimes. No lifetime can be extended.
 
 ### Create fields from the fields before them
-The fields of a provider, a module or a scope are created in order. Those after its sources (its imported modules, and the fields it gives with `#[provide]` or `#[export]`) get what it gives with `#[provide]` and `#[export]` attributes on the struct itself and the sources of the fields before them, then what the provider creating it gives, including their own dependencies. A module imported after another can be created from its exports.
+The fields of a provider, a module or a scope are created in order. Those after its sources (its imported modules, and the fields it gives with `#[provide]` or `#[export]`) get the sources of the fields before them, then what the provider creating it gives, including their own dependencies. All the fields of a provider or a module get what it gives with `#[provide]` and `#[export]` attributes on the struct itself. A module imported after another can be created from its exports.
 ```rust
 use nject::{init, injectable, module, provider};
 
@@ -540,7 +540,6 @@ fn main() {
 }
 ```
 #### Limitations
-1. Only the fields after the sources get what the struct gives with attributes on the struct itself: the others are created by the provider creating the struct. To give a value to all the fields, give it with the first field (ex: `#[provide(u16, |port| *port)] #[inject(5432)] port: u16`).
 1. The fields don't get what the struct gives with `#[provide]` and `#[export]` attributes using `self` or `Self`, on the struct or on its fields (ex: `#[provide(&'prov Dep, &self.dep)]`): the struct is only complete once all its fields are created.
 1. A type with lifetimes that no source gives, for a field after the sources or for a factory input not naming the provider borrow (ex: `facade: Facade<'a>`, or a generic field given `Repository<'a>`), is created by the provider creating the struct: it borrows that provider for those lifetimes, so its dependencies don't get the fields before it. A field can't get a reference that the struct gives for the provider borrow either, from a field before it (ex: `config: &'a Config` after `#[provide] config: Config`) or from an attribute on the struct (ex: `#[provide(&Config, &CONFIG)]`, unlike `&'static Config`): it gets what the provider creating the struct gives.
 1. The fields after the sources, and their factory inputs, get a reference given with a lifetime of a provider or of a module (ex: from `#[provide] config: &'a Config`) for that lifetime. The types injected for them get it for the borrow of the provider only: they can't request it for longer (ex: `#[inject(|config: &'static Config| ...)]` on such a type, from a provider created with `'static`).

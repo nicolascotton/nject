@@ -369,9 +369,9 @@ where
     }
 }
 
-// What the intermediate provider gives to the fields of a struct after its sources, and their
-// dependencies (see `ProvideOr`): the listed modules and their exports, else the value injected
-// with `Q`.
+// What the intermediate provider gives to the fields of a struct created by its temporary provider,
+// and their dependencies (see `ProvideOr`): the listed modules and their exports, else the value
+// injected with `Q`.
 impl<'p, 'q, T: Injectable<'q, Q>, Q> ProvideOr<'p, 'q, T, Q, ForBorrow> for WithModules<()> {
     #[inline]
     fn provide_or(&'p self, injector: &'q Q) -> T {

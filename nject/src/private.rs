@@ -37,7 +37,7 @@ pub use nject_macro::{
     label = "a factory input is not provided by `{Self}`",
     note = "the input is the type returned by `{F}`, for the provider borrow",
     note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "a `__NjectPartial…` provider creates a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
+    note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
 )]
 pub trait ProvideInput<'prov, F: OfBorrow<&'prov ()>> {
     fn provide_input(&'prov self) -> F::Value;
@@ -74,7 +74,7 @@ impl<F: for<'b> OfBorrow<&'b ()>> NamesBorrow for F {
     message = "`{Self}` cannot provide a factory input: `{F}`",
     label = "a factory input is not provided by `{Self}`",
     note = "the input is the type returned by `{F}`, for the provider borrow",
-    note = "a `__NjectPartial…` provider creates a field after the sources of a struct: it gives the sources of the fields before it, then what the provider creating the struct gives"
+    note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
 )]
 pub trait ProvideInputOr<'prov, F: OfBorrow<&'prov ()>> {
     /// Provides the input.
