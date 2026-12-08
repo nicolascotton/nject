@@ -147,10 +147,14 @@ fn fields_after_a_source_should_iterate_the_provider_creating_the_struct_then_th
 }
 
 #[test]
-fn field_using_a_lifetime_of_the_struct_should_be_created_by_the_provider_creating_it() {
+fn fields_using_a_lifetime_of_the_struct_should_get_the_fields_before_them_then_the_provider_creating_it()
+ {
     // Given
     struct Dep(u8);
+    #[injectable]
+    struct Facade<'a>(&'a Dep);
     #[provider]
+    #[provide(&'prov ConnStr, &ConnStr("outer"))]
     struct Outer(#[provide] Dep);
     #[injectable]
     #[provider]
@@ -158,15 +162,30 @@ fn field_using_a_lifetime_of_the_struct_should_be_created_by_the_provider_creati
         #[provide]
         #[inject(ConnStr("inner"))]
         conn: ConnStr,
-        // Borrows the provider creating the struct, for the lifetime of the struct.
-        dep: &'a Dep,
+        // Its input using the struct's lifetime from `Outer`, the other from the field before.
+        #[inject(|conn: &ConnStr, dep: &'a Dep| (conn.0, dep.0))]
+        inputs: (&'static str, u8),
+        // A field can't borrow the fields before it: from `Outer`.
+        borrowed: &'a ConnStr,
+        // A type with lifetimes that no source gives: created by `Outer`.
+        facade: Facade<'a>,
         db: Db,
+        #[provide]
+        #[inject(|dep: &'a Dep| dep)]
+        dep: &'a Dep,
+        // Given by the field before, as written.
+        same: &'a Dep,
     }
     let outer = Outer(Dep(7));
     // When
     let app: App = outer.provide();
     // Then
-    assert_eq!((app.dep.0, app.db.0), (7, "inner"));
+    assert_eq!(app.inputs, ("inner", 7));
+    assert_eq!(
+        (app.borrowed.0, app.facade.0.0, app.db.0),
+        ("outer", 7, "inner")
+    );
+    assert!(core::ptr::eq(app.same, app.dep));
 }
 
 #[test]
@@ -970,6 +989,27 @@ fn values_given_by_attributes_on_the_struct_with_a_path_in_the_module_should_be_
     let app: App = Outer.provide();
     // Then
     assert_eq!(app.user.0, 10);
+}
+
+#[test]
+fn scope_field_with_a_lifetime_of_the_scope_after_another_should_be_created_by_its_provider() {
+    // Given
+    struct Base(u8);
+    #[injectable]
+    struct Counter(#[inject(3)] u8);
+    // Its type has lifetimes that no source gives: created by `Root`, which outlives the scope.
+    #[injectable]
+    struct ScopedDep<'a>(&'a Base, #[inject(|counter: &Counter| counter.0)] u8);
+    #[provider]
+    #[scope(#[provide] Counter)]
+    #[scope(ScopedDep<'scope>)]
+    struct Root(#[provide] Base, #[provide] Counter);
+    let root = Root(Base(5), Counter(9));
+    // When
+    let scope = root.scope();
+    // Then
+    let dep = scope.provide::<&ScopedDep>();
+    assert_eq!((dep.0.0, dep.1, scope.provide::<&Counter>().0), (5, 9, 3));
 }
 
 #[test]
