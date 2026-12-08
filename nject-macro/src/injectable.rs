@@ -1,10 +1,10 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, error, fresh_ident, input_param_bounds, provided_type,
+    DeriveInput, FactoryExpr, borrow_fn, error, fresh_ident, rename_lifetime, uses_params,
 };
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Expr, PatType, Token,
+    Expr, GenericParam, Ident, PatType, Token,
     parse::{Parse, ParseStream},
 };
 
@@ -64,24 +64,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let creation_output = match keys.is_empty() && !types.is_empty() {
         true => {
             let items = types.iter().zip(&attributes).map(|(_, a)| match a {
-                Some(attr) => {
-                    let inputs = attr
-                        .1
-                        .iter()
-                        .map(|x| quote! { let #x = provider.provide(); })
-                        .collect::<Vec<_>>();
-                    let output = &attr.0;
-                    if inputs.is_empty() {
-                        quote! { #output }
-                    } else {
-                        quote! {
-                            {
-                                #(#inputs)*
-                                #output
-                            }
-                        }
-                    }
-                }
+                Some(attr) => factory_body(&generic_params, &attr.1, &attr.0),
                 None => quote! { provider.provide() },
             });
             quote! { #ident(#(#items),*) }
@@ -89,52 +72,73 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         false => {
             let items = keys.iter().zip(&attributes).map(|(k, a)| match a {
                 Some(attr) => {
-                    let inputs = attr
-                        .1
-                        .iter()
-                        .map(|x| quote! { let #x = provider.provide(); })
-                        .collect::<Vec<_>>();
-                    let output = &attr.0;
-                    quote! {
-                        #k: {
-                            #(#inputs)*
-                            #output
-                        }
-                    }
+                    let body = factory_body(&generic_params, &attr.1, &attr.0);
+                    quote! { #k: #body }
                 }
                 None => quote! { #k: provider.provide() },
             });
             quote! { #ident { #(#items),* } }
         }
     };
-    let mut prov_types = Vec::<_>::with_capacity(types.len());
+    // The fields are provided as is, the factory inputs through `ProvideInput` (see `borrow_fn`).
+    let mut bounds = Vec::<_>::with_capacity(types.len());
     for (t, a) in types.iter().zip(&attributes) {
         if let Some(attr) = a {
-            for attr_type in attr.1.iter().map(|x| provided_type(&x.ty)) {
-                prov_types.push(attr_type);
+            for input in &attr.1 {
+                let input = borrow_fn(input.ty.to_token_stream());
+                bounds.push(quote! { ::nject::ProvideInput<'prov, #input> });
             }
         } else {
-            prov_types.push(quote! {#t});
+            bounds.push(quote! { ::nject::Provider<'prov, #t> });
         }
     }
-    prov_types.dedup_by(|a, b| a.to_string() == b.to_string());
-    let input_bounds = input_param_bounds(
-        &generic_params,
-        attributes
-            .iter()
-            .flatten()
-            .flat_map(|a| a.1.iter().map(|i| &*i.ty)),
-    );
+    bounds.dedup_by(|a, b| a.to_string() == b.to_string());
     Ok(quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                #input_bounds
-                #provider_param: #(::nject::Provider<'prov, #prov_types>)+*, #where_predicates
+                #provider_param: #(#bounds)+*, #where_predicates
         {
             #[inline]
             fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
                 #creation_output
+            }
+        }
+    })
+}
+
+/// The value of an injectable's factory (`provider` is the provider): its inputs, in order, then
+/// its body. An input using the generic params of the injectable is passed to a closure
+/// higher-ranked over the provider borrow (see `nject::with_input`): bound in the body, its type
+/// would need them to outlive `'prov`. So its value can't outlive the factory, unless its type
+/// names a lifetime of the injectable rather than the borrow (ex: `&'a Wrapper<T>`, not
+/// `&Wrapper<T>`).
+pub(crate) fn factory_body(
+    params: &[&GenericParam],
+    inputs: &[PatType],
+    body: &Expr,
+) -> TokenStream {
+    inputs.iter().rev().fold(quote! { #body }, |rest, input| {
+        let input_fn = borrow_fn(input.ty.to_token_stream());
+        if uses_params(params, &input.ty) {
+            let PatType { attrs, pat, ty, .. } = input;
+            let ty = rename_lifetime(ty.to_token_stream(), "prov", "_");
+            // Declared before the call: without an expected signature, which names the input
+            // through a projection, the closure takes its signature from its input's type, whose
+            // elided lifetime makes it higher-ranked.
+            let factory = Ident::new("__nject_factory", Span::mixed_site());
+            quote! {
+                {
+                    let #factory = |#(#attrs)* #pat: #ty| { #rest };
+                    ::nject::with_input::<_, #input_fn, _>(provider, #factory)
+                }
+            }
+        } else {
+            quote! {
+                {
+                    let #input = ::nject::ProvideInput::<'prov, #input_fn>::provide_input(provider);
+                    #rest
+                }
             }
         }
     })

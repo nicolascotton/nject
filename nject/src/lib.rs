@@ -150,10 +150,11 @@ pub trait RefInjectable<'prov, const N: usize, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider) -> Value;
 }
 
-impl<'prov, 'module, const N: usize, Value, Provider, Module>
-    RefInjectable<'prov, N, Value, Provider> for &'module Module
+// A module imported by reference (`#[import] &'a Module`). `&'prov self` implies that it outlives
+// the borrow: a bound stating it would require it to be `'static` in a bound for every borrow.
+impl<'prov, const N: usize, Value, Provider, Module> RefInjectable<'prov, N, Value, Provider>
+    for &Module
 where
-    'module: 'prov,
     Module: RefInjectable<'prov, N, Value, Provider>,
 {
     #[inline]
@@ -163,10 +164,9 @@ where
 }
 
 // A module imported by mutable reference (`#[import] &'a mut Module`) is only read.
-impl<'prov, 'module, const N: usize, Value, Provider, Module>
-    RefInjectable<'prov, N, Value, Provider> for &'module mut Module
+impl<'prov, const N: usize, Value, Provider, Module> RefInjectable<'prov, N, Value, Provider>
+    for &mut Module
 where
-    'module: 'prov,
     Module: RefInjectable<'prov, N, Value, Provider>,
 {
     #[inline]
@@ -183,10 +183,9 @@ pub trait RefIterable<'prov, const N: usize, Value, Provider> {
     fn inject(&'prov self, provider: &'prov Provider, index: usize) -> Value;
 }
 
-impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
-    for &'module Module
+impl<'prov, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
+    for &Module
 where
-    'module: 'prov,
     Module: RefIterable<'prov, N, Value, Provider>,
 {
     #[inline]
@@ -195,10 +194,9 @@ where
     }
 }
 
-impl<'prov, 'module, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
-    for &'module mut Module
+impl<'prov, const N: usize, Value, Provider, Module> RefIterable<'prov, N, Value, Provider>
+    for &mut Module
 where
-    'module: 'prov,
     Module: RefIterable<'prov, N, Value, Provider>,
 {
     #[inline]
@@ -265,7 +263,13 @@ pub trait ProvideAt<'prov, const N: usize, Value> {
 )]
 pub trait Iterable<'prov, T> {
     /// The iterator over the values. It is an [`Iter`] for providers.
-    type Iter: Iterator<Item = T>;
+    ///
+    /// It may borrow the provider: it is only required where the provider outlives `'prov`, so
+    /// generic code can bound a provider for every borrow (ex: `for<'p> P: Iterable<'p, &'p T>`)
+    /// without the provider being `'static`.
+    type Iter: Iterator<Item = T>
+    where
+        Self: 'prov;
 
     /// Iterates over the values of type `T`: the exports of the imported modules, in import
     /// order, then the `#[provide]`s, in the order they are written.
@@ -411,6 +415,10 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
 /// The `N`-th type exported on a module struct. The type is written in the module's scope,
 /// so providers can name it through the module type, whatever the path used to import it.
 ///
+/// Only an export borrowing generic params of the module for the provider borrow (ex: `&'prov T`)
+/// requires them to outlive `'prov`: a bound for every borrow (`for<'p>`, ex: in generic code)
+/// only satisfies it if they are `'static`.
+///
 /// `Provider` is the importing provider. It does not change the exported type, but makes the
 /// trait reference local to the provider's crate: without a local type, coherence cannot rely
 /// on impls from other crates and would consider the exports of imported modules as
@@ -477,16 +485,50 @@ impl<T> SameExport<T> for T {
 }
 
 /// For internal purposes only. Should not be used.
-/// The type of a factory input, in the bounds of the generated code. Written as the return type
-/// of a function taking `&'prov ()`, its elided lifetimes become `'prov`, even one hidden in a
-/// path (`fn(&'prov ()) -> Wrapper` gives `Wrapper<'prov>`), as bounds can't elide them.
+/// A type written as a function of the provider borrow `F` (`for<'b> fn(&'b ()) -> T`), at the
+/// borrow of `C` (`&'prov ()`). Unlike the type, the function is valid in bounds without the
+/// generic params it uses outliving the borrow: else a bound for every borrow (`for<'p>`, ex: in
+/// generic code) would require them to be `'static`. Written as the return type of a function, a
+/// factory input elides its lifetimes to the borrow, even one hidden in a path (`Wrapper` gives
+/// `Wrapper<'prov>`), while keeping higher-ranked ones (`&str` in `fn(&str)`).
 #[doc(hidden)]
-pub trait FactoryInput {
+pub trait OfBorrow<C> {
+    /// The type at the borrow of `C`.
     type Value;
 }
 
-impl<A, R> FactoryInput for fn(A) -> R {
-    type Value = R;
+impl<'prov, F: FnOnce(&'prov ()) -> V, V> OfBorrow<&'prov ()> for F {
+    type Value = V;
+}
+
+/// For internal purposes only. Should not be used.
+/// Provides a factory input, for the bounds of generated factories. `F` is the type of the input
+/// as a function of the provider borrow (see [`OfBorrow`]).
+#[doc(hidden)]
+pub trait ProvideInput<'prov, F: OfBorrow<&'prov ()>> {
+    fn provide_input(&'prov self) -> F::Value;
+}
+
+impl<'prov, P: Provider<'prov, F::Value>, F: OfBorrow<&'prov ()>> ProvideInput<'prov, F> for P {
+    #[inline(always)]
+    fn provide_input(&'prov self) -> F::Value {
+        self.provide()
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// Calls the factory of an injectable with one of its inputs, for an input using the generic params
+/// of the injectable. The factory is higher-ranked over the provider borrow: there, the input's
+/// type (ex: `&'b Wrapper<T>`) needs no bound for them to outlive `'prov`, so the injectable can be
+/// bound for every provider borrow (`for<'p>`, ex: in generic code) without being `'static`. Unlike
+/// a provider's or a module's factory, an injectable's has no `&'prov self` implying it.
+#[doc(hidden)]
+#[inline(always)]
+pub fn with_input<'prov, P: ProvideInput<'prov, F>, F: for<'b> OfBorrow<&'b ()>, R>(
+    provider: &'prov P,
+    factory: impl for<'b> FnOnce(<F as OfBorrow<&'b ()>>::Value) -> R,
+) -> R {
+    factory(provider.provide_input())
 }
 
 /// For internal purposes only. Should not be used.

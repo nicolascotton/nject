@@ -1,0 +1,23 @@
+error[E0597]: `config` does not live long enough
+  --> tests/ui/reference_with_a_provider_lifetime_in_a_bound_for_every_borrow.rs:23:38
+   |
+22 |     let config = Config(5432);
+   |         ------ binding `config` declared here
+23 |     let _ = port(&Provider { config: &config });
+   |             -------------------------^^^^^^^---
+   |             |                        |
+   |             |                        borrowed value does not live long enough
+   |             argument requires that `config` is borrowed for `'static`
+24 | }
+   | - `config` dropped here while still borrowed
+   |
+note: due to a current limitation of the type system, this implies a `'static` lifetime
+  --> tests/ui/reference_with_a_provider_lifetime_in_a_bound_for_every_borrow.rs:15:5
+   |
+15 |     for<'p> P: nject::Provider<'p, &'p Config>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: requirement that the value outlives `'static` introduced here
+  --> tests/ui/reference_with_a_provider_lifetime_in_a_bound_for_every_borrow.rs:15:16
+   |
+15 |     for<'p> P: nject::Provider<'p, &'p Config>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

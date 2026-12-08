@@ -1,7 +1,7 @@
 pub mod collection;
 pub mod error;
 pub mod type_key;
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Group, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::ops::Deref;
 use syn::Token;
@@ -166,24 +166,75 @@ pub fn fresh_ident(mut name: Ident, tokens: &TokenStream) -> Ident {
     name
 }
 
-/// The type of a factory input (ex: `|config: &Config| ...`), for the bound requiring the provider
-/// to provide it: a bound can't elide lifetimes. Written as the return type of a function taking
-/// `&'prov ()`, its elided lifetimes become `'prov` (`&Config`, `Wrapper<'_>`, and `Wrapper` for
-/// `Wrapper<'a>`), while higher-ranked ones are kept (`&str` in `fn(&str)`).
-pub fn provided_type(ty: &Type) -> TokenStream {
-    // Errors about the bound point at the input type.
-    quote_spanned! {ty.span()=> <fn(&'prov ()) -> #ty as ::nject::FactoryInput>::Value }
+/// A type as a function of the provider borrow, for bounds (see `nject::OfBorrow`):
+/// `for<'nject_prov> fn(&'nject_prov ()) -> Type`, with `'prov` renamed. Unlike the type, the
+/// function is valid in bounds without the generic params it uses outliving `'prov`: else a bound
+/// for every provider borrow (`for<'p>`, ex: in generic code) would require them to be `'static`.
+///
+/// For a factory input (ex: `|config: &Config| ...`), Rust's function return lifetime elision ties
+/// omissions to the borrow (`&Config`, `Wrapper<'_>`, and `Wrapper` for `Wrapper<'a>`), while
+/// higher-ranked ones are kept (`&str` in `fn(&str)`).
+pub fn borrow_fn(ty: TokenStream) -> TokenStream {
+    // Errors about the bound point at the type.
+    let span = ty.span();
+    let ty = rename_lifetime(ty, "prov", BORROW_FN_LIFETIME);
+    let lifetime = Lifetime::new(&format!("'{BORROW_FN_LIFETIME}"), span);
+    quote_spanned! {span=> for<#lifetime> fn(&#lifetime ()) -> #ty }
 }
 
-/// The bounds making the [`provided_type`]s of factory inputs valid in a `where` clause: the
-/// generic params of the struct that the inputs use (`Self` uses them all) outlive `'prov`. Ex:
-/// `|wrapper: &Wrapper<T>|` gives `&'prov Wrapper<T>`, a type requiring `T: 'prov`, which a
-/// function signature implies but a `where` clause doesn't. A provider or a module is borrowed for
-/// `'prov`, so its params always outlive it.
-pub fn input_param_bounds<'a>(
-    params: &[&GenericParam],
-    inputs: impl IntoIterator<Item = &'a Type>,
-) -> TokenStream {
+/// The type at the provider borrow of a type written as a function of the borrow (see
+/// [`borrow_fn`]).
+pub fn at_borrow(borrow_fn: TokenStream) -> TokenStream {
+    quote_spanned! {borrow_fn.span()=> <#borrow_fn as ::nject::OfBorrow<&'prov ()>>::Value }
+}
+
+/// The lifetime of the provider borrow in [`borrow_fn`]: it can't be `'prov`, declared by the
+/// impls.
+const BORROW_FN_LIFETIME: &str = "nject_prov";
+
+/// Renames the lifetime `'from` to `'to` in tokens, including in groups.
+pub fn rename_lifetime(tokens: TokenStream, from: &str, to: &str) -> TokenStream {
+    let mut output = TokenStream::new();
+    let mut after_apostrophe = false;
+    for token in tokens {
+        let renamed = match token {
+            TokenTree::Ident(i) if after_apostrophe && i == from => {
+                TokenTree::Ident(Ident::new(to, i.span()))
+            }
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), rename_lifetime(g.stream(), from, to));
+                group.set_span(g.span());
+                TokenTree::Group(group)
+            }
+            other => other,
+        };
+        after_apostrophe = matches!(&renamed, TokenTree::Punct(p) if p.as_char() == '\'');
+        output.extend([renamed]);
+    }
+    output
+}
+
+/// Whether a type uses generic params of the struct (`Self` uses them all), type or lifetime.
+pub fn uses_params(params: &[&GenericParam], ty: &Type) -> bool {
+    !used_params(params, ty).is_empty()
+}
+
+/// Whether tokens name the lifetime `'name`, including in groups.
+pub fn names_lifetime(tokens: TokenStream, name: &str) -> bool {
+    let mut after_apostrophe = false;
+    tokens.into_iter().any(|token| {
+        let names = match &token {
+            TokenTree::Ident(i) => after_apostrophe && i == name,
+            TokenTree::Group(g) => names_lifetime(g.stream(), name),
+            _ => false,
+        };
+        after_apostrophe = matches!(&token, TokenTree::Punct(p) if p.as_char() == '\'');
+        names
+    })
+}
+
+/// The generic params of the struct, type or lifetime, that a type uses (`Self` uses them all).
+pub fn used_params<'a>(params: &[&'a GenericParam], ty: &Type) -> Vec<&'a GenericParam> {
     #[derive(Default)]
     struct Uses {
         names: Vec<Ident>,
@@ -221,19 +272,16 @@ pub fn input_param_bounds<'a>(
         }
     }
     let mut uses = Uses::default();
-    for ty in inputs {
-        uses.visit_type(ty);
-    }
-    let bounds = params.iter().filter_map(|p| match p {
-        GenericParam::Lifetime(l) if uses.all || uses.names.contains(&l.lifetime.ident) => {
-            Some(l.lifetime.to_token_stream())
-        }
-        GenericParam::Type(t) if uses.all || uses.names.contains(&t.ident) => {
-            Some(t.ident.to_token_stream())
-        }
-        _ => None,
-    });
-    quote! { #(#bounds: 'prov,)* }
+    uses.visit_type(ty);
+    params
+        .iter()
+        .copied()
+        .filter(|p| match p {
+            GenericParam::Lifetime(l) => uses.all || uses.names.contains(&l.lifetime.ident),
+            GenericParam::Type(t) => uses.all || uses.names.contains(&t.ident),
+            GenericParam::Const(_) => false,
+        })
+        .collect()
 }
 
 /// The type of an export or a `#[provide]`, with its elided lifetimes (`&T`, `'_`) borrowing the

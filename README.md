@@ -187,6 +187,7 @@ fn main() {
 ```
 #### Limitations
 1. A field whose type is a generic parameter can't be provided as is (`#[provide] T`): the generated implementation for `&T` overlaps with the one for injectable types, because a downstream crate could implement `Injectable` for a reference to its own type. Provide it as a trait object instead (ex: `#[provide(dyn Greeter)] &'a T` above).
+1. A reference given with a lifetime of the provider or of a module (ex: `#[provide(&'a Config, self.config)]`) can be requested for as long as that lifetime, even beyond the provider borrow (ex: `fn config<'a>(provider: &Provider<'a>) -> &'a Config`). So it can't be requested through a bound for every provider borrow (ex: `for<'p> P: nject::Provider<'p, &'p Config>`), unless that lifetime is `'static`. Given with the borrow (`&'prov Config`, or `&Config`), it can't outlive the borrow, but can be requested through such bounds. The same goes, unless the module's generic arguments are `'static`, for an export borrowing the generic parameters of its module for the borrow (ex: `#[export(&'prov T, &self.0)]`), and for the field exports of a generic module.
 ### Easily inject non-injectable dependencies
 ```rust
 use nject::{inject, injectable, provider};

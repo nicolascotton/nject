@@ -24,6 +24,7 @@ note: required for `ModulesListedBeforePoolModule` to implement `nject::Provider
    |
 26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type parameter would need to implement `nject::Provider<'_, u16>`
+   = note: required for `ModulesListedBeforePoolModule` to implement `nject::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> u16>`
 note: required for `PoolModule` to implement `Injectable<'_, ModulesListedBeforePoolModule>`
   --> tests/ui/init_modules_in_wrong_order.rs:12:1
    |
