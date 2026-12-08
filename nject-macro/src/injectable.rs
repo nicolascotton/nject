@@ -1,8 +1,8 @@
 use crate::core::{
-    DeriveInput, Factory, FieldFactoryExpr, borrow_fn, error, fresh_ident, rename_lifetime,
-    uses_params, with_lint_attrs,
+    DeriveInput, Factory, FieldFactoryExpr, TypedFactory, borrow_fn, error, fresh_ident,
+    rename_lifetime, uses_params, with_lint_attrs,
 };
-use crate::partial::{PartialInput, SourceField, gen_partial};
+use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_self};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
@@ -45,6 +45,13 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     // The fields after a source get its sources (see `crate::partial`), unless their type or factory
     // inputs use a lifetime of the struct: they borrow the provider creating it, for that lifetime.
     let sources = source_fields(&fields);
+    // The fields after a source also get the struct's own `#[provide]`s and `#[export]`s not
+    // using `self`.
+    let struct_values = struct_values(input);
+    let struct_values = struct_values
+        .iter()
+        .filter(|v| !struct_value_uses_self(v))
+        .collect::<Vec<_>>();
     let lifetime_params = generic_params
         .iter()
         .filter(|p| matches!(p, GenericParam::Lifetime(_)))
@@ -74,6 +81,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
             generic_keys: &generic_keys,
             where_predicates: &where_predicates,
             sources: &sources,
+            struct_values: &struct_values,
         })
     });
 
@@ -109,11 +117,13 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                 // The field itself is given at the borrow of the provider creating the struct (see
                 // `nject::__private::ForField`), its factory inputs for every borrow of the
                 // temporary provider.
-                layered_bounds.extend(required.into_iter().map(|(t, ty)| match attr {
+                layered_bounds.extend(required.into_iter().map(|(_, ty)| match attr {
                     None => quote! {
                         for<#borrow> #partial_ty: ::nject::__private::ProvideOr<#borrow, #borrow, #ty, #partial_ty, ::nject::__private::ForField>,
                     },
-                    Some(_) => quote! { for<#borrow> #partial_ty: #t<#borrow, #ty>, },
+                    Some(_) => quote! {
+                        for<#borrow> #partial_ty: ::nject::__private::ProvideInputOr<#borrow, #ty>,
+                    },
                 }));
             }
             _ => bounds.extend(
@@ -208,6 +218,28 @@ fn construct(
     }
 }
 
+/// The `#[provide]`s of a provider and the `#[export]`s of a module, on the struct: packed in a
+/// bundle by `#[provider]` and `#[module]`, or on the struct (ex: through `cfg_attr`). They are
+/// validated by `#[provider]` and `#[module]`: an invalid one is skipped, rather than reported
+/// twice.
+fn struct_values(input: &DeriveInput) -> Vec<TypedFactory> {
+    let attrs = input.attrs.iter().flat_map(|a| {
+        let bundled = ["__nject_sources", "__nject_exports"]
+            .iter()
+            .any(|bundle| a.path().is_ident(bundle));
+        match bundled {
+            true => a
+                .parse_args_with(syn::Attribute::parse_outer)
+                .unwrap_or_default(),
+            false => vec![a.clone()],
+        }
+    });
+    attrs
+        .filter(|a| a.path().is_ident("provide") || a.path().is_ident("export"))
+        .filter_map(|a| a.parse_args::<TypedFactory>().ok())
+        .collect()
+}
+
 /// The fields giving sources: a provider's `#[import]` and `#[provide]` fields, and a module's
 /// `#[export]` fields. Their attributes are validated by `#[provider]` and `#[module]`: an invalid
 /// one is skipped, rather than reported twice.
@@ -262,18 +294,26 @@ pub(crate) fn factory_body(
             let PatType { attrs, pat, ty, .. } = input;
             if uses_params(params, &input.ty) {
                 let ty = rename_lifetime(ty.to_token_stream(), "prov", "_");
+                let with_input = match temporary {
+                    true => quote! { with_input_or },
+                    false => quote! { with_input },
+                };
                 quote! {
-                    ::nject::__private::with_input::<_, #input_fn, _>(provider, |#(#attrs)* #pat: #ty| { #rest })
+                    ::nject::__private::#with_input::<_, #input_fn, _>(provider, |#(#attrs)* #pat: #ty| { #rest })
                 }
             } else {
                 let ty = match temporary {
                     true => rename_lifetime(ty.to_token_stream(), "prov", "_"),
                     false => ty.to_token_stream(),
                 };
+                let provide_input = match temporary {
+                    true => quote! { ProvideInputOr::<#lifetime, #input_fn>::provide_input_or },
+                    false => quote! { ProvideInput::<#lifetime, #input_fn>::provide_input },
+                };
                 quote! {
                     {
                         #(#attrs)*
-                        let #pat: #ty = ::nject::__private::ProvideInput::<#lifetime, #input_fn>::provide_input(provider);
+                        let #pat: #ty = ::nject::__private::#provide_input(provider);
                         #rest
                     }
                 }

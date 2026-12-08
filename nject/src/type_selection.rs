@@ -10,6 +10,7 @@
 //! The traits are hidden from the docs so that their impls on user types are too.
 
 use crate::__private::{AsModule, RefInjectable};
+use crate::partial::{HasLifetimes, InjectField};
 use crate::short::ProvideAtBorrow;
 use crate::{Injectable, Provider};
 use core::marker::{PhantomData, gca};
@@ -460,11 +461,12 @@ impl<T, C, E: ExportTree<T, C>> SelectOr<T, C> for E {
 pub struct ForBorrow;
 
 /// What the temporary provider creating a field of a struct asks for (see `ProvideOr`): the field
-/// itself. Its type can't name the borrow of the temporary provider, unlike its dependencies: so it
-/// gets the sources of the temporary provider as written (see `AsWritten`), else what the provider
-/// creating the struct gives, at that provider's borrow, rather than for every borrow of the
-/// temporary provider. A generic arg of the struct keeps the lifetimes it names (ex: `T = &'a
-/// Config`).
+/// itself, or a factory input not naming the provider borrow. Its type can't name the borrow of the
+/// temporary provider, unlike its dependencies: so it gets the sources of the temporary provider as
+/// written (see `AsWritten`), else what the provider creating the struct gives, at that provider's
+/// borrow, rather than for every borrow of the temporary provider. A generic arg of the struct
+/// keeps the lifetimes it names (ex: `T = &'a Config`). A type that no source gives is injected
+/// with the temporary provider, unless it has lifetimes (see `InjectField`).
 pub struct ForField;
 
 /// Provides `T` from the sources of a provider at the borrow `'prov`, else the value injected with
@@ -472,7 +474,8 @@ pub struct ForField;
 ///
 /// The temporary provider creating the fields of a struct after its sources asks the provider
 /// creating the struct this way: a type that no source gives is injected with the temporary
-/// provider, so that its dependencies get the sources of the fields created before.
+/// provider, so that its dependencies get the sources of the fields created before. For a field, a
+/// type with lifetimes is injected with the provider creating the struct (see `InjectField`).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot provide `{T}`",
@@ -512,8 +515,9 @@ pub trait SourceOr<'prov, 'inj, T, Key, Q, M> {
 /// What a provider `O` gives to the temporary provider of a struct it creates (`Self`, see
 /// `ProvideOr`), for the key of its source of `T` (see `SelectOr`): its source, with `ProvideAt`,
 /// or with `ProvideAtBorrow` to a dependency (see `crate::short`), else the value injected with the
-/// temporary provider. A trait of the temporary provider rather than of `O`: when a dependency is
-/// missing, rustc reports it with this message, rather than the one of the provider's request.
+/// temporary provider, or with `O` for a field whose type has lifetimes (see `InjectField`). A
+/// trait of the temporary provider rather than of `O`: when a dependency is missing, rustc reports
+/// it with this message, rather than the one of the provider's request.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{T}` cannot be provided by `{O}`",
@@ -553,12 +557,22 @@ impl<'prov, 'inj, T, O: ProvideAt<'prov, T, At<N>>, Q, const N: usize>
     }
 }
 
-impl<'prov, 'inj, T: Injectable<'inj, Q>, O, Q, K, B, M>
-    ProvideTo<'prov, 'inj, T, O, (Bool<false>, K, B), M> for Q
+impl<'prov, 'inj, T: Injectable<'inj, Q>, O, Q, K, B>
+    ProvideTo<'prov, 'inj, T, O, (Bool<false>, K, B), ForBorrow> for Q
 {
     #[inline(always)]
     fn provide_to(&'inj self, _: &'prov O) -> T {
         T::inject(self)
+    }
+}
+
+impl<'prov, 'inj, T, O, Q, K, B> ProvideTo<'prov, 'inj, T, O, (Bool<false>, K, B), ForField> for Q
+where
+    T: HasLifetimes + InjectField<'prov, 'inj, O, Q, <T as HasLifetimes>::Found>,
+{
+    #[inline(always)]
+    fn provide_to(&'inj self, provider: &'prov O) -> T {
+        T::inject_field(provider, self)
     }
 }
 

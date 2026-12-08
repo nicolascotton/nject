@@ -5,10 +5,10 @@
 //! so one type serves every field.
 
 use crate::core::{
-    FieldFactoryExpr, borrow_fn, fresh_ident, is_long_ref, shorten_shared_ref,
-    shorten_shared_ref_to_borrow,
+    FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, fresh_ident, is_long_ref,
+    shorten_shared_ref, shorten_shared_ref_to_borrow,
 };
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Field, GenericParam, Ident, Lifetime, Type, Visibility};
 
@@ -24,13 +24,28 @@ pub(crate) struct SourceField<'a> {
 }
 
 /// Whether tokens use `self` or `Self`: in the temporary provider, they would be the temporary
-/// provider rather than the struct, which is only complete once all its fields are created.
+/// provider rather than the struct, which is only complete once all its fields are created. A path
+/// in the module (`self::item`) doesn't use the struct.
 fn uses_self(tokens: TokenStream) -> bool {
-    tokens.into_iter().any(|tt| match tt {
-        proc_macro2::TokenTree::Ident(i) => i == "self" || i == "Self",
-        proc_macro2::TokenTree::Group(g) => uses_self(g.stream()),
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    let is_colon =
+        |i: usize| matches!(tokens.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':');
+    tokens.iter().enumerate().any(|(i, tt)| match tt {
+        TokenTree::Ident(ident) if ident == "self" => !(is_colon(i + 1) && is_colon(i + 2)),
+        TokenTree::Ident(ident) => ident == "Self",
+        TokenTree::Group(g) => uses_self(g.stream()),
         _ => false,
     })
+}
+
+/// Whether a struct's own `#[provide]` or `#[export]` uses `self` or `Self`: it is only given once
+/// the struct is complete.
+pub(crate) fn struct_value_uses_self(value: &TypedFactory) -> bool {
+    let inputs = &value.factory.inputs;
+    let body = &value.factory.body;
+    uses_self(quote! { #(#inputs)* })
+        || uses_self(value.ty.to_token_stream())
+        || uses_self(quote! { #body })
 }
 
 impl FieldFactoryExpr {
@@ -52,6 +67,9 @@ pub(crate) struct PartialInput<'a> {
     pub generic_keys: &'a [TokenStream],
     pub where_predicates: &'a TokenStream,
     pub sources: &'a [SourceField<'a>],
+    /// The struct's own `#[provide]`s and `#[export]`s not using `self` (see
+    /// `struct_value_uses_self`): given to all the fields it creates.
+    pub struct_values: &'a [&'a TypedFactory],
 }
 
 /// The generated temporary provider of a struct.
@@ -161,11 +179,17 @@ pub(crate) fn gen_partial(
         generic_keys,
         where_predicates,
         sources,
+        struct_values,
     }: PartialInput<'_>,
 ) -> Partial {
     let ident = format_ident!("__NjectPartial{}", owner);
     let slots_ident = format_ident!("__NjectSlots{}", owner);
-    let names = quote! { #owner #(#generic_params)* #where_predicates #(#sources)* };
+    // The struct's values with their inputs and bodies, which the impls declaring these names hold.
+    let struct_values_tokens = struct_values.iter().map(|v| {
+        let (ty, inputs, body) = (&v.ty, &v.factory.inputs, &v.factory.body);
+        quote! { #ty #(#inputs)* #body }
+    });
+    let names = quote! { #owner #(#generic_params)* #where_predicates #(#sources)* #(#struct_values_tokens)* };
     let outer = fresh_ident(format_ident!("NjectOuter"), &names);
     let requested = fresh_ident(format_ident!("Njecty"), &names);
     let injector = fresh_ident(format_ident!("NjectInjector"), &names);
@@ -221,7 +245,8 @@ pub(crate) fn gen_partial(
     let owner_ty = quote! { #owner<#(#generic_keys),*> };
     let slots_ty = quote! { #slots_ident<#borrow, #(#generic_keys),*> };
 
-    // The sources, numbered from 1: the imports' modules, then the values, as in a provider.
+    // The sources, numbered from 1: the imports' modules, then the values, as in a provider: the
+    // struct's own, then its fields'.
     let modules = sources
         .iter()
         .zip(&slots)
@@ -290,14 +315,40 @@ pub(crate) fn gen_partial(
             }
         }
     });
-    let value_types = values
+    // The struct's own values, from the temporary provider: their factory inputs too.
+    let struct_value_types = struct_values
         .iter()
-        .map(|(s, slot, expr)| expr.field_value(s.field, quote! { (*self.slots.#slot.unwrap()) }))
+        .map(|value| {
+            let ty = elide_to_prov(&value.ty).to_token_stream();
+            let inputs = &value.factory.inputs;
+            let input_fns = inputs
+                .iter()
+                .map(|i| borrow_fn(i.ty.to_token_stream()))
+                .collect::<Vec<_>>();
+            let body = &value.factory.body;
+            let body = quote! {
+                #(let #inputs = ::nject::__private::ProvideInputOr::<'prov, #input_fns>::provide_input_or(self);)*
+                #body
+            };
+            (ty, body, input_fns)
+        })
+        .collect::<Vec<_>>();
+    let value_types = struct_value_types
+        .iter()
+        .map(|(ty, body, inputs)| (ty.clone(), body.clone(), inputs.clone()))
+        .chain(values.iter().map(|(s, slot, expr)| {
+            let (ty, body) = expr.field_value(s.field, quote! { (*self.slots.#slot.unwrap()) });
+            (ty, body, Vec::new())
+        }))
+        .collect::<Vec<_>>();
+    // The index of the first field each value is given to (see `nject::__private::Values`).
+    let visible_from = std::iter::repeat_n(0, struct_values.len())
+        .chain(values.iter().map(|(s, _, _)| s.index + 1))
         .collect::<Vec<_>>();
     let value_impls = value_types
         .iter()
         .enumerate()
-        .map(|(n, (ty, body))| {
+        .map(|(n, (ty, body, inputs))| {
             let number = number(modules.len() + n);
             // A long reference (ex: with a lifetime of the struct) is only given to the
             // dependencies for the borrow of the temporary provider, which `&'prov self` implies it
@@ -320,7 +371,7 @@ pub(crate) fn gen_partial(
                 quote! {
                     #[doc(hidden)]
                     impl<'prov, #output_param #params> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                        where #outlives #where_predicates
+                        where #outlives #where_predicates #(Self: ::nject::__private::ProvideInputOr<'prov, #inputs>,)*
                     {
                         #[inline]
                         fn provide_at(&'prov self) -> #output_ty {
@@ -332,7 +383,7 @@ pub(crate) fn gen_partial(
             quote! {
                 #[doc(hidden)]
                 impl<'prov, #output_param #params> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                    where #outlives #where_predicates
+                    where #outlives #where_predicates #(Self: ::nject::__private::ProvideInputOr<'prov, #inputs>,)*
                 {
                     #[inline]
                     fn provide_at_borrow(&'prov self) -> #output_ty {
@@ -357,33 +408,36 @@ pub(crate) fn gen_partial(
             })
             .collect::<Vec<_>>(),
     );
+    let leaf = |n: usize| {
+        let (number, ty) = (
+            number(modules.len() + n),
+            borrow_fn(value_types[n].0.clone()),
+        );
+        quote! { ::nject::__private::ShortLeaf<#ty, #number> }
+    };
+    // The struct's own values are given to all the fields it creates.
+    let struct_values_tree =
+        crate::module::export_tree(&(0..struct_values.len()).map(leaf).collect::<Vec<_>>());
     let values_tree = fields_tree(
         &values
             .iter()
-            .zip(&value_types)
             .enumerate()
-            .map(|(n, ((s, _, _), (ty, _)))| {
-                let (number, ty) = (number(modules.len() + n), borrow_fn(ty.clone()));
-                (
-                    s.index,
-                    quote! { ::nject::__private::ShortLeaf<#ty, #number> },
-                )
-            })
+            .map(|(n, (s, _, _))| (s.index, leaf(struct_values.len() + n)))
             .collect::<Vec<_>>(),
     );
     // Iterated in the order of the sources: the modules' exports, then the values.
-    let tree = quote! { ::nject::__private::Node<#modules_tree, #values_tree> };
+    let tree = quote! { ::nject::__private::Node<#modules_tree, ::nject::__private::Node<#struct_values_tree, #values_tree>> };
     // Selected from the values in a single const (see `nject::__private::Values`), else from the
     // modules' tree.
-    let values_list = values
+    let values_list = value_types
         .iter()
-        .zip(&value_types)
+        .zip(&visible_from)
         .enumerate()
-        .map(|(n, ((s, _, _), (ty, _)))| {
+        .map(|(n, ((ty, _, _), visible_from))| {
             let long = syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t));
             let (number, ty) = (number(modules.len() + n), borrow_fn(ty.clone()));
-            let field = proc_macro2::Literal::usize_unsuffixed(s.index);
-            quote! { (::nject::__private::value_id::<#ty, &'prov ()>(), #field, #number, #long) }
+            let visible_from = proc_macro2::Literal::usize_unsuffixed(*visible_from);
+            quote! { (::nject::__private::value_id::<#ty, &'prov ()>(), #visible_from, #number, #long) }
         })
         .collect::<Vec<_>>();
     let at_k = quote! { ::nject::__private::At<#k> };
@@ -414,7 +468,7 @@ pub(crate) fn gen_partial(
     let as_written = !modules.is_empty()
         || value_types
             .iter()
-            .any(|(ty, _)| syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t)));
+            .any(|(ty, _, _)| syn::parse2::<Type>(ty.clone()).is_ok_and(|t| is_long_ref(&t)));
     let found_impls = match as_written {
         false => {
             let found = found(&quote! { #mode });

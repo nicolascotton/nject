@@ -1311,6 +1311,8 @@ fn gen_scope_output(
             generic_keys: &scope_generic_keys,
             where_predicates,
             sources: &sources,
+            // The provider's own `#[provide]`s are its sources, which the scope's fields get.
+            struct_values: &[],
         }));
         let borrow = Lifetime::new(&format!("'{}", fresh_ident(format_ident!("nject_l"), &quote! { #scope_type #where_predicates })), Span::call_site());
         let local = |i: usize| Ident::new(&format!("__nject_field_{i}"), Span::mixed_site());

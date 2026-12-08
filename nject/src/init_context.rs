@@ -3,6 +3,7 @@
 //! capture the caller's type or const parameters.
 
 use crate::__private::AsModule;
+use crate::partial::{HasLifetimes, InjectField};
 use crate::short::{IterateModuleShort, ModuleProvideShort};
 use crate::type_selection::{
     At, Bool, ExportTree, ForBorrow, ForField, IterateAll, IterateModule, IterateSources,
@@ -371,10 +372,20 @@ where
 // What the intermediate provider gives to the fields of a struct after its sources, and their
 // dependencies (see `ProvideOr`): the listed modules and their exports, else the value injected
 // with `Q`.
-impl<'p, 'q, T: Injectable<'q, Q>, Q, M> ProvideOr<'p, 'q, T, Q, M> for WithModules<()> {
+impl<'p, 'q, T: Injectable<'q, Q>, Q> ProvideOr<'p, 'q, T, Q, ForBorrow> for WithModules<()> {
     #[inline]
     fn provide_or(&'p self, injector: &'q Q) -> T {
         T::inject(injector)
+    }
+}
+
+impl<'p, 'q, T, Q> ProvideOr<'p, 'q, T, Q, ForField> for WithModules<()>
+where
+    T: HasLifetimes + InjectField<'p, 'q, Self, Q, <T as HasLifetimes>::Found>,
+{
+    #[inline]
+    fn provide_or(&'p self, injector: &'q Q) -> T {
+        T::inject_field(self, injector)
     }
 }
 
@@ -392,10 +403,21 @@ pub trait InitOr<'p, 'q, T, Key, Q, M> {
     fn value_or(&'p self, injector: &'q Q) -> T;
 }
 
-impl<'p, 'q, T: Injectable<'q, Q>, S, Q, M> InitOr<'p, 'q, T, At<0>, Q, M> for WithModules<S> {
+impl<'p, 'q, T: Injectable<'q, Q>, S, Q> InitOr<'p, 'q, T, At<0>, Q, ForBorrow> for WithModules<S> {
     #[inline]
     fn value_or(&'p self, injector: &'q Q) -> T {
         T::inject(injector)
+    }
+}
+
+// Injected by the intermediate provider if it has a lifetime (see `InjectField`).
+impl<'p, 'q, T, S, Q> InitOr<'p, 'q, T, At<0>, Q, ForField> for WithModules<S>
+where
+    T: HasLifetimes + InjectField<'p, 'q, Self, Q, <T as HasLifetimes>::Found>,
+{
+    #[inline]
+    fn value_or(&'p self, injector: &'q Q) -> T {
+        T::inject_field(self, injector)
     }
 }
 
