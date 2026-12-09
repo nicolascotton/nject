@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, error, fresh_ident,
-    input_request, is_long_ref, member, request_bound, request_value, shorten_shared_ref,
+    DeriveInput, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, elide_to_prov, error,
+    fresh_ident, input_request, is_long_ref, member, request_value, shorten_shared_ref,
     shorten_shared_ref_to_borrow, with_lint_attrs,
 };
 use proc_macro2::TokenStream as TokenStream2;
@@ -100,7 +100,9 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let value = &export.factory.body;
             let own = borrow_fn(ty.to_token_stream());
             let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
-            let (bounds, values): (Vec<_>, Vec<_>) = inputs
+            let mut bounds = RequestBounds::new(&tokens);
+            let (mut export_bounds, mut export_params) = (Vec::new(), Vec::new());
+            let values = inputs
                 .iter()
                 .map(|input| {
                     let request = input_request(input.ty.to_token_stream());
@@ -108,41 +110,56 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         ::nject::__private::Previous<#request, #own, ::nject::__private::InModule<#module_ty>>
                     };
                     if i == 0 {
-                        return (
-                            request_bound(&provider_ty, &request, &quote! { 'prov }),
-                            request_value(&request, &quote! { provider }, &provider_ty),
-                        );
+                        bounds.add(&provider_ty, &request, &quote! { 'prov });
+                        return request_value(&request, &quote! { provider }, &provider_ty);
                     }
-                    let key_of = quote! { ::nject::__private::ExportKey<#request, &'prov (), #own, #index> };
-                    let key = quote! { <#tree as #key_of>::K };
+                    // The key and the request made to the provider are params bound to their
+                    // projections, like the keys of requests (see `RequestBounds`).
+                    let n = export_params.len();
+                    let key = fresh_ident(format_ident!("NjectExportKey{n}"), &tokens);
+                    let requested = fresh_ident(format_ident!("NjectExportRequest{n}"), &tokens);
+                    export_params.push(quote! { #key, #requested, });
                     let input = quote! { ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request> };
-                    let requested = quote! { <#key as #input>::Request };
-                    let bound = request_bound(&provider_ty, &requested, &quote! { 'prov });
+                    let requested = requested.to_token_stream();
+                    bounds.add(&provider_ty, &requested, &quote! { 'prov });
+                    export_bounds.push(quote! {
+                        #tree: ::nject::__private::ExportKey<#request, &'prov (), #own, #index, K = #key>,
+                        #key: ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request, Request = #requested>,
+                        #requested: ::nject::__private::Request<&'prov ()>,
+                    });
                     let value = request_value(&requested, &quote! { provider }, &provider_ty);
-                    (
-                        quote! { #tree: #key_of, #key: #input, #bound },
-                        quote! { <#key as #input>::value(self, provider, #value) },
-                    )
+                    quote! { <#key as #input>::value(self, provider, #value) }
                 })
-                .unzip();
+                .collect::<Vec<_>>();
+            let predicates = bounds.predicates();
             Export {
                 ty: ty.clone(),
                 body: quote! {
                     #(let #inputs = #values;)*
                     #value
                 },
-                inputs: bounds,
+                keys: {
+                    let keys = bounds.params();
+                    quote! { #(#export_params)* #keys }
+                },
+                inputs: quote! { #(#export_bounds)* #predicates },
             }
         })
         .collect::<Vec<_>>();
     exports.extend(field_exports.into_iter().map(|(ty, body)| Export {
         ty,
-        inputs: Vec::new(),
+        keys: TokenStream2::new(),
+        inputs: TokenStream2::new(),
         body,
     }));
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
-        let Export { ty, inputs, body } = export;
+        let Export {
+            ty,
+            keys,
+            inputs,
+            body,
+        } = export;
         let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
         // A shared reference may be shortened to the caller's lifetime. Keep the written
         // type on the value: in particular an export declared `'static` must really be static.
@@ -153,9 +170,9 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let (output_param, outlives, output_ty, result) =
                 shorten_shared_ref_to_borrow(ty, body.clone(), &short);
             quote! {
-                impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
+                impl<'prov, #output_param #(#generic_params,)* #keys #provider_param> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #outlives #(#inputs)* #where_predicates
+                        #outlives #inputs #where_predicates
                 {
                     #[inline]
                     fn inject_borrow(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -165,9 +182,9 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         });
         quote! {
-            impl<'prov, #output_param #(#generic_params,)*#provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
+            impl<'prov, #output_param #(#generic_params,)* #keys #provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
                 where
-                    #outlives #(#inputs)* #where_predicates
+                    #outlives #inputs #where_predicates
             {
                 #[inline]
                 fn inject(&'prov self, provider: &'prov #provider_param) -> #output_ty {
@@ -225,8 +242,11 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 /// the provider).
 struct Export {
     ty: Type,
-    /// The bounds requesting the factory inputs (see `request_bound`).
-    inputs: Vec<TokenStream2>,
+    /// The params of the keys of the factory inputs (see `RequestBounds`), each followed by a
+    /// comma.
+    keys: TokenStream2,
+    /// The bounds requesting the factory inputs.
+    inputs: TokenStream2,
     body: TokenStream2,
 }
 

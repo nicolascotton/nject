@@ -6,8 +6,8 @@
 //! field.
 
 use crate::core::{
-    FieldFactoryExpr, TypedFactory, borrow_fn, elide_to_prov, fresh_ident, is_long_ref,
-    request_bound, request_value, shorten_shared_ref, shorten_shared_ref_to_borrow,
+    FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, elide_to_prov, fresh_ident,
+    is_long_ref, request_bound, request_value, shorten_shared_ref, shorten_shared_ref_to_borrow,
     written_request,
 };
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -362,11 +362,11 @@ pub(crate) fn gen_partial(
                 #(let #inputs = #values;)*
                 #body
             };
-            let bounds = requests
-                .iter()
-                .map(|request| request_bound(&quote! { Self }, request, &quote! { 'prov }))
-                .collect::<Vec<_>>();
-            (ty, body, bounds)
+            let mut bounds = RequestBounds::new(&names);
+            for request in &requests {
+                bounds.add(&quote! { Self }, request, &quote! { 'prov });
+            }
+            (ty, body, (bounds.params(), bounds.predicates()))
         })
         .collect::<Vec<_>>();
     let value_types = struct_value_types
@@ -374,7 +374,7 @@ pub(crate) fn gen_partial(
         .map(|(ty, body, inputs)| (ty.clone(), body.clone(), inputs.clone()))
         .chain(values.iter().map(|(s, slot, expr)| {
             let (ty, body) = expr.field_value(s.field, quote! { (*self.slots.#slot.unwrap()) });
-            (ty, body, Vec::new())
+            (ty, body, (TokenStream::new(), TokenStream::new()))
         }))
         .collect::<Vec<_>>();
     // The index of the first field each value is given to (see `nject::__private::Values`).
@@ -384,7 +384,7 @@ pub(crate) fn gen_partial(
     let value_impls = value_types
         .iter()
         .enumerate()
-        .map(|(n, (ty, body, inputs))| {
+        .map(|(n, (ty, body, (key_params, inputs)))| {
             let number = number(modules.len() + n);
             // A long reference (ex: with a lifetime of the struct) is only given to the
             // dependencies for the borrow of the temporary provider, which `&'prov self` implies it
@@ -406,8 +406,8 @@ pub(crate) fn gen_partial(
                     shorten_shared_ref(parsed, body.clone(), &short);
                 quote! {
                     #[doc(hidden)]
-                    impl<'prov, #output_param #params> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                        where #outlives #where_predicates #(#inputs)*
+                    impl<'prov, #output_param #params, #key_params> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
+                        where #outlives #where_predicates #inputs
                     {
                         #[inline]
                         fn provide_at(&'prov self) -> #output_ty {
@@ -418,8 +418,8 @@ pub(crate) fn gen_partial(
             });
             quote! {
                 #[doc(hidden)]
-                impl<'prov, #output_param #params> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
-                    where #outlives #where_predicates #(#inputs)*
+                impl<'prov, #output_param #params, #key_params> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #self_ty
+                    where #outlives #where_predicates #inputs
                 {
                     #[inline]
                     fn provide_at_borrow(&'prov self) -> #output_ty {
