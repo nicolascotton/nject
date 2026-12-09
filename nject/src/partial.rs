@@ -10,7 +10,7 @@
 //! every field.
 
 use crate::resolve::{Request, Selection};
-use crate::type_selection::{At, Bool, ExportTree, IterateTree, OfBorrow};
+use crate::type_selection::{At, Bool, ExportTree, OfBorrow};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info::{self, Generic, TypeKind};
@@ -223,13 +223,6 @@ pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
     found
 };
 
-/// The index of the field that a temporary provider creates (`At<K>`).
-#[doc(hidden)]
-pub trait Creating {
-    /// `At<K>`.
-    type Field;
-}
-
 const PRECEDES<I: Index, K: Index>: bool = I::N < K::N;
 
 /// Whether the field at index `Self` is before the field at index `K`, as an associated type: a
@@ -242,48 +235,6 @@ pub trait Precedes<K> {
 
 impl<I: Index, K: Index> Precedes<K> for I {
     type Found = Bool<{ gca!(PRECEDES::<I, K>) }>;
-}
-
-/// The sources of the fields iterated by a temporary provider `P`: only those of the fields created
-/// before, whose subtrees start before the field it creates.
-impl<'prov, T, P: Creating, S, Min: Precedes<P::Field>, Max> IterateTree<'prov, T, P>
-    for Fields<S, Min, Max>
-where
-    Min::Found: IterateBefore<'prov, T, P, S>,
-{
-    const COUNT: usize = <Min::Found as IterateBefore<'prov, T, P, S>>::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        <Min::Found as IterateBefore<'prov, T, P, S>>::nth(provider, index)
-    }
-}
-
-/// Only the sources of the fields created before require their factories.
-#[doc(hidden)]
-pub trait IterateBefore<'prov, T, P, L> {
-    /// Number of matching values.
-    const COUNT: usize;
-    /// Constructs the value at `index`, where `index < COUNT`.
-    fn nth(provider: &'prov P, index: usize) -> Option<T>;
-}
-
-impl<'prov, T, P, L: IterateTree<'prov, T, P>> IterateBefore<'prov, T, P, L> for Bool<true> {
-    const COUNT: usize = L::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        L::nth(provider, index)
-    }
-}
-
-impl<'prov, T, P, L> IterateBefore<'prov, T, P, L> for Bool<false> {
-    const COUNT: usize = 0;
-
-    #[inline]
-    fn nth(_: &'prov P, _: usize) -> Option<T> {
-        None
-    }
 }
 
 /// A provider giving a reference to the scope `S` it was created in: the scope, and the temporary

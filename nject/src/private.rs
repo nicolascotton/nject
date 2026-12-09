@@ -4,8 +4,7 @@
 use crate::Provider;
 pub use crate::init_context::WithModules;
 pub use crate::partial::{
-    Before, Creating, Fields, InScope, Index, IterateBefore, Precedes, SelectBefore, Values,
-    select_fields, value_id,
+    Before, Fields, InScope, Index, Precedes, SelectBefore, Values, select_fields, value_id,
 };
 pub use crate::resolve::{
     Action, Dep, FieldKeyFrom, FieldSources, Forward, Inject, Input, KeyFrom, KeyOf, Merge,
@@ -13,15 +12,13 @@ pub use crate::resolve::{
     with_written,
 };
 pub use crate::short::{
-    ImportAtShort, IterateModuleShort, LongLeaf, ModuleKeyShort, ModuleProvideShort,
-    ProvideAtBorrow, ProvideShortIf, RefInjectableBorrow, RefShort, RefShortIf, ShortLeaf,
+    LongLeaf, ModuleKeyShort, ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort,
     ShortModuleLeaf,
 };
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateAll, IterateCount, IterateExports, IterateModule, IterateSome,
-    IterateSources, IterateTree, Iterates, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
-    ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
+    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Leaf, LeafIs,
+    ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{

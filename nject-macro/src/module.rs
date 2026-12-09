@@ -91,55 +91,21 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         });
     }
     // Long references (see `nject::__private::LongLeaf`) are given to the temporary providers
-    // creating the fields of a struct for their borrow: selected in a `LongLeaf`, and iterated for
-    // them in a `ShortLeaf` of a second tree.
-    let leaves = |long_leaf: TokenStream2| {
-        export_tree(
-            &exports
-                .iter()
-                .enumerate()
-                .map(|(i, export)| {
-                    let ty = borrow_fn(export.ty.to_token_stream());
-                    let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
-                    match is_long_ref(&export.ty) {
-                        true => quote! { #long_leaf<#ty, #index> },
-                        false => quote! { ::nject::__private::Leaf<#ty, #index> },
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
-    };
-    let tree = leaves(quote! { ::nject::__private::LongLeaf });
-    let short_tree = leaves(quote! { ::nject::__private::ShortLeaf });
-    let iterate_module =
-        quote! { ::nject::__private::IterateModule<'prov, #requested, #provider_param> };
-    // Without long exports, iterated as for the provider itself.
-    let iterate_short = match exports.iter().any(|e| is_long_ref(&e.ty)) {
-        true => quote! {
-            impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModuleShort<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
-                where #short_tree: ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>, #where_predicates
-            {
-                const COUNT: usize = <#short_tree as ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>>::COUNT;
-
-                #[inline]
-                fn nth_short(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
-                    <#short_tree as ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param>>::nth(self, provider, index)
+    // creating the fields of a struct for their borrow: selected in a `LongLeaf`.
+    let tree = export_tree(
+        &exports
+            .iter()
+            .enumerate()
+            .map(|(i, export)| {
+                let ty = borrow_fn(export.ty.to_token_stream());
+                let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
+                match is_long_ref(&export.ty) {
+                    true => quote! { ::nject::__private::LongLeaf<#ty, #index> },
+                    false => quote! { ::nject::__private::Leaf<#ty, #index> },
                 }
-            }
-        },
-        false => quote! {
-            impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModuleShort<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
-                where Self: #iterate_module, #where_predicates
-            {
-                const COUNT: usize = <Self as #iterate_module>::COUNT;
-
-                #[inline]
-                fn nth_short(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
-                    <Self as #iterate_module>::nth(self, provider, index)
-                }
-            }
-        },
-    };
+            })
+            .collect::<Vec<_>>(),
+    );
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
         let Export { ty, inputs, body } = export;
@@ -203,7 +169,6 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
 
-        #iterate_short
     };
 
     Ok(with_lint_attrs(

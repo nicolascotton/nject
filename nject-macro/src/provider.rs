@@ -265,7 +265,6 @@ fn gen_import_impls(
             // See the `ProvideAt` impls of the imports in `gen_sources` for `AsModule<&'prov ()>`.
             let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
             let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #self_type> };
-            let iterate_short = quote! { ::nject::__private::IterateModuleShort<'prov, #requested, #self_type> };
             quote! {
                 impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAt<'prov, ::nject::__private::At<#number>, #requested> for #self_type
                     where
@@ -276,18 +275,6 @@ fn gen_import_impls(
                     #[inline]
                     fn nth_export(&'prov self, index: usize) -> ::core::option::Option<#requested> {
                         <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), self, index)
-                    }
-                }
-
-                impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAtShort<'prov, ::nject::__private::At<#number>, #requested> for #self_type
-                    where
-                        #where_predicates
-                        #module: ::nject::__private::AsModule<&'prov ()>,
-                        #as_module::Module: #iterate_short,
-                {
-                    #[inline]
-                    fn nth_export_short(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                        <#as_module::Module as #iterate_short>::nth_short(#as_module::as_module(&self.#path), self, index)
                     }
                 }
             }
@@ -435,18 +422,6 @@ fn gen_sources(
             {
                 type K = (::nject::__private::Bool<false>, ::nject::__private::At<0>, ::nject::__private::Bool<false>, ::nject::__private::At<0>);
             }
-
-            #[doc(hidden)]
-            impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::IterateAll<'prov, #requested> for #provider_type
-                where #where_predicates
-            {
-                const LEN: usize = 0;
-
-                #[inline]
-                fn nth_all(&'prov self, _: usize) -> ::core::option::Option<#requested> {
-                    ::core::option::Option::None
-                }
-            }
         };
     }
     let numbers = (1..=modules.len() + entries.len())
@@ -565,21 +540,6 @@ fn gen_sources(
     };
     let provides_tree = value_leaves(quote! { ::nject::__private::LongLeaf });
     let sources = quote! { ::nject::__private::Node<#modules_tree, #provides_tree> };
-    // The sources iterated for the temporary providers of the structs it creates: the long
-    // references, and the modules' long exports, for the borrow (see `nject::__private::LongLeaf`).
-    let short_modules_tree = crate::module::export_tree(
-        &modules
-            .iter()
-            .zip(module_numbers)
-            .map(|(ImportedModule { ty: module, .. }, number)| {
-                quote! { ::nject::__private::ShortModuleLeaf<#module, #number> }
-            })
-            .collect::<Vec<_>>(),
-    );
-    let short_sources = {
-        let short_provides_tree = value_leaves(quote! { ::nject::__private::ShortLeaf });
-        quote! { ::nject::__private::Node<#short_modules_tree, #short_provides_tree> }
-    };
     // The selection of a request, from the marker of the sources (see `nject::__private::Sources`).
     let marker = SourcesMarker::new(
         ident,
@@ -640,7 +600,6 @@ fn gen_sources(
             }
         }
     };
-    let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     quote! {
         #(#module_impls)*
         #(#provide_impls)*
@@ -665,21 +624,6 @@ fn gen_sources(
                 #where_predicates
         {
             type K = <#marker_ty as ::nject::__private::KeyFrom<#request, &'prov ()>>::K;
-        }
-
-        #[doc(hidden)]
-        impl<'prov, #(#provider_generics,)* #requested> ::nject::__private::IterateAll<'prov, #requested> for #provider_type
-            where
-                #short_sources: #iterate_tree,
-                #distinct_bound
-                #where_predicates
-        {
-            const LEN: usize = <#short_sources as #iterate_tree>::COUNT;
-
-            #[inline]
-            fn nth_all(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                <#short_sources as #iterate_tree>::nth(self, index)
-            }
         }
 
         #[doc(hidden)]

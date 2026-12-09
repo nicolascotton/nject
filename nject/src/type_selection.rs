@@ -449,62 +449,6 @@ where
     }
 }
 
-/// The values of `T` given by the sources of a provider, possibly none (unlike `Iterable`). The
-/// temporary provider creating the fields of a struct iterates those of the provider creating the
-/// struct, then those of the fields created before.
-#[doc(hidden)]
-pub trait IterateAll<'prov, T> {
-    /// Number of values.
-    const LEN: usize;
-    /// Constructs the value at `index`, where `index < LEN`.
-    fn nth_all(&'prov self, index: usize) -> Option<T>;
-}
-
-/// The number of values of `IterateAll`, with the borrow in a context type (`&'prov ()`).
-#[doc(hidden)]
-pub trait IterateCount<T, C> {
-    /// Number of values.
-    const LEN: usize;
-}
-
-impl<'prov, T, P: IterateAll<'prov, T>> IterateCount<T, &'prov ()> for P {
-    const LEN: usize = P::LEN;
-}
-
-const NONEMPTY<T, C, P: IterateCount<T, C>>: bool = P::LEN != 0;
-
-/// Whether a provider iterates over at least one value of `T` (see `IterateAll`).
-#[doc(hidden)]
-pub trait Iterates<T, C> {
-    /// `Bool<true>` if at least one value is given.
-    type Found;
-}
-
-impl<T, C, P: IterateCount<T, C>> Iterates<T, C> for P {
-    type Found = Bool<{ gca!(NONEMPTY::<T, C, P>) }>;
-}
-
-/// `IterateAll` with at least one value, for `Iterable`: else a compile error.
-#[doc(hidden)]
-pub trait IterateSome<'prov, T> {
-    /// Number of values.
-    const LEN: usize;
-    /// Constructs the value at `index`, where `index < LEN`.
-    fn nth_some(&'prov self, index: usize) -> Option<T>;
-}
-
-impl<'prov, P: IterateAll<'prov, T> + Iterates<T, &'prov ()>, T> IterateSome<'prov, T> for P
-where
-    <P as Iterates<T, &'prov ()>>::Found: Exported<P, T>,
-{
-    const LEN: usize = P::LEN;
-
-    #[inline]
-    fn nth_some(&'prov self, index: usize) -> Option<T> {
-        self.nth_all(index)
-    }
-}
-
 impl<'prov, P: Provider<'prov, T>, T, R, N, B>
     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
 {
