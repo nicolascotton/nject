@@ -1,0 +1,5 @@
+error: an `#[arg]` scope field is given to the scope method: it can't have `#[inject]`
+ --> tests/ui/scope_arg_with_inject.rs:5:16
+  |
+5 | #[scope(#[arg] #[inject(5)] u8)]
+  |                ^^^^^^^^^^^^
