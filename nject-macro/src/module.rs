@@ -55,30 +55,78 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // impls are keyed by the export index `At<N>`: their types alone could overlap for some
     // generic args (ex: `T` and `u8` exported by a `Module<T>`).
     let provider_ty = quote! { #provider_param };
-    // An input asking for the type of its export gets the source before the module (see
-    // `nject::__private::Previous`): the provider knows its position.
+    let field_exports = field_export_attrs
+        .iter()
+        .map(|(i, attr)| {
+            let field = fields[*i];
+            let member = member(field, *i);
+            let (ty, body) = FieldFactoryExpr::of(attr).field_value(field, quote! { self.#member });
+            Ok((syn::parse2::<Type>(ty)?, body))
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    let types = struct_exports
+        .iter()
+        .map(|export| elide_to_prov(&export.ty))
+        .chain(field_exports.iter().map(|(ty, _)| ty.clone()))
+        .collect::<Vec<_>>();
+    // Long references (see `nject::__private::LongLeaf`) are given to the temporary providers
+    // creating the fields of a struct for their borrow: selected in a `LongLeaf`.
+    let tree = export_tree(
+        &types
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| {
+                let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
+                let long = is_long_ref(ty);
+                let ty = borrow_fn(ty.to_token_stream());
+                match long {
+                    true => quote! { ::nject::__private::LongLeaf<#ty, #index> },
+                    false => quote! { ::nject::__private::Leaf<#ty, #index> },
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    // An input asking for the type of its export gets the last export of that type written before
+    // it in the module (see `nject::__private::ExportInput`), else the source before the module
+    // (see `nject::__private::Previous`): the provider knows its position. The first export has
+    // no export before it.
     let module_ty = quote! { #ident<#(#generic_keys),*> };
     let mut exports = struct_exports
         .iter()
-        .map(|export| {
+        .zip(&types)
+        .enumerate()
+        .map(|(i, (export, ty))| {
             let inputs = &export.factory.inputs;
             let value = &export.factory.body;
-            let own = borrow_fn(elide_to_prov(&export.ty).to_token_stream());
+            let own = borrow_fn(ty.to_token_stream());
+            let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
             let (bounds, values): (Vec<_>, Vec<_>) = inputs
                 .iter()
-                .map(|i| {
-                    let request = input_request(i.ty.to_token_stream());
+                .map(|input| {
+                    let request = input_request(input.ty.to_token_stream());
                     let request = quote! {
                         ::nject::__private::Previous<#request, #own, ::nject::__private::InModule<#module_ty>>
                     };
+                    if i == 0 {
+                        return (
+                            request_bound(&provider_ty, &request, &quote! { 'prov }),
+                            request_value(&request, &quote! { provider }, &provider_ty),
+                        );
+                    }
+                    let key_of = quote! { ::nject::__private::ExportKey<#request, &'prov (), #own, #index> };
+                    let key = quote! { <#tree as #key_of>::K };
+                    let input = quote! { ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request> };
+                    let requested = quote! { <#key as #input>::Request };
+                    let bound = request_bound(&provider_ty, &requested, &quote! { 'prov });
+                    let value = request_value(&requested, &quote! { provider }, &provider_ty);
                     (
-                        request_bound(&provider_ty, &request, &quote! { 'prov }),
-                        request_value(&request, &quote! { provider }, &provider_ty),
+                        quote! { #tree: #key_of, #key: #input, #bound },
+                        quote! { <#key as #input>::value(self, provider, #value) },
                     )
                 })
                 .unzip();
             Export {
-                ty: elide_to_prov(&export.ty),
+                ty: ty.clone(),
                 body: quote! {
                     #(let #inputs = #values;)*
                     #value
@@ -87,32 +135,11 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         })
         .collect::<Vec<_>>();
-    for (i, attr) in &field_export_attrs {
-        let field = fields[*i];
-        let member = member(field, *i);
-        let (ty, body) = FieldFactoryExpr::of(attr).field_value(field, quote! { self.#member });
-        exports.push(Export {
-            ty: syn::parse2(ty)?,
-            inputs: Vec::new(),
-            body,
-        });
-    }
-    // Long references (see `nject::__private::LongLeaf`) are given to the temporary providers
-    // creating the fields of a struct for their borrow: selected in a `LongLeaf`.
-    let tree = export_tree(
-        &exports
-            .iter()
-            .enumerate()
-            .map(|(i, export)| {
-                let ty = borrow_fn(export.ty.to_token_stream());
-                let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
-                match is_long_ref(&export.ty) {
-                    true => quote! { ::nject::__private::LongLeaf<#ty, #index> },
-                    false => quote! { ::nject::__private::Leaf<#ty, #index> },
-                }
-            })
-            .collect::<Vec<_>>(),
-    );
+    exports.extend(field_exports.into_iter().map(|(ty, body)| Export {
+        ty,
+        inputs: Vec::new(),
+        body,
+    }));
 
     let export_outputs = exports.iter().enumerate().map(|(i, export)| {
         let Export { ty, inputs, body } = export;

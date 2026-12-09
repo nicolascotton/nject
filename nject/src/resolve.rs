@@ -12,6 +12,7 @@
 //! the provider's private types, which an associated type can't name, nor the generic params its
 //! sources don't use, which generic code couldn't evaluate.
 
+use crate::__private::RefInjectable;
 use crate::partial::HAS_LIFETIMES;
 use crate::short::ProvideAtBorrow;
 use crate::type_selection::{
@@ -46,7 +47,8 @@ pub struct Previous<R, F, P>(PhantomData<fn() -> R>, PhantomData<fn() -> (F, P)>
 pub struct Number<const N: usize>;
 
 /// The position of an export of the module `M`: the number of the module among the sources of the
-/// provider, which a module doesn't know.
+/// provider, which a module doesn't know. The module itself gives the exports written before it
+/// first (see `ExportInput`).
 pub struct InModule<M>(PhantomData<fn() -> M>);
 
 /// The bound of a request without a position: it gets the last source of its type.
@@ -231,6 +233,103 @@ where
     Selection {
         number,
         borrow: number != 0 && R::BORROW && borrow,
+    }
+}
+
+/// The export of a module selected for the factory input `R` of its export number `I`, which gives
+/// `F` (a function of the borrow, see `OfBorrow`), at the borrow of `C`, implemented by the
+/// module's export tree: asking for the type its export gives, the input gets the last export of
+/// that type written before it in the module, else the source before the module (see `Previous`).
+/// A trait rather than a function: see `SelectBounded`.
+#[doc(hidden)]
+pub trait ExportBefore<R, C, F, const I: usize> {
+    /// The number of the export, or `0`.
+    const NUMBER: usize;
+}
+
+impl<R: Request<C>, C, F: OfBorrow<C>, E, const I: usize> ExportBefore<R, C, F, I> for E
+where
+    E: const LastBelow<R::Value, C>,
+{
+    const NUMBER: usize = match same::<R::Value, F::Value>() {
+        true => E::last_below(I).number,
+        false => 0,
+    };
+}
+
+const EXPORT_FOUND<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize>: bool = E::NUMBER != 0;
+const EXPORT_NUMBER<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize>: usize = E::NUMBER;
+
+/// The key of the selection of `ExportBefore`: `(Bool<found>, At<N>)`, for `ExportInput`.
+#[doc(hidden)]
+pub trait ExportKey<R, C, F, const I: usize> {
+    type K;
+}
+
+impl<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize> ExportKey<R, C, F, I> for E {
+    type K = (
+        Bool<{ gca!(EXPORT_FOUND::<R, C, F, E, I>) }>,
+        At<{ gca!(EXPORT_NUMBER::<R, C, F, E, I>) }>,
+    );
+}
+
+/// The factory input `R` of an export of the module `M`, given by its key (see `ExportKey`): from
+/// an export of the module written before it, with the provider `P`, or from the provider. The
+/// request made to the provider is a projection (`Request`), rather than a bound of the impl, so
+/// that an input from the provider costs rustc no step more than a provider's.
+#[doc(hidden)]
+pub trait ExportInput<'p, M, P, R: Request<&'p ()>> {
+    /// The request made to the provider: `R`, or none (`NoRequest`).
+    type Request: Request<&'p ()>;
+    /// Gives the value, from the value the provider gave for `Request`.
+    fn value(
+        module: &'p M,
+        provider: &'p P,
+        requested: <Self::Request as Request<&'p ()>>::Value,
+    ) -> R::Value;
+}
+
+impl<'p, M, P, R: Request<&'p ()>, const N: usize> ExportInput<'p, M, P, R> for (Bool<true>, At<N>)
+where
+    M: RefInjectable<'p, At<N>, R::Value, P>,
+{
+    type Request = NoRequest;
+
+    #[inline(always)]
+    fn value(module: &'p M, provider: &'p P, _: Nothing) -> R::Value {
+        module.inject(provider)
+    }
+}
+
+impl<'p, M, P, R: Request<&'p ()>> ExportInput<'p, M, P, R> for (Bool<false>, At<0>) {
+    type Request = R;
+
+    #[inline(always)]
+    fn value(_: &'p M, _: &'p P, requested: R::Value) -> R::Value {
+        requested
+    }
+}
+
+/// No request (see `ExportInput`): any provider gives it, as `Nothing`, a type that no source
+/// gives.
+pub struct NoRequest;
+
+/// The value of `NoRequest`.
+#[doc(hidden)]
+pub struct Nothing;
+
+impl<C> Request<C> for NoRequest {
+    type Value = Nothing;
+    type Bound = NoBound;
+    const FIXED: bool = false;
+    const BORROW: bool = false;
+    const LIFETIMES: bool = false;
+}
+
+impl<'p, P, N, B> Resolve<'p, P, NoRequest, (Bool<false>, N, B, At<0>)> for Nothing {
+    #[inline(always)]
+    fn resolve(_: &'p P) -> Self {
+        Nothing
     }
 }
 
