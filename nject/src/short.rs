@@ -13,9 +13,10 @@
 //! the borrow from any provider, which a bound for every borrow then accepts.
 
 use crate::__private::{AsModule, RefInjectable};
+use crate::partial::Before;
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateExports, IterateTree, Leaf, MODULE_LAST, ModuleExports, OfBorrow,
-    same,
+    At, Bool, ExportTree, IterateExports, IterateTree, Last, LastBelow, Leaf, MODULE_LAST,
+    ModuleExports, Modules, OfBorrow, same,
 };
 use core::marker::{PhantomData, gca};
 
@@ -27,6 +28,19 @@ pub struct LongLeaf<F, const N: usize>(PhantomData<fn() -> F>);
 impl<T, C, F: OfBorrow<C>, const N: usize> ExportTree<T, C> for LongLeaf<F, N> {
     const LAST: usize = if same::<T, F::Value>() { N } else { 0 };
     const BORROW: bool = true;
+}
+
+const impl<T, C, F: OfBorrow<C>, const N: usize> LastBelow<T, C> for LongLeaf<F, N> {
+    fn last_below(bound: usize) -> Last {
+        match N < bound && same::<T, F::Value>() {
+            true => Last {
+                number: N,
+                borrow: true,
+                fixed: N,
+            },
+            false => Last::NONE,
+        }
+    }
 }
 
 /// Iterated by the provider itself: for as long as the reference's lifetime, as a `Leaf`.
@@ -143,4 +157,36 @@ where
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
     const BORROW: bool = true;
     const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
+}
+
+const impl<'prov, T, M: AsModule, const N: usize> LastBelow<T, &'prov ()> for ShortModuleLeaf<M, N>
+where
+    M::Module: ModuleExports<T, &'prov ()>,
+{
+    fn last_below(bound: usize) -> Last {
+        match N < bound && M::Module::LAST != 0 {
+            true => Last {
+                number: N,
+                borrow: true,
+                fixed: if M::Module::FIXED_LAST != 0 { N } else { 0 },
+            },
+            false => Last::NONE,
+        }
+    }
+}
+
+// In a temporary provider, a leaf is in the `Fields` of its own field, which decides whether it
+// is before the field created (see `crate::partial::Fields`).
+const impl<'prov, T, M: AsModule, const N: usize, K> LastBelow<T, Before<'prov, K>>
+    for ShortModuleLeaf<M, N>
+where
+    M::Module: ModuleExports<T, &'prov ()>,
+{
+    fn last_below(bound: usize) -> Last {
+        <Self as LastBelow<T, &'prov ()>>::last_below(bound)
+    }
+}
+
+impl<T, M: AsModule, const N: usize> ExportTree<T, Modules> for ShortModuleLeaf<M, N> {
+    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
 }

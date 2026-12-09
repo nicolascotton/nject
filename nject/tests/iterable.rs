@@ -265,7 +265,7 @@ fn iter_should_only_create_the_returned_provides() {
 }
 
 #[test]
-fn iter_should_give_an_iterated_provide_its_factory_inputs_from_the_selected_sources() {
+fn iter_should_give_an_iterated_provide_asking_for_its_type_the_source_before_it() {
     // Given
     #[injectable]
     #[module]
@@ -273,7 +273,7 @@ fn iter_should_give_an_iterated_provide_its_factory_inputs_from_the_selected_sou
     struct Module;
     #[injectable]
     #[provider]
-    // Not selected: its input is the selected `u8`, the last one.
+    // Not selected: its input of its own type is the source before it, the module's.
     #[provide(u8, |x: u8| x + 100)]
     #[provide(u8, 2)]
     struct Provider(#[import] Module);
@@ -281,7 +281,7 @@ fn iter_should_give_an_iterated_provide_its_factory_inputs_from_the_selected_sou
     // When
     let values = provider.iter::<u8>().collect::<Vec<_>>();
     // Then
-    assert_eq!(values, vec![1, 102, 2]);
+    assert_eq!(values, vec![1, 101, 2]);
 }
 
 #[test]

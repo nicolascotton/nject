@@ -4,12 +4,14 @@
 
 use crate::__private::AsModule;
 use crate::Provider;
-use crate::resolve::{Dep, KeyOf, Request, Resolve, resolve};
+use crate::resolve::{
+    Dep, InModule, KeyOf, ListedBefore, NoBound, Number, Own, Request, Resolve, resolve,
+};
 use crate::short::{ModuleProvideShort, ProvideAtBorrow};
 use crate::type_selection::{
-    At, Bool, ExportTree, ModuleExports, ModuleProvide, Node, ProvideAt, same,
+    At, Bool, ExportTree, ModuleExports, ModuleProvide, Node, OfBorrow, ProvideAt, same,
 };
-use core::marker::gca;
+use core::marker::{PhantomData, gca};
 
 /// Intermediate provider of `init!`, creating each listed module, then the value, from the exports
 /// of the modules listed before it.
@@ -55,9 +57,76 @@ where
     }
 }
 
-impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for (L, R) {
+impl<'prov, T, L, R> ExportTree<T, &'prov ()> for (L, R)
+where
+    L: ExportTree<T, &'prov ()>,
+    R: ExportTree<T, &'prov ()>,
+{
     const LAST: usize = Node::<L, R>::LAST;
 }
+
+impl<T, L: ExportTree<T, ByModule>, R: ExportTree<T, ByModule>> ExportTree<T, ByModule> for (L, R) {
+    const LAST: usize = Node::<L, R>::LAST;
+}
+
+impl<T, L, R> ExportTree<T, ByReference> for (L, R)
+where
+    L: ExportTree<T, ByReference>,
+    R: ExportTree<T, ByReference>,
+{
+    const LAST: usize = Node::<L, R>::LAST;
+}
+
+/// The lookup context of the exports of the modules listed before the module `X`, at the borrow of
+/// `C` (`&'prov ()`): for an export asking for the type it gives (see
+/// `crate::resolve::Previous`). The listed modules aren't numbered: a subtree with `X` skips it and
+/// what follows, and a subtree without it is looked up as usual, being before it.
+pub struct ModulesBefore<C, X>(PhantomData<fn() -> (C, X)>);
+
+impl<'prov, T, M: ModuleExports<T, &'prov ()>, X> ExportTree<T, ModulesBefore<&'prov (), X>>
+    for &M
+{
+    const LAST: usize = if same::<M, X>() { 0 } else { M::LAST };
+}
+
+impl<'prov, T, L, R, X> ExportTree<T, ModulesBefore<&'prov (), X>> for (L, R)
+where
+    L: ExportTree<X, ByModule> + ExportTree<T, ModulesBefore<&'prov (), X>>,
+    R: ExportTree<T, ModulesBefore<&'prov (), X>>,
+{
+    const LAST: usize = if <L as ExportTree<X, ByModule>>::LAST != 0 {
+        <L as ExportTree<T, ModulesBefore<&'prov (), X>>>::LAST
+    } else if <R as ExportTree<T, ModulesBefore<&'prov (), X>>>::LAST != 0 {
+        <R as ExportTree<T, ModulesBefore<&'prov (), X>>>::LAST
+    } else {
+        <L as ExportTree<T, ModulesBefore<&'prov (), X>>>::LAST
+    };
+}
+
+/// Whether `Lookup` takes the right subtree `R` of a pair rather than `L`, in a context: the last
+/// one with a match, or for `ModulesBefore`, the left one if it has the module.
+#[doc(hidden)]
+pub trait PickRight<T, L, R> {
+    const RIGHT: bool;
+}
+
+impl<'prov, T, L, R: ExportTree<T, &'prov ()>> PickRight<T, L, R> for &'prov () {
+    const RIGHT: bool = R::LAST != 0;
+}
+
+impl<T, L, R: ExportTree<T, ByModule>> PickRight<T, L, R> for ByModule {
+    const RIGHT: bool = R::LAST != 0;
+}
+
+impl<'prov, T, L, R, X> PickRight<T, L, R> for ModulesBefore<&'prov (), X>
+where
+    L: ExportTree<X, ByModule>,
+    R: ExportTree<T, ModulesBefore<&'prov (), X>>,
+{
+    const RIGHT: bool = <L as ExportTree<X, ByModule>>::LAST == 0 && R::LAST != 0;
+}
+
+const RIGHT<T, C: PickRight<T, L, R>, L, R>: bool = C::RIGHT;
 
 impl<'prov, T, M: ModuleExports<T, &'prov ()>> ExportTree<T, &'prov ()> for &M {
     const LAST: usize = M::LAST;
@@ -167,28 +236,30 @@ impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
 
 const HAS<T, C, E: ExportTree<T, C>>: bool = E::LAST != 0;
 
-impl<T, C, L, R: ExportTree<T, C>> Lookup<T, C> for (L, R)
+impl<T, C: PickRight<T, L, R>, L, R> Lookup<T, C> for (L, R)
 where
-    Bool<{ gca!(HAS::<T, C, R>) }>: Branch<T, C, L, R>,
+    Bool<{ gca!(RIGHT::<T, C, L, R>) }>: Branch<T, C, L, R>,
 {
-    type Module = <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::Module;
+    type Module = <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::Module;
     #[inline]
     fn get(&self) -> &Self::Module {
-        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::get(self)
+        <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::get(self)
     }
     #[inline]
     fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
     where
         Self::Module: ModuleProvide<'p, V, P>,
     {
-        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::module_provide(self, provider)
+        <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::module_provide(self, provider)
     }
     #[inline]
     fn module_provide_short<'p, V, P>(&'p self, provider: &'p P) -> V
     where
         Self::Module: ModuleProvideShort<'p, V, P>,
     {
-        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::module_provide_short(self, provider)
+        <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::module_provide_short(
+            self, provider,
+        )
     }
 }
 
@@ -238,6 +309,74 @@ impl<R, C> KeyOf<R, C> for WithModules<()> {
     type K = (Bool<false>, At<0>, Bool<false>, At<0>);
 }
 
+/// The key of a request `Q` to the intermediate provider of the listed modules `S` (see `KeyOf`),
+/// by the bound of the request (see `crate::resolve::Bound`).
+#[doc(hidden)]
+pub trait InitKey<Q, C, S> {
+    type K;
+}
+
+impl<Q: Request<C>, C, S> InitKey<Q, C, S> for NoBound
+where
+    S: ExportTree<Q::Value, C> + ExportTree<Q::Value, ByReference>,
+{
+    type K = (
+        Bool<{ gca!(INIT_FOUND::<Q, C, S>) }>,
+        At<{ gca!(INIT_NUMBER::<Q, C, S>) }>,
+        Bool<{ gca!(INIT_BORROW::<Q, C, S>) }>,
+        At<0>,
+    );
+}
+
+// Only a provider's `#[provide]` and a temporary provider's values have a number: the listed
+// modules give the last source.
+impl<Q: Request<C>, C, S, F, const N: usize> InitKey<Q, C, S> for Own<F, Number<N>>
+where
+    NoBound: InitKey<Q, C, S>,
+{
+    type K = <NoBound as InitKey<Q, C, S>>::K;
+}
+
+const OWN<Q: Request<C>, C, F: OfBorrow<C>>: bool = same::<Q::Value, F::Value>();
+
+// An export asking for the type it gives: the exports of the modules listed before its module.
+impl<Q: Request<C>, C, S, F: OfBorrow<C>, X> InitKey<Q, C, S> for Own<F, InModule<X>>
+where
+    Bool<{ gca!(OWN::<Q, C, F>) }>: OwnInitKey<Q, C, S, X>,
+{
+    type K = <Bool<{ gca!(OWN::<Q, C, F>) }> as OwnInitKey<Q, C, S, X>>::K;
+}
+
+/// `InitKey` for an export of the module `X`, by whether the request asks for its type.
+#[doc(hidden)]
+pub trait OwnInitKey<Q, C, S, X> {
+    type K;
+}
+
+impl<Q: Request<C>, C, S, X> OwnInitKey<Q, C, S, X> for Bool<false>
+where
+    NoBound: InitKey<Q, C, S>,
+{
+    type K = <NoBound as InitKey<Q, C, S>>::K;
+}
+
+const BEFORE_FOUND<Q: Request<C>, C, S: ExportTree<Q::Value, ModulesBefore<C, X>>, X>: bool =
+    S::LAST != 0;
+const BEFORE_BORROW<Q: Request<C>, C, S: ExportTree<Q::Value, ModulesBefore<C, X>>, X>: bool =
+    S::LAST != 0 && Q::BORROW;
+
+impl<Q: Request<C>, C, S, X> OwnInitKey<Q, C, S, X> for Bool<true>
+where
+    S: ExportTree<Q::Value, ModulesBefore<C, X>>,
+{
+    type K = (
+        Bool<{ gca!(BEFORE_FOUND::<Q, C, S, X>) }>,
+        ListedBefore<X>,
+        Bool<{ gca!(BEFORE_BORROW::<Q, C, S, X>) }>,
+        At<0>,
+    );
+}
+
 // Separate impls for one module (`&M`) and for several (`(L, R)`), rather than for any `S`: the
 // impl for `WithModules<()>` would then be one of two candidates, and rustc would report a missing
 // dependency as the value that `init!` can't create, rather than with its type.
@@ -245,14 +384,9 @@ macro_rules! with_modules_impls {
     ($modules:ty, [$($generics:tt)*]) => {
         impl<$($generics)*, Q: Request<C>, C> KeyOf<Q, C> for WithModules<$modules>
         where
-            $modules: ExportTree<Q::Value, C> + ExportTree<Q::Value, ByReference>,
+            Q::Bound: InitKey<Q, C, $modules>,
         {
-            type K = (
-                Bool<{ gca!(INIT_FOUND::<Q, C, $modules>) }>,
-                At<{ gca!(INIT_NUMBER::<Q, C, $modules>) }>,
-                Bool<{ gca!(INIT_BORROW::<Q, C, $modules>) }>,
-                At<0>,
-            );
+            type K = <Q::Bound as InitKey<Q, C, $modules>>::K;
         }
 
         impl<'p, $($generics)*, T> Provider<'p, T> for WithModules<$modules>
@@ -297,6 +431,28 @@ where
 {
     #[inline]
     fn provide_at_borrow(&'p self) -> T {
+        self.0.module_provide_short(self)
+    }
+}
+
+impl<'p, T, S, X> crate::resolve::ProvideListedBefore<'p, T, X> for WithModules<S>
+where
+    S: Lookup<T, ModulesBefore<&'p (), X>>,
+    S::Module: ModuleProvide<'p, T, Self>,
+{
+    #[inline]
+    fn provide_listed_before(&'p self) -> T {
+        self.0.module_provide(self)
+    }
+}
+
+impl<'p, T, S, X> crate::resolve::ProvideListedBeforeBorrow<'p, T, X> for WithModules<S>
+where
+    S: Lookup<T, ModulesBefore<&'p (), X>>,
+    S::Module: ModuleProvideShort<'p, T, Self>,
+{
+    #[inline]
+    fn provide_listed_before_borrow(&'p self) -> T {
         self.0.module_provide_short(self)
     }
 }

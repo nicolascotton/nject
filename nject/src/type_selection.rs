@@ -117,6 +117,101 @@ where
 
 const ANY<T, C, E: ExportTree<T, C>>: bool = E::LAST != 0;
 
+/// The last source of a type numbered below a bound (see `LastBelow`).
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Last {
+    /// Its number, or zero.
+    pub number: usize,
+    /// Whether it is given with `ProvideAtBorrow` to a temporary provider (see
+    /// `ExportTree::BORROW`).
+    pub borrow: bool,
+    /// The last one whose type doesn't name the provider borrow (see `ExportTree::FIXED_LAST`).
+    pub fixed: usize,
+}
+
+impl Last {
+    /// No source.
+    pub const NONE: Self = Self {
+        number: 0,
+        borrow: false,
+        fixed: 0,
+    };
+
+    /// This source if any, else `before`, a source numbered before it.
+    const fn or(self, before: Self) -> Self {
+        Self {
+            number: if self.number != 0 {
+                self.number
+            } else {
+                before.number
+            },
+            borrow: if self.number != 0 {
+                self.borrow
+            } else {
+                before.borrow
+            },
+            fixed: if self.fixed != 0 {
+                self.fixed
+            } else {
+                before.fixed
+            },
+        }
+    }
+}
+
+/// `ExportTree`, among the sources numbered below a bound: for a factory input asking for the type
+/// its source gives, which gets the previous source of that type (see `crate::resolve::Previous`).
+/// A method, so that each bound doesn't cost an impl.
+#[doc(hidden)]
+pub const trait LastBelow<T, C> {
+    /// The last source of `T` numbered below `bound`.
+    fn last_below(bound: usize) -> Last;
+}
+
+const impl<T, C> LastBelow<T, C> for Empty {
+    fn last_below(_: usize) -> Last {
+        Last::NONE
+    }
+}
+
+const impl<T, C, F: OfBorrow<C>, const N: usize> LastBelow<T, C> for Leaf<F, N> {
+    fn last_below(bound: usize) -> Last {
+        match N < bound && same::<T, F::Value>() {
+            true => Last {
+                number: N,
+                borrow: false,
+                fixed: if names_borrow::<F, C>() { 0 } else { N },
+            },
+            false => Last::NONE,
+        }
+    }
+}
+
+const impl<T, C, L: [const] LastBelow<T, C>, R: [const] LastBelow<T, C>> LastBelow<T, C>
+    for Node<L, R>
+{
+    fn last_below(bound: usize) -> Last {
+        R::last_below(bound).or(L::last_below(bound))
+    }
+}
+
+const impl<'prov, T, M: AsModule, const N: usize> LastBelow<T, &'prov ()> for ModuleLeaf<M, N>
+where
+    M::Module: ModuleExports<T, &'prov ()>,
+{
+    fn last_below(bound: usize) -> Last {
+        match N < bound && M::Module::LAST != 0 {
+            true => Last {
+                number: N,
+                borrow: true,
+                fixed: if M::Module::FIXED_LAST != 0 { N } else { 0 },
+            },
+            false => Last::NONE,
+        }
+    }
+}
+
 /// The selected `#[provide]`, imported module, or injectable. Implemented per provider.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(

@@ -4,7 +4,7 @@ error[E0277]: `&u8` cannot be provided by `P`
 9 |     let _ = P.provide::<String>();
   |                         ^^^^^^ `&u8` is not provided by `P`
   |
-  = help: the trait `nject::__private::Resolve<'_, P, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&u8`
+  = help: the trait `nject::__private::Resolve<'_, P, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov u8>, for<'nject_prov> fn(&'nject_prov ()) -> String, nject::__private::Number<1>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&u8`
   = note: `P` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
 help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`

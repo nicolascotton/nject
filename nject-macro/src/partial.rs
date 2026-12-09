@@ -299,15 +299,22 @@ pub(crate) fn gen_partial(
             }
         }
     });
-    // The struct's own values, from the temporary provider: their factory inputs too.
+    // The struct's own values, from the temporary provider: their factory inputs too. An input
+    // asking for the type of its value gets the source before it (see
+    // `nject::__private::Previous`).
     let struct_value_types = struct_values
         .iter()
-        .map(|value| {
+        .enumerate()
+        .map(|(n, value)| {
             let ty = elide_to_prov(&value.ty).to_token_stream();
+            let (own, number) = (borrow_fn(ty.clone()), number(modules.len() + n));
             let inputs = &value.factory.inputs;
             let requests = inputs
                 .iter()
-                .map(|i| written_request(i.ty.to_token_stream()))
+                .map(|i| {
+                    let request = written_request(i.ty.to_token_stream());
+                    quote! { ::nject::__private::Previous<#request, #own, ::nject::__private::Number<#number>> }
+                })
                 .collect::<Vec<_>>();
             let values = requests
                 .iter()
@@ -433,8 +440,6 @@ pub(crate) fn gen_partial(
         .collect::<Vec<_>>();
     let at_k = quote! { ::nject::__private::At<#k> };
     let context = quote! { ::nject::__private::Before<'prov, #at_k> };
-    let request_trait = quote! { ::nject::__private::Request<&'prov ()> };
-    let request_value_ty = quote! { <#request as #request_trait>::Value };
     let field_key = quote! { ::nject::__private::FieldKeyFrom<#request, &'prov (), #at_k> };
     let forward = quote! { ::nject::__private::Forward<#request> };
     let outer_key_of = quote! { ::nject::__private::KeyOf<#forward, &'prov ()> };
@@ -492,11 +497,11 @@ pub(crate) fn gen_partial(
         #[doc(hidden)]
         impl<'prov, #borrow, #(#generic_params,)* #request, const #k: usize> ::nject::__private::FieldSources<#request, &'prov (), #at_k> for #slots_ty
             where
-                #request: #request_trait,
-                #modules_tree: ::nject::__private::ExportTree<#request_value_ty, #context>,
+                #request: ::nject::__private::Request<&'prov ()>,
+                <#request as ::nject::__private::Request<&'prov ()>>::Bound: ::nject::__private::SelectFieldsBounded<#request, &'prov (), #context, #modules_tree, Self, #at_k>,
                 #where_predicates
         {
-            const SELECTION: ::nject::__private::Selection = ::nject::__private::select_fields::<#request, &'prov (), #context, #modules_tree, Self, #at_k>();
+            const SELECTION: ::nject::__private::Selection = <<#request as ::nject::__private::Request<&'prov ()>>::Bound as ::nject::__private::SelectFieldsBounded<#request, &'prov (), #context, #modules_tree, Self, #at_k>>::SELECTION;
         }
 
         // The key of a request (see `nject::__private::KeyOf`): its own source, else what the
