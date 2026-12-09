@@ -1,6 +1,7 @@
 //! A factory input asking for the type its source gives gets the previous source of that type: the
-//! sources written before it, for a `#[provide]`, or the modules imported before its module, for an
-//! `#[export]`. A source can then wrap the one it replaces.
+//! sources written before it, for a `#[provide]`, or the exports written before it in its module,
+//! then the modules imported before its module, for an `#[export]`. A source can then wrap the one
+//! it replaces.
 
 use nject::{init, injectable, module, provider};
 
@@ -41,6 +42,15 @@ struct TimesTenModule;
 
 #[injectable]
 struct Uses(u8);
+
+// Each export wraps the one written before it.
+#[injectable]
+#[module]
+#[export(u8, |x: u8| x + 1)]
+#[export(String, |x: u8| x.to_string())]
+#[export(u8, |x: u8| x * 10)]
+#[export(String, |s: String| format!("<{s}>"))]
+struct WrappingModule;
 
 #[test]
 fn provide_should_wrap_the_export_of_its_type_of_a_module() {
@@ -236,4 +246,81 @@ fn export_of_a_module_listed_in_init_should_wrap_the_export_of_its_type_of_a_mod
     let uses: Uses = init!(OneModule, TimesTenModule);
     // Then
     assert_eq!(uses.0, 10);
+}
+
+#[test]
+fn export_should_wrap_the_export_of_its_type_written_before_it_in_its_module() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] OneModule, #[import] WrappingModule);
+    let provider: Provider = init!();
+    // When
+    let (value, values, text) = (
+        provider.provide::<u8>(),
+        provider.iter::<u8>().collect::<Vec<_>>(),
+        provider.provide::<String>(),
+    );
+    // Then
+    assert_eq!((value, values), (20, vec![1, 2, 20]));
+    assert_eq!(text, "<20>");
+}
+
+#[test]
+fn export_asking_for_another_type_should_get_the_last_source_of_that_type_in_its_module() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] OneModule, #[import] WrappingModule);
+    let provider: Provider = init!();
+    // When
+    let values = provider.iter::<String>().collect::<Vec<_>>();
+    // Then
+    assert_eq!(values, ["20", "<20>"]);
+}
+
+#[test]
+fn export_of_a_module_imported_by_a_field_should_wrap_the_export_of_its_type_written_before_it() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct App {
+        #[import]
+        one: OneModule,
+        #[import]
+        wrapping: WrappingModule,
+        uses: Uses,
+    }
+    #[provider]
+    struct Outer;
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.uses.0, 20);
+}
+
+#[test]
+fn export_of_a_module_listed_in_init_should_wrap_the_export_of_its_type_written_before_it() {
+    // When
+    let uses: Uses = init!(OneModule, WrappingModule);
+    // Then
+    assert_eq!(uses.0, 20);
+}
+
+#[test]
+fn export_of_a_generic_module_should_wrap_the_export_of_its_type_written_before_it() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(Vec<T>, vec![T::default()])]
+    #[export(Vec<T>, |mut values: Vec<T>| { values.push(T::default()); values })]
+    struct Values<T: Default>(#[inject(core::marker::PhantomData)] core::marker::PhantomData<T>);
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] Values<u8>);
+    let provider: Provider = init!();
+    // When
+    let values = provider.provide::<Vec<u8>>();
+    // Then
+    assert_eq!(values, [0, 0]);
 }
