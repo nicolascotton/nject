@@ -25,39 +25,62 @@ pub(crate) struct SourceField<'a> {
     pub values: Vec<FieldFactoryExpr>,
 }
 
-/// Whether tokens use `self` or `Self`: in the temporary provider, they would be the temporary
-/// provider rather than the struct, which is only complete once all its fields are created. A path
-/// in the module (`self::item`) doesn't use the struct.
+/// Whether tokens use `self`: in the temporary provider, it would be the temporary provider rather
+/// than the struct, which is only complete once all its fields are created. A path in the module
+/// (`self::item`) doesn't use the struct. `Self` is the struct's type instead (see `of_fields`).
 fn uses_self(tokens: TokenStream) -> bool {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let is_colon =
         |i: usize| matches!(tokens.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':');
     tokens.iter().enumerate().any(|(i, tt)| match tt {
-        TokenTree::Ident(ident) if ident == "self" => !(is_colon(i + 1) && is_colon(i + 2)),
-        TokenTree::Ident(ident) => ident == "Self",
+        TokenTree::Ident(ident) => ident == "self" && !(is_colon(i + 1) && is_colon(i + 2)),
         TokenTree::Group(g) => uses_self(g.stream()),
         _ => false,
     })
 }
 
-/// Whether a struct's own `#[provide]` or `#[export]` uses `self` or `Self`: it is only given once
-/// the struct is complete.
+/// Whether a struct's own `#[provide]` or `#[export]` uses `self`: it is only given once the struct
+/// is complete.
 pub(crate) fn struct_value_uses_self(value: &TypedFactory) -> bool {
-    let inputs = &value.factory.inputs;
-    let body = &value.factory.body;
-    uses_self(quote! { #(#inputs)* })
-        || uses_self(value.ty.to_token_stream())
-        || uses_self(quote! { #body })
+    let (ty, inputs, body) = (&value.ty, &value.factory.inputs, &value.factory.body);
+    uses_self(quote! { #ty #(#inputs)* #body })
+}
+
+/// The tokens of a value given to the fields of a struct, with `Self` replaced by the struct's type
+/// `owner` (usable in expressions, ex: `App::<T>`): in the temporary provider, it would be the
+/// temporary provider's.
+fn of_fields<T: syn::parse::Parse>(tokens: TokenStream, owner: &TokenStream) -> T {
+    syn::parse2(crate::provider::replace_self(tokens, owner, None))
+        .expect("replacing `Self` with a type keeps the value valid")
+}
+
+impl TypedFactory {
+    /// The struct's own `#[provide]` or `#[export]`, as given to its fields (see `of_fields`).
+    fn of_fields(&self, owner: &TokenStream) -> Self {
+        let (ty, inputs, body) = (&self.ty, &self.factory.inputs, &self.factory.body);
+        match inputs.is_empty() {
+            true => of_fields(quote! { #ty, #body }, owner),
+            false => of_fields(quote! { #ty, |#(#inputs),*| #body }, owner),
+        }
+    }
 }
 
 impl FieldFactoryExpr {
+    /// Whether the value uses `self` (see `uses_self`).
     fn uses_self(&self) -> bool {
         match self {
             Self::None => false,
             Self::Type(ty) => uses_self(ty.to_token_stream()),
-            Self::TypeExpr(ty, _, body) => {
-                uses_self(ty.to_token_stream()) || uses_self(body.to_token_stream())
-            }
+            Self::TypeExpr(ty, _, body) => uses_self(quote! { #ty #body }),
+        }
+    }
+
+    /// The value, as given to the fields after its field (see `of_fields`).
+    fn of_fields(&self, owner: &TokenStream) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::Type(ty) => of_fields(quote! { #ty }, owner),
+            Self::TypeExpr(ty, input, body) => of_fields(quote! { #ty, |#input| #body }, owner),
         }
     }
 }
@@ -188,6 +211,25 @@ pub(crate) fn gen_partial(
 ) -> Partial {
     let ident = format_ident!("__NjectPartial{}", owner);
     let slots_ident = format_ident!("__NjectSlots{}", owner);
+    // The values given to the fields, where `Self` is the struct (see `of_fields`).
+    let owner_expr = match generic_keys.is_empty() {
+        true => quote! { #owner },
+        false => quote! { #owner::<#(#generic_keys),*> },
+    };
+    let struct_values = struct_values
+        .iter()
+        .map(|v| v.of_fields(&owner_expr))
+        .collect::<Vec<_>>();
+    let field_values = sources
+        .iter()
+        .map(|s| {
+            s.values
+                .iter()
+                .filter(|e| !e.uses_self())
+                .map(|e| e.of_fields(&owner_expr))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     // The struct's values with their inputs and bodies, which the impls declaring these names hold.
     let struct_values_tokens = struct_values.iter().map(|v| {
         let (ty, inputs, body) = (&v.ty, &v.factory.inputs, &v.factory.body);
@@ -253,12 +295,8 @@ pub(crate) fn gen_partial(
     let values = sources
         .iter()
         .zip(&slots)
-        .flat_map(|(s, (_, slot))| {
-            s.values
-                .iter()
-                .filter(|e| !e.uses_self())
-                .map(move |e| (s, slot, e))
-        })
+        .zip(&field_values)
+        .flat_map(|((s, (_, slot)), values)| values.iter().map(move |e| (s, slot, e)))
         .collect::<Vec<_>>();
     let number = |n: usize| proc_macro2::Literal::usize_unsuffixed(n + 1);
     let as_module = |ty: &Type| quote! { <#ty as ::nject::__private::AsModule<&'prov ()>> };
