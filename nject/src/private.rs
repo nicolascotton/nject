@@ -7,10 +7,10 @@ pub use crate::partial::{
     Before, Fields, InScope, Index, Precedes, SelectBefore, SelectFieldsBounded, Values, value_id,
 };
 pub use crate::resolve::{
-    Action, Bound, Dep, FieldKeyFrom, FieldSources, Forward, InModule, Inject, Input, KeyFrom,
-    KeyOf, ListedBefore, Merge, NoBound, Number, OuterKey, Own, Partial, Previous,
+    Action, Bound, Dep, FieldKeyFrom, FieldSources, Forward, InModule, InView, Inject, Input,
+    KeyFrom, KeyOf, ListedBefore, Merge, NoBound, Number, OuterKey, Own, Partial, Previous,
     ProvideListedBefore, ProvideListedBeforeBorrow, Request, Resolve, SelectBounded, Selection,
-    Sources, Written, resolve, with_input, with_written,
+    Sources, ViewBound, Written, resolve, with_input, with_written,
 };
 pub use crate::short::{
     LongLeaf, ModuleKeyShort, ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort,
@@ -21,6 +21,10 @@ pub use crate::type_selection::{
     ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Last, LastBelow,
     Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Modules, Node, OfBorrow,
     ProvideAt, names_borrow,
+};
+pub use crate::view::{
+    BelowOwn, ImportVia, IterateVia, IteratedBelow, ProvideVia, ProvideViaBorrow, Reach, Requests,
+    View, ViewIter, WrittenBefore,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{

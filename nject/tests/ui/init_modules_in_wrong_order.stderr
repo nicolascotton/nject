@@ -6,7 +6,7 @@ error[E0277]: `u16` cannot be provided by `nject::__private::WithModules<()>`
    |
    = help: the trait `nject::__private::Resolve<'_, nject::__private::WithModules<()>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u16>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u16`
    = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
 help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
   --> tests/ui/init_modules_in_wrong_order.rs:3:1
    |

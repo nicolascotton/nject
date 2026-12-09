@@ -23,6 +23,7 @@ mod partial;
 mod resolve;
 mod short;
 mod type_selection;
+mod view;
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};

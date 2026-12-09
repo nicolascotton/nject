@@ -5,7 +5,7 @@ error[E0277]: `&Config` cannot be provided by `nject::__private::WithModules<()>
    |                               ^^^^^^^ `&Config` is not provided by `nject::__private::WithModules<()>`
    |
    = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
 help: the trait `nject::__private::Resolve<'_, nject::__private::WithModules<()>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&Config`
       but it is implemented for `Config`
   --> tests/ui/init_missing_module_with_field_export.rs:3:1

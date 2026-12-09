@@ -44,6 +44,8 @@ struct ExportModule;
 #[injectable]
 #[provider]
 #[provide(u64, u64::from(deprecated_value()))]
+// A body using `self` (see `nject::__private::View`).
+#[provide(u128, u128::from(self.provide::<u64>()) + u128::from(deprecated_value()))]
 #[scope(self::Dep)]
 struct Provider(#[import] self::Module, #[import] self::ExportModule);
 
@@ -60,8 +62,9 @@ fn lint_attributes_on_a_struct_should_apply_to_its_generated_code() {
         provider.provide::<u32>(),
         scope.provide::<u64>(),
         provider.provide::<&Dep>().0,
+        scope.provide::<u128>(),
     );
     // Then
     assert_eq!((facade.0.0, injected.0), (1, 2));
-    assert_eq!(values, (2, 1, 1, 1));
+    assert_eq!(values, (2, 1, 1, 1, 2));
 }

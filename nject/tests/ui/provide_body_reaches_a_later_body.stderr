@@ -1,0 +1,156 @@
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+ --> tests/ui/provide_body_reaches_a_later_body.rs:5:21
+  |
+5 | #[provide(u64, self.provide::<String>().len() as u64)]
+  |                     ^^^^^^^ this request reaches a `#[provide]` using `self` written after the one making it
+  |
+  = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
+  = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+  = note: for the type it gives, a `#[provide]` gets the sources written before it
+help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
+ --> src/view.rs
+  |
+  | impl WrittenBefore for Bool<true> {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `Direct` to implement `nject::__private::ProvideVia<'_, String, nject::__private::At<2>, nject::__private::View<Direct, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>>`
+ --> tests/ui/provide_body_reaches_a_later_body.rs:4:1
+  |
+4 | #[provider]
+  | ^^^^^^^^^^^
+5 | #[provide(u64, self.provide::<String>().len() as u64)]
+6 | #[provide(String, self.provide::<u64>().to_string())]
+  |           ------ unsatisfied trait bound
+  = note: required for `nject::__private::View<Direct, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::ProvideAt<'_, String, nject::__private::At<2>>`
+  = note: required for `String` to implement `nject::__private::Resolve<'_, nject::__private::View<Direct, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, nject::__private::Dep<String>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+  = note: required for `nject::__private::View<Direct, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `Provider<'_, String>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
+ --> src/view.rs
+  |
+  | impl<'p, V> Requests<'p, V> {
+...
+  |     pub fn provide<T>(self) -> T
+  |     where
+  |         V: Provider<'p, T>,
+  |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
+  = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+  --> tests/ui/provide_body_reaches_a_later_body.rs:14:21
+   |
+14 | #[provide(u64, self.provide::<Len>().0 as u64)]
+   |                     ^^^^^^^ this request reaches a `#[provide]` using `self` written after the one making it
+   |
+   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
+   = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: for the type it gives, a `#[provide]` gets the sources written before it
+help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
+  --> src/view.rs
+   |
+   | impl WrittenBefore for Bool<true> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `ThroughInjectable` to implement `nject::__private::ProvideVia<'_, String, nject::__private::At<2>, nject::__private::View<ThroughInjectable, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>>`
+  --> tests/ui/provide_body_reaches_a_later_body.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^
+14 | #[provide(u64, self.provide::<Len>().0 as u64)]
+15 | #[provide(String, self.provide::<u64>().to_string())]
+   |           ------ unsatisfied trait bound
+   = note: required for `nject::__private::View<ThroughInjectable, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::ProvideAt<'_, String, nject::__private::At<2>>`
+   = note: required for `String` to implement `nject::__private::Resolve<'_, nject::__private::View<ThroughInjectable, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> String>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Len` to implement `nject::__private::Resolve<'_, nject::__private::View<ThroughInjectable, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, nject::__private::Dep<Len>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `nject::__private::View<ThroughInjectable, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `Provider<'_, Len>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
+  --> src/view.rs
+   |
+   | impl<'p, V> Requests<'p, V> {
+...
+   |     pub fn provide<T>(self) -> T
+   |     where
+   |         V: Provider<'p, T>,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+  --> tests/ui/provide_body_reaches_a_later_body.rs:20:21
+   |
+20 | #[provide(u64, self.iter::<String>().count() as u64)]
+   |                     ^^^^ this request reaches a `#[provide]` using `self` written after the one making it
+   |
+   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
+   = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: for the type it gives, a `#[provide]` gets the sources written before it
+help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
+  --> src/view.rs
+   |
+   | impl WrittenBefore for Bool<true> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `ThroughIteration` to implement `nject::__private::ProvideVia<'_, String, nject::__private::At<2>, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>>`
+  --> tests/ui/provide_body_reaches_a_later_body.rs:19:1
+   |
+19 | #[provider]
+   | ^^^^^^^^^^^
+20 | #[provide(u64, self.iter::<String>().count() as u64)]
+21 | #[provide(String, self.provide::<u8>().to_string())]
+   |           ------ unsatisfied trait bound
+   = note: required for `nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::ProvideAt<'_, String, nject::__private::At<2>>`
+   = note: required for `nject::__private::Bool<true>` to implement `nject::type_selection::ProvideIf<'_, 2, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, String>`
+   = note: required for `nject::__private::BelowOwn<nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> String, 2>, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::IterateTree<'_, String, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>>`
+   = note: 2 redundant requirements hidden
+   = note: required for `nject::__private::BelowOwn<nject::__private::Node<nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, nject::__private::Node<nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> String, 2>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u8, 3>>>, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::IterateTree<'_, String, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>>`
+   = note: required for `nject::__private::BelowOwn<nject::__private::Node<nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, nject::__private::Node<nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> String, 2>, nject::__private::Leaf<for<'nject_prov> fn(&'nject_prov ()) -> u8, 3>>>, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `nject::__private::IterateSources<'_, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, String>`
+note: required for `ThroughIteration` to implement `nject::__private::IterateVia<'_, String, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>`
+  --> tests/ui/provide_body_reaches_a_later_body.rs:19:1
+   |
+19 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::__private::IterateVia<'_, String, nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>`
+   = note: required for `nject::__private::View<ThroughIteration, for<'nject_prov> fn(&'nject_prov ()) -> u64, 1>` to implement `Iterable<'_, String>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::iter`
+  --> src/view.rs
+   |
+   | impl<'p, V> Requests<'p, V> {
+...
+   |     pub fn iter<T>(self) -> ViewIter<'p, V, T>
+   |     where
+   |         V: Iterable<'p, T>,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::iter`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+  --> tests/ui/provide_body_reaches_a_later_body.rs:45:21
+   |
+45 | #[provide(u32, self.provide::<Holder>().value.0 + 1)]
+   |                     ^^^^^^^ this request reaches a `#[provide]` using `self` written after the one making it
+   |
+   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
+   = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: for the type it gives, a `#[provide]` gets the sources written before it
+help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
+  --> src/view.rs
+   |
+   | impl WrittenBefore for Bool<true> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `ThroughBorrow<'_>` to implement `for<'nject_l> nject::__private::ProvideViaBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>>`
+  --> tests/ui/provide_body_reaches_a_later_body.rs:44:1
+   |
+44 | #[provider]
+   | ^^^^^^^^^^^
+45 | #[provide(u32, self.provide::<Holder>().value.0 + 1)]
+46 | #[provide(&'a Config, self.config())]
+   |           ---------- unsatisfied trait bound
+   = note: required for `nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `for<'nject_l> nject::__private::ProvideAtBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>>`
+   = note: required for `&'nject_l Config` to implement `for<'nject_l> nject::__private::Resolve<'nject_l, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Forward<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<true>, nject::__private::At<0>)>`
+   = note: 3 redundant requirements hidden
+   = note: required for `Holder` to implement `nject::__private::Resolve<'_, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Dep<Holder>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `Provider<'_, Holder>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
+  --> src/view.rs
+   |
+   | impl<'p, V> Requests<'p, V> {
+...
+   |     pub fn provide<T>(self) -> T
+   |     where
+   |         V: Provider<'p, T>,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

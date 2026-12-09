@@ -55,6 +55,14 @@ pub struct NoBound;
 /// The bound of `Previous`: the type `F` its source gives, at the position `P`.
 pub struct Own<F, P>(PhantomData<fn() -> (F, P)>);
 
+/// A request `R` made from the body of the `#[provide]` number `N` giving `F` (see
+/// `crate::view::View`): for `F`, it gets the sources before that `#[provide]`, like `Previous`.
+pub struct InView<R, F, const N: usize>(PhantomData<fn() -> R>, PhantomData<fn() -> F>);
+
+/// The bound of `InView`: the bound `B` of the request, and the type `F` the body gives, at the
+/// position `N`.
+pub struct ViewBound<B, F, const N: usize>(PhantomData<fn() -> (B, F)>);
+
 /// A request, at the borrow of `C` (`&'prov ()`).
 #[doc(hidden)]
 pub trait Request<C> {
@@ -116,6 +124,14 @@ impl<R: Request<C>, F, P, C> Request<C> for Previous<R, F, P> {
     const LIFETIMES: bool = R::LIFETIMES;
 }
 
+impl<R: Request<C>, F, C, const N: usize> Request<C> for InView<R, F, N> {
+    type Value = R::Value;
+    type Bound = ViewBound<R::Bound, F, N>;
+    const FIXED: bool = R::FIXED;
+    const BORROW: bool = R::BORROW;
+    const LIFETIMES: bool = R::LIFETIMES;
+}
+
 /// The bound of the sources of a request (see `Request::Bound`) of type `V`, at the borrow of `C`,
 /// among the sources of a provider whose imported modules are the tree `M`: the number below which
 /// it gets the last source of its type, or `usize::MAX` for any.
@@ -139,6 +155,17 @@ impl<V, C, M: ExportTree<X, Modules>, F: OfBorrow<C>, X> Bound<V, C, M> for Own<
         M::LAST
     } else {
         usize::MAX
+    };
+}
+
+// Both the bound of the request and that of the body: for the type the body gives, the sources
+// before it.
+impl<V, C, M, B: Bound<V, C, M>, F: OfBorrow<C>, const N: usize> Bound<V, C, M>
+    for ViewBound<B, F, N>
+{
+    const BELOW: usize = {
+        let own = if same::<V, F::Value>() { N } else { usize::MAX };
+        if B::BELOW < own { B::BELOW } else { own }
     };
 }
 
@@ -169,6 +196,15 @@ impl<R: Request<C>, C, E: ExportTree<R::Value, C>, M> SelectBounded<R, C, E, M> 
 }
 
 impl<R, C, E, M, F, P> SelectBounded<R, C, E, M> for Own<F, P>
+where
+    R: Request<C>,
+    Self: Bound<R::Value, C, M>,
+    E: ExportTree<R::Value, C> + const LastBelow<R::Value, C>,
+{
+    const SELECTION: Selection = select::<R, C, E, M, Self>();
+}
+
+impl<R, C, E, M, B, F, const N: usize> SelectBounded<R, C, E, M> for ViewBound<B, F, N>
 where
     R: Request<C>,
     Self: Bound<R::Value, C, M>,
@@ -243,7 +279,7 @@ pub trait KeyOf<R, C> {
     message = "`{Self}` cannot be provided by `{P}`",
     label = "`{Self}` is not provided by `{P}`",
     note = "`{P}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
+    note = "`__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it"
 )]
 pub trait Resolve<'p, P, R, K>: Sized {
     /// Gives the value.

@@ -1,0 +1,51 @@
+error[E0277]: `u32` cannot be provided by `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>`
+ --> tests/ui/provide_body_without_a_previous_source.rs:6:21
+  |
+6 | #[provide(u32, self.provide::<u32>() + 1)]
+  |                     ^^^^^^^ `u32` is not provided by `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>`
+  |
+  = help: the trait `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Dep<u32>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u32`
+  = note: `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+  = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
+help: the trait `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>` is implemented for `&'prov (dyn nject::Provider<'prov, T> + 'prov)`
+ --> src/type_selection.rs
+  |
+  | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+  | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+  | |______________________________________________________________________________________________________^
+  = note: required for `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `nject::Provider<'_, u32>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
+ --> src/view.rs
+  |
+  | impl<'p, V> Requests<'p, V> {
+...
+  |     pub fn provide<T>(self) -> T
+  |     where
+  |         V: Provider<'p, T>,
+  |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
+
+error[E0277]: `u8` cannot be provided by `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u64, 2>`
+ --> tests/ui/provide_body_without_a_previous_source.rs:7:67
+  |
+7 | #[provide(u64, self.iter::<u64>().count() as u64 + u64::from(self.provide::<u8>()))]
+  |                                                                   ^^^^^^^ `u8` is not provided by `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u64, 2>`
+  |
+  = help: the trait `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u64, 2>, nject::__private::Dep<u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u8`
+  = note: `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u64, 2>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+  = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
+help: the trait `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>` is implemented for `&'prov (dyn nject::Provider<'prov, T> + 'prov)`
+ --> src/type_selection.rs
+  |
+  | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+  | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+  | |______________________________________________________________________________________________________^
+  = note: required for `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> u64, 2>` to implement `nject::Provider<'_, u8>`
+note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
+ --> src/view.rs
+  |
+  | impl<'p, V> Requests<'p, V> {
+...
+  |     pub fn provide<T>(self) -> T
+  |     where
+  |         V: Provider<'p, T>,
+  |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
