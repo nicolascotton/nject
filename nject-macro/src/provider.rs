@@ -1,10 +1,11 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, collection::group_by,
-    elide_to_prov, ensure_path_only_attr, error, fresh_ident, inject_impl, input_request,
-    is_long_ref, member, request_bound, request_value, shorten_shared_ref,
+    DeriveInput, Factory, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn,
+    collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident, inject_impl,
+    input_request, is_long_ref, member, request_bound, request_value, shorten_shared_ref,
     shorten_shared_ref_to_borrow, type_key::import_key, uses_params, with_lint_attrs,
     written_request,
 };
+use crate::injectable::factory_body;
 use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -1639,6 +1640,25 @@ fn gen_scope_output(
                 syn::Meta::Path(p) => p.is_ident("arg"),
                 _ => false,
             }).is_some()).collect::<Vec<_>>();
+        // A field's factory (`#[inject(...)]`), as on the fields of a struct: the last one. An arg
+        // is given to the scope method.
+        let factories = scope_fields.iter().zip(&arg_scope_fields)
+            .map(|(f, arg)| {
+                let mut last = None;
+                for attr in f.attrs.iter().filter(|a| a.path().is_ident("inject")) {
+                    if *arg {
+                        return Err(syn::Error::new(
+                            attr.span(),
+                            "an `#[arg]` scope field is given to the scope method: it can't have `#[inject]`",
+                        ));
+                    }
+                    last = Some(attr.parse_args::<Factory>().map_err(|e| {
+                        error::combine(syn::Error::new(attr.span(), "Unable to parse inject attribute"), e)
+                    })?);
+                }
+                Ok(last)
+            })
+            .collect::<syn::Result<Vec<_>>>()?;
         // The scope's imports and provides are generated below.
         let scope_field_outputs = scope_fields.iter().map(|f| {
             let mut f = f.to_owned().to_owned();
@@ -1808,7 +1828,10 @@ fn gen_scope_output(
                 (false, Some(partial)) if layered[i] => {
                     let partial_ty = partial.ty(&quote! { '_ }, &quote! { '_ }, &quote! { Self }, i);
                     let partial = partial.value(&quote! { Self }, &quote! { self }, i);
-                    let value = request_value(&written_request(scope_fields[i].ty.to_token_stream()), &quote! { provider }, &partial_ty);
+                    let value = match &factories[i] {
+                        Some(factory) => factory_body(&scope_generic_params, factory, true, &partial_ty),
+                        None => request_value(&written_request(scope_fields[i].ty.to_token_stream()), &quote! { provider }, &partial_ty),
+                    };
                     quote! {
                         {
                             let provider = &#partial;
@@ -1816,7 +1839,18 @@ fn gen_scope_output(
                         }
                     }
                 },
-                (false, _) => quote!{self.provide()}
+                (false, _) => match &factories[i] {
+                    Some(factory) => {
+                        let value = factory_body(&scope_generic_params, factory, false, &quote! { Self });
+                        quote! {
+                            {
+                                let provider = self;
+                                #value
+                            }
+                        }
+                    }
+                    None => quote!{self.provide()},
+                },
             })
             .collect::<Vec<_>>();
         // The provider's `Provider` impl compares types: in this generic impl, it can't when the
@@ -1824,23 +1858,38 @@ fn gen_scope_output(
         // types, checks it.
         let field_types = scope_fields.iter().map(|f| &f.ty);
         let names = quote! { #scope_type #where_predicates #(#generic_params)* #(#field_types)* };
-        let mut layered_bounds = RequestBounds::new(&names);
+        // A field is requested, or the inputs of its factory: as written from the temporary
+        // provider creating it, else as functions of the borrow from the provider.
+        let mut field_bounds = RequestBounds::new(&names);
         let scope_fn_bounds = scope_fields.iter()
             .enumerate()
             .filter(|(i, _)| !arg_scope_fields[*i])
             .filter_map(|(i, f)| {
                 let ty = &f.ty;
+                let inputs = factories[i].iter().flat_map(|f| &f.inputs).map(|input| &input.ty);
                 match &partial {
                     Some(partial) if layered[i] => {
                         let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
-                        layered_bounds.add_higher_ranked(&partial_ty, &written_request(ty.to_token_stream()), &borrow);
+                        let requests = match &factories[i] {
+                            Some(_) => inputs.map(|ty| written_request(ty.to_token_stream())).collect(),
+                            None => vec![written_request(ty.to_token_stream())],
+                        };
+                        for request in &requests {
+                            field_bounds.add_higher_ranked(&partial_ty, request, &borrow);
+                        }
+                        None
+                    }
+                    _ if factories[i].is_some() => {
+                        for ty in inputs {
+                            field_bounds.add(&quote! { Self }, &input_request(ty.to_token_stream()), &quote! { 'scope });
+                        }
                         None
                     }
                     _ => Some(quote! { Self: ::nject::Provider<'scope, #ty>, }),
                 }
             })
             .collect::<Vec<_>>();
-        let (scope_fn_keys, layered_bounds) = (layered_bounds.params(), layered_bounds.predicates());
+        let (scope_fn_keys, field_bounds) = (field_bounds.params(), field_bounds.predicates());
         let scope_construction = match &partial {
             None => quote! { #scope_ident(#(#scope_field_provides,)* self) },
             // Each field in a local, so that the fields after it can borrow it from the slots,
@@ -1880,7 +1929,7 @@ fn gen_scope_output(
                 #[doc = #scope_fn_doc]
                 #[inline]
                 pub fn #scope_fn_ident<'scope, #scope_fn_keys>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
-                    where #(#scope_fn_bounds)* #layered_bounds
+                    where #(#scope_fn_bounds)* #field_bounds
                 {
                     #scope_construction
                 }

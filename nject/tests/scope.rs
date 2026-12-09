@@ -945,3 +945,41 @@ fn struct_created_in_a_scope_borrowing_its_args_through_tuples_arrays_and_pointe
     // Then
     assert_eq!(holder.handler.0, 121);
 }
+
+#[test]
+fn scope_fields_with_a_factory_should_be_created_with_it() {
+    // Given
+    struct Config(u8);
+    struct Work(u8);
+    #[injectable]
+    struct Label(#[inject(String::from("injected"))] String);
+    // Keeps the unit of work for the scope's lifetime.
+    #[injectable]
+    struct Handler<'a>(&'a Work);
+    #[module]
+    struct HandlerModule<'a> {
+        #[export]
+        handler: Handler<'a>,
+    }
+    // The first field's factory gets what the provider gives, the others' the fields before them,
+    // as written: an input naming `'scope` gets the arg, which only the scope holds.
+    #[provider]
+    #[scope(#[inject(|config: &Config| Label(format!("config {}", config.0)))] Label)]
+    #[scope(work: #[arg] &'scope Work)]
+    #[scope(work: #[inject(|work: &'scope Work| Handler(work))] Handler<'scope>)]
+    #[scope(work: #[import] #[inject(|work: &'scope Work| HandlerModule { handler: Handler(work) })] HandlerModule<'scope>)]
+    struct Provider(#[provide] Config);
+    let provider = Provider(Config(3));
+    let work = Work(5);
+    // When
+    let scope = provider.scope();
+    let work_scope = provider.work_scope(&work);
+    let handlers = work_scope
+        .iter::<&Handler>()
+        .map(|h| h.0)
+        .collect::<Vec<_>>();
+    // Then
+    assert_eq!(scope.provide::<&Label>().0, "config 3");
+    assert_eq!(handlers.iter().map(|w| w.0).collect::<Vec<_>>(), [5, 5]);
+    assert!(handlers.iter().all(|w| core::ptr::eq(*w, &work)));
+}

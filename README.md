@@ -544,7 +544,7 @@ fn main() {
     assert_eq!(scope.provide::<&Handler>().0, "7@postgres://localhost/app");
 }
 ```
-A field whose type has lifetimes that no source gives (ex: `service: Service<'a>`) is created, with its dependencies, by the provider creating the struct, which outlives them. To create it from what the struct gives, give it a factory naming its lifetimes (ex: `#[inject(|logger: &'a Logger, config: &Config| Service { logger, port: config.port })]`).
+A field whose type has lifetimes that no source gives (ex: `service: Service<'a>`) is created, with its dependencies, by the provider creating the struct, which outlives them. To create it from what the struct gives, give it a factory naming its lifetimes (ex: `#[inject(|logger: &'a Logger, config: &Config| Service { logger, port: config.port })]`, or in a scope, `#[scope(#[inject(|request: &'scope Request| Handler { request })] Handler<'scope>)]`).
 #### Limitations
 1. The fields don't get what the struct gives with `#[provide]` and `#[export]` attributes using `self`, on the struct or on its fields (ex: `#[provide(&'prov Dep, &self.dep)]`): the struct is only complete once all its fields are created.
 
