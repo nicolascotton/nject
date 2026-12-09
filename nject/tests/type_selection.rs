@@ -1391,3 +1391,99 @@ fn generic_providers_whose_sources_ignore_their_parameters_select_without_bounds
     assert_eq!(p.in_impl(), (2, 1));
     assert_eq!(erased(&Erased(&Dev)), ("dev", 1));
 }
+
+#[test]
+fn factory_inputs_and_fields_naming_associated_types_should_be_provided() {
+    // Given
+    trait Message {
+        type Handler<'p>;
+        type Output;
+    }
+    struct Created;
+    #[injectable]
+    struct CreatedHandler(#[inject(7)] u8);
+    impl Message for Created {
+        type Handler<'p> = CreatedHandler;
+        type Output = u16;
+    }
+    #[injectable]
+    struct Field(<Created as Message>::Handler<'static>);
+    #[injectable]
+    struct Input(#[inject(|handler: <Created as Message>::Handler<'prov>| handler.0)] u8);
+    #[nject::inject(|handler: <Created as Message>::Handler<'prov>| Self(handler.0))]
+    struct Injected(u8);
+    // The second export asks for the first one too.
+    #[injectable]
+    #[module]
+    #[export(u32, |handler: <Created as Message>::Handler<'prov>| u32::from(handler.0))]
+    #[export(u32, |first: u32, handler: <Created as Message>::Handler<'prov>| {
+        first + u32::from(handler.0)
+    })]
+    struct Handlers;
+    // The second `#[provide]` uses `self`.
+    #[provider]
+    #[provide(<Created as Message>::Output, |handler: <Created as Message>::Handler<'prov>| {
+        u16::from(handler.0)
+    })]
+    #[provide(u64, |output: <Created as Message>::Output| {
+        u64::from(output) + u64::from(self.provide::<u32>())
+    })]
+    struct Provider(#[import] Handlers);
+    let provider = Provider(Handlers);
+    // When
+    let (field, input, injected) = (
+        provider.provide::<Field>().0.0,
+        provider.provide::<Input>().0,
+        provider.provide::<Injected>().0,
+    );
+    let exports = provider.iter::<u32>().collect::<Vec<_>>();
+    let (output, sum) = (provider.provide::<u16>(), provider.provide::<u64>());
+    // Then
+    assert_eq!((field, input, injected), (7, 7, 7));
+    assert_eq!(exports, vec![7, 14]);
+    assert_eq!((output, sum), (7, 21));
+}
+
+#[test]
+fn fields_after_sources_naming_associated_types_should_be_provided() {
+    // Given
+    trait Message {
+        type Handler<'p>;
+    }
+    struct Created;
+    #[injectable]
+    struct CreatedHandler(#[inject(7)] u8);
+    impl Message for Created {
+        type Handler<'p> = CreatedHandler;
+    }
+    #[injectable]
+    #[module]
+    #[export(u16, 1)]
+    struct OneModule;
+    #[injectable]
+    struct Uses(#[inject(|value: u32| value)] u32);
+    // The fields after the import are created from the fields before them and the struct's values.
+    #[injectable]
+    #[provider]
+    #[provide(u32, |handler: <Created as Message>::Handler<'prov>, one: u16| {
+        u32::from(handler.0) + u32::from(one)
+    })]
+    struct Holder {
+        #[import]
+        one: OneModule,
+        handler: <Created as Message>::Handler<'static>,
+        #[inject(|handler: <Created as Message>::Handler<'prov>| handler.0)]
+        value: u8,
+        uses: Uses,
+    }
+    #[provider]
+    #[scope(#[import] OneModule)]
+    #[scope(<Created as Message>::Handler<'static>)]
+    struct Root;
+    // When
+    let holder = Root.provide::<Holder>();
+    let scoped = Root.scope().provide::<&CreatedHandler>().0;
+    // Then
+    assert_eq!((holder.handler.0, holder.value, holder.uses.0), (7, 7, 8));
+    assert_eq!(scoped, 7);
+}

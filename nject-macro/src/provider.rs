@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, higher_ranked_request_bound, inject_impl,
-    input_request, is_long_ref, member, request_bound, request_value, shorten_shared_ref,
+    DeriveInput, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, collection::group_by,
+    elide_to_prov, ensure_path_only_attr, error, fresh_ident, inject_impl, input_request,
+    is_long_ref, member, request_bound, request_value, shorten_shared_ref,
     shorten_shared_ref_to_borrow, type_key::import_key, uses_params, with_lint_attrs,
     written_request,
 };
@@ -559,10 +559,11 @@ fn gen_sources(
                         }
                     }
                 };
-                let bounds = requests
-                    .iter()
-                    .map(|request| request_bound(&value_ty, request, &quote! { 'prov }))
-                    .collect::<Vec<_>>();
+                let mut bounds = RequestBounds::new(&names);
+                for request in &requests {
+                    bounds.add(&value_ty, request, &quote! { 'prov });
+                }
+                let (key_params, bounds) = (bounds.params(), bounds.predicates());
                 let key = quote! { ::nject::__private::At<#number> };
                 let (generics, key, param, predicates) = match via {
                     true => {
@@ -571,13 +572,18 @@ fn gen_sources(
                             false => requester_value.to_token_stream(),
                         };
                         (
-                            quote! { #(#provider_generics,)* #requester },
+                            quote! { #(#provider_generics,)* #key_params #requester },
                             quote! { #key, #requester },
                             quote! { , #pattern: &'prov #requester },
                             reach.clone(),
                         )
                     }
-                    false => (quote! { #(#provider_generics),* }, key, quote! {}, None),
+                    false => (
+                        quote! { #(#provider_generics,)* #key_params },
+                        key,
+                        quote! {},
+                        None,
+                    ),
                 };
                 let (provide, provide_fn) = match via {
                     true => (format_ident!("ProvideVia"), format_ident!("provide_via")),
@@ -596,7 +602,7 @@ fn gen_sources(
                         shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
                     quote! {
                         impl<'prov, #output_param #generics> ::nject::__private::#provide_borrow<'prov, #output_ty, #key> for #provider_type
-                            where #outlives #where_predicates #(#bounds)* #predicates
+                            where #outlives #where_predicates #bounds #predicates
                         {
                             #[inline]
                             fn #provide_borrow_fn(&'prov self #param) -> #output_ty {
@@ -607,7 +613,7 @@ fn gen_sources(
                 });
                 quote! {
                     impl<'prov, #output_param #generics> ::nject::__private::#provide<'prov, #output_ty, #key> for #provider_type
-                        where #outlives #where_predicates #(#bounds)* #predicates
+                        where #outlives #where_predicates #bounds #predicates
                     {
                         #[inline]
                         fn #provide_fn(&'prov self #param) -> #output_ty {
@@ -1816,20 +1822,25 @@ fn gen_scope_output(
         // The provider's `Provider` impl compares types: in this generic impl, it can't when the
         // provider's exports or `#[provide]`s use its generic params. The caller, with concrete
         // types, checks it.
+        let field_types = scope_fields.iter().map(|f| &f.ty);
+        let names = quote! { #scope_type #where_predicates #(#generic_params)* #(#field_types)* };
+        let mut layered_bounds = RequestBounds::new(&names);
         let scope_fn_bounds = scope_fields.iter()
             .enumerate()
             .filter(|(i, _)| !arg_scope_fields[*i])
-            .map(|(i, f)| {
+            .filter_map(|(i, f)| {
                 let ty = &f.ty;
                 match &partial {
                     Some(partial) if layered[i] => {
                         let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
-                        higher_ranked_request_bound(&partial_ty, &written_request(ty.to_token_stream()), &borrow)
+                        layered_bounds.add_higher_ranked(&partial_ty, &written_request(ty.to_token_stream()), &borrow);
+                        None
                     }
-                    _ => quote! { Self: ::nject::Provider<'scope, #ty>, },
+                    _ => Some(quote! { Self: ::nject::Provider<'scope, #ty>, }),
                 }
             })
             .collect::<Vec<_>>();
+        let (scope_fn_keys, layered_bounds) = (layered_bounds.params(), layered_bounds.predicates());
         let scope_construction = match &partial {
             None => quote! { #scope_ident(#(#scope_field_provides,)* self) },
             // Each field in a local, so that the fields after it can borrow it from the slots,
@@ -1868,8 +1879,8 @@ fn gen_scope_output(
             {
                 #[doc = #scope_fn_doc]
                 #[inline]
-                pub fn #scope_fn_ident<'scope>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
-                    where #(#scope_fn_bounds)*
+                pub fn #scope_fn_ident<'scope, #scope_fn_keys>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
+                    where #(#scope_fn_bounds)* #layered_bounds
                 {
                     #scope_construction
                 }

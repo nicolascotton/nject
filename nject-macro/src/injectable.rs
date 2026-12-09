@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, Factory, FieldFactoryExpr, TypedFactory, borrow_fn, error, field_request,
-    fresh_ident, higher_ranked_request_bound, inject_impl, input_request, names_lifetime,
-    rename_lifetime, request_bound, request_value, uses_params, with_lint_attrs, written_request,
+    DeriveInput, Factory, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, error,
+    field_request, fresh_ident, inject_impl, input_request, names_lifetime, rename_lifetime,
+    request_value, uses_params, with_lint_attrs, written_request,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_self};
 use proc_macro2::{Span, TokenStream};
@@ -85,7 +85,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     // temporary provider.
     let provider_ty = provider_param.to_token_stream();
     let (prov, provider) = (quote! { 'prov }, quote! { provider });
-    let mut bounds = Vec::<_>::with_capacity(fields.len());
+    let mut bounds = RequestBounds::new(&names);
     for (i, (field, attr)) in fields.iter().zip(&attributes).enumerate() {
         match (&partial, layered[i]) {
             (Some(partial), true) => {
@@ -101,11 +101,9 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         .map(|input| written_request(input.ty.to_token_stream()))
                         .collect(),
                 };
-                bounds.extend(
-                    requests
-                        .iter()
-                        .map(|request| higher_ranked_request_bound(&partial_ty, request, &borrow)),
-                );
+                for request in &requests {
+                    bounds.add_higher_ranked(&partial_ty, request, &borrow);
+                }
             }
             _ => {
                 let requests = match attr {
@@ -116,15 +114,13 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         .map(|input| input_request(input.ty.to_token_stream()))
                         .collect(),
                 };
-                bounds.extend(
-                    requests
-                        .iter()
-                        .map(|request| request_bound(&provider_ty, request, &prov)),
-                );
+                for request in &requests {
+                    bounds.add(&provider_ty, request, &prov);
+                }
             }
         }
     }
-    bounds.dedup_by(|a, b| a.to_string() == b.to_string());
+    let (key_params, bounds) = (bounds.params(), bounds.predicates());
 
     // The type of the provider creating the field at `i`: the temporary provider, if `layered`.
     let field_provider_ty = |i: usize, layered: bool| match (&partial, layered) {
@@ -191,10 +187,10 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let partial_output = partial.as_ref().map(|p| &p.output);
     let inject_impl = inject_impl(
         &names,
-        quote! { 'prov, #(#generic_params,)* #provider_param },
+        quote! { 'prov, #(#generic_params,)* #key_params #provider_param },
         &provider_ty,
         &quote! { #ident<#(#generic_keys),*> },
-        quote! { #prov_lifetimes #(#bounds)* #where_predicates },
+        quote! { #prov_lifetimes #bounds #where_predicates },
         creation_output,
     );
     let impl_output = quote! {

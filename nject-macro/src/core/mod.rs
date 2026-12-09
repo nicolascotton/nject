@@ -275,41 +275,133 @@ pub fn field_request(ty: TokenStream) -> TokenStream {
 }
 
 /// The predicates requiring `provider` to give `request` at the borrow `lifetime` (see
-/// `nject::__private::Resolve`, implemented by the value): its key, then the value given for it.
+/// `nject::__private::Resolve`, implemented by the value): its key, `key`, then the value given for
+/// it.
 fn request_predicates(
     provider: &TokenStream,
     request: &TokenStream,
     lifetime: &TokenStream,
+    key: KeyBound,
 ) -> [TokenStream; 2] {
     let key_of = quote! { ::nject::__private::KeyOf<#request, &#lifetime ()> };
+    let (key_of_bound, key) = match key {
+        KeyBound::Projected => (key_of.clone(), quote! { <#provider as #key_of>::K }),
+        KeyBound::Param(key) => (
+            quote! { ::nject::__private::KeyOf<#request, &#lifetime (), K = #key> },
+            key.to_token_stream(),
+        ),
+    };
     [
-        quote! { #provider: #key_of },
+        quote! { #provider: #key_of_bound },
         quote! {
             <#request as ::nject::__private::Request<&#lifetime ()>>::Value:
-                ::nject::__private::Resolve<#lifetime, #provider, #request, <#provider as #key_of>::K>
+                ::nject::__private::Resolve<#lifetime, #provider, #request, #key>
         },
     ]
 }
 
+/// The key of a request in its bounds (see `request_predicates`).
+enum KeyBound<'a> {
+    /// Projected on the provider (`<P as KeyOf<R, C>>::K`).
+    Projected,
+    /// The impl param bound to it.
+    Param(&'a Ident),
+}
+
 /// The bound requiring `provider` to give `request` at the borrow `lifetime` (see
-/// `request_predicates`): `where` predicates, each followed by a comma.
+/// `request_predicates`), for a request naming only the params of the impl (ex: `Dep<T>`, for
+/// `Provider<'prov, T>`), with its key projected on the provider: `where` predicates, each followed
+/// by a comma. A request written by the user takes `RequestBounds`.
 pub fn request_bound(
     provider: &TokenStream,
     request: &TokenStream,
     lifetime: &TokenStream,
 ) -> TokenStream {
-    let [key, value] = request_predicates(provider, request, lifetime);
+    let [key, value] = request_predicates(provider, request, lifetime, KeyBound::Projected);
     quote! { #key, #value, }
 }
 
-/// `request_bound`, for every borrow `lifetime` (`for<'l>`), which `provider` names.
-pub fn higher_ranked_request_bound(
-    provider: &TokenStream,
-    request: &TokenStream,
-    lifetime: &Lifetime,
-) -> TokenStream {
-    let [key, value] = request_predicates(provider, request, &lifetime.to_token_stream());
-    quote! { for<#lifetime> #key, for<#lifetime> #value, }
+/// The bounds requiring providers to give requests written by the user (see
+/// `request_predicates`), each with an impl param bound to its key (`KeyOf<R, C, K = Key>`). A
+/// predicate projecting the key on the provider (`<P as KeyOf<R, C>>::K`) fails for a request
+/// naming an associated type (ex: `<T as Trait>::Assoc`): rustc normalizes the predicates of an
+/// impl using them as written, where the provider only gives the request with the associated type,
+/// rather than with the type it resolves to.
+pub struct RequestBounds {
+    /// The tokens that the key params can't clash with.
+    names: TokenStream,
+    keys: Vec<Ident>,
+    predicates: Vec<TokenStream>,
+    /// The bounds, as written, to add each once.
+    written: Vec<String>,
+}
+
+impl RequestBounds {
+    /// No bound yet. `names` are the tokens that the key params can't clash with.
+    pub fn new(names: &TokenStream) -> Self {
+        Self {
+            names: names.clone(),
+            keys: Vec::new(),
+            predicates: Vec::new(),
+            written: Vec::new(),
+        }
+    }
+
+    /// Requires `provider` to give `request` at the borrow `lifetime`.
+    pub fn add(&mut self, provider: &TokenStream, request: &TokenStream, lifetime: &TokenStream) {
+        self.push(provider, request, lifetime, None);
+    }
+
+    /// `add`, for every borrow `lifetime` (`for<'l>`), which `provider` names.
+    pub fn add_higher_ranked(
+        &mut self,
+        provider: &TokenStream,
+        request: &TokenStream,
+        lifetime: &Lifetime,
+    ) {
+        self.push(
+            provider,
+            request,
+            &lifetime.to_token_stream(),
+            Some(lifetime),
+        );
+    }
+
+    fn push(
+        &mut self,
+        provider: &TokenStream,
+        request: &TokenStream,
+        lifetime: &TokenStream,
+        binder: Option<&Lifetime>,
+    ) {
+        let written = quote! { #binder #provider #request #lifetime }.to_string();
+        if self.written.contains(&written) {
+            return;
+        }
+        let key = fresh_ident(
+            format_ident!("NjectRequestKey{}", self.keys.len()),
+            &self.names,
+        );
+        let [key_bound, value_bound] =
+            request_predicates(provider, request, lifetime, KeyBound::Param(&key));
+        let binder = binder.map(|lifetime| quote! { for<#lifetime> });
+        self.predicates
+            .push(quote! { #binder #key_bound, #binder #value_bound, });
+        self.written.push(written);
+        self.keys.push(key);
+    }
+
+    /// The key params, each followed by a comma.
+    pub fn params(&self) -> TokenStream {
+        let keys = &self.keys;
+        quote! { #(#keys,)* }
+    }
+
+    /// The `where` predicates, each followed by a comma.
+    pub fn predicates(&self) -> TokenStream {
+        let predicates = &self.predicates;
+        quote! { #(#predicates)* }
+    }
 }
 
 /// The impl creating an injectable, `self_ty`, from the provider `provider` borrowed for `'prov`:
