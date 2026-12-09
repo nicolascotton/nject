@@ -4,36 +4,35 @@ error[E0277]: `NotInjectable` cannot be provided by `Provider`
 19 |     let _ = provider.provide::<Facade>();
    |                                ^^^^^^ `NotInjectable` is not provided by `Provider`
    |
-help: the trait `Injectable<'_, Provider>` is not implemented for `NotInjectable`
+help: the trait `nject::__private::Resolve<'_, Provider, nject::__private::Dep<NotInjectable>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `NotInjectable`
   --> tests/ui/missing_dependency_with_imports.rs:3:1
    |
  3 | struct NotInjectable;
    | ^^^^^^^^^^^^^^^^^^^^
    = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the following other types implement trait `Injectable<'prov, Provider>`
+   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
- 5 | #[injectable]
-   | ^^^^^^^^^^^^^ `Facade` implements `Injectable<'prov, NjectProvider>`
+ 5 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Facade` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
 ...
- 8 | #[injectable]
-   | ^^^^^^^^^^^^^ `Module` implements `Injectable<'prov, NjectProvider>`
+ 8 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Module` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
 ...
-13 | #[injectable]
-   | ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
+13 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Provider` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
    |
   ::: src/type_selection.rs
    |
-   | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-   = note: required for `Provider` to implement `nject::__private::Resolve<'_, nject::__private::Dep<NotInjectable>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-note: required for `Facade` to implement `Injectable<'_, Provider>`
+   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+   | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+   | |______________________________________________________________________________________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
+note: required for `Facade` to implement `nject::__private::Resolve<'_, Provider, nject::__private::Dep<Facade>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
  5 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, Provider>`
-   = note: 1 redundant requirement hidden
-   = note: required for `Provider` to implement `nject::__private::Resolve<'_, nject::__private::Dep<Facade>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `nject::__private::Resolve<'_, Provider, nject::__private::Dep<Facade>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `Provider` to implement `nject::Provider<'_, Facade>`
   --> tests/ui/missing_dependency_with_imports.rs:14:1
    |

@@ -4,29 +4,29 @@ error[E0277]: `&u8` cannot be provided by `P`
 9 |     let _ = P.provide::<String>();
   |                         ^^^^^^ `&u8` is not provided by `P`
   |
-  = help: the trait `Injectable<'_, P>` is not implemented for `&u8`
+  = help: the trait `nject::__private::Resolve<'_, P, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&u8`
   = note: `P` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the following other types implement trait `Injectable<'prov, Provider>`
+  = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
  --> tests/ui/scope_only_factory_is_not_on_root.rs:3:1
   |
-3 | #[provider]
-  | ^^^^^^^^^^^
-  | |
-  | `&'nject_out PScope<'prov>` implements `Injectable<'prov, NjectInScope>`
-  | `PScope<'scope>` implements `Injectable<'prov, NjectProvider>`
+3 |   #[provider]
+  |   ^^^^^^^^^^^
+  |   |
+  |   `&'nject_out PScope<'prov>` implements `nject::__private::Resolve<'prov, NjectInScope, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
+  |   `PScope<'scope>` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
   |
  ::: src/type_selection.rs
   |
-  | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-  = note: required for `P` to implement `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+  | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+  | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+  | |______________________________________________________________________________________________________^ `&'prov (dyn Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
 note: required for `P` to implement `nject::__private::ProvideAt<'_, String, nject::__private::At<1>>`
  --> tests/ui/scope_only_factory_is_not_on_root.rs:3:1
   |
 3 | #[provider]
   | ^^^^^^^^^^^ type parameter would need to implement `nject::__private::ProvideAt<'_, String, nject::__private::At<1>>`
-  = note: 1 redundant requirement hidden
-  = note: required for `P` to implement `nject::__private::Resolve<'_, nject::__private::Dep<String>, (nject::__private::Bool<true>, nject::__private::At<1>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+  = note: required for `String` to implement `nject::__private::Resolve<'_, P, nject::__private::Dep<String>, (nject::__private::Bool<true>, nject::__private::At<1>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `P` to implement `Provider<'_, String>`
  --> tests/ui/scope_only_factory_is_not_on_root.rs:3:1
   |

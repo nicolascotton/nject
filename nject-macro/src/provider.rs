@@ -1,8 +1,9 @@
 use crate::core::{
     DeriveInput, FieldFactoryExpr, TypedFactory, borrow_fn, collection::group_by, elide_to_prov,
-    ensure_path_only_attr, error, fresh_ident, input_request, is_long_ref, member, request_bound,
-    request_value, shorten_shared_ref, shorten_shared_ref_to_borrow, type_key::import_key,
-    uses_params, with_lint_attrs, written_request,
+    ensure_path_only_attr, error, fresh_ident, higher_ranked_request_bound, inject_impl,
+    input_request, is_long_ref, member, request_bound, request_value, shorten_shared_ref,
+    shorten_shared_ref_to_borrow, type_key::import_key, uses_params, with_lint_attrs,
+    written_request,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
@@ -598,7 +599,7 @@ fn gen_sources(
     let marker_output = marker.declaration();
     let dep = quote! { ::nject::__private::Dep<#requested> };
     let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
-    let provide_value = request_value(&dep, &quote! { self });
+    let provide_value = request_value(&dep, &quote! { self }, &quote! { Self });
     // Generic imports may be the same module for some generic args: checked where the provider is
     // used. Concrete imports are checked where they're declared (see `distinct_imports_check`).
     let distinct_bound = (modules.len() > 1 && modules.iter().any(|m| m.is_generic))
@@ -1087,7 +1088,7 @@ fn provide_entries_on_struct(
                 .collect::<Vec<_>>();
             let values = requests
                 .iter()
-                .map(|request| request_value(request, &quote! { self }))
+                .map(|request| request_value(request, &quote! { self }, &quote! { Self }))
                 .collect::<Vec<_>>();
             let (ty, inputs, value) = match scope {
                 None => (
@@ -1443,6 +1444,14 @@ fn gen_scope_output(
         let covariant = !scope_fields.iter().any(|f| uses_params(&scope_lifetime_param, &f.ty));
         let in_scope = fresh_ident(format_ident!("NjectInScope"), &quote! { #scope_type #where_predicates });
         let shortened = quote! { #scope_ident<'prov, #(#generic_keys),*> };
+        let self_injectable_covariant = inject_impl(
+            &quote! { #scope_type #where_predicates #in_scope },
+            quote! { 'prov, #short, #(#generic_params,)* #in_scope },
+            &in_scope.to_token_stream(),
+            &quote! { &#short #shortened },
+            quote! { 'prov: #short, #in_scope: ::nject::__private::InScope<'prov, #shortened>, #where_predicates },
+            quote! { provider.scope() },
+        );
         let self_injectable = match covariant {
             true => quote! {
                 #[doc(hidden)]
@@ -1456,26 +1465,22 @@ fn gen_scope_output(
                 }
 
                 #[doc(hidden)]
-                impl<'prov, #short, #(#generic_params,)* #in_scope> ::nject::Injectable<'prov, #in_scope> for &#short #shortened
-                    where 'prov: #short, #in_scope: ::nject::__private::InScope<'prov, #shortened>, #where_predicates
-                {
-                    #[inline]
-                    fn inject(provider: &'prov #in_scope) -> Self {
-                        provider.scope()
-                    }
-                }
+                #self_injectable_covariant
             },
-            false => quote! {
-                #[doc(hidden)]
-                impl<'prov, #short, #(#scope_generic_params),*> ::nject::Injectable<'prov, #scope_type> for &#short #scope_type
-                    where 'prov: #short, #where_predicates
-                {
-                    #[inline]
-                    fn inject(provider: &'prov #scope_type) -> Self {
-                        provider
-                    }
+            false => {
+                let self_injectable = inject_impl(
+                    &quote! { #scope_type #where_predicates },
+                    quote! { 'prov, #short #(, #scope_generic_params)* },
+                    &scope_type,
+                    &quote! { &#short #scope_type },
+                    quote! { 'prov: #short, #where_predicates },
+                    quote! { provider },
+                );
+                quote! {
+                    #[doc(hidden)]
+                    #self_injectable
                 }
-            },
+            }
         };
         let scope_methods = gen_methods(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates);
         // The scope's fields are its sources: each field after the first gets the fields before it
@@ -1510,8 +1515,9 @@ fn gen_scope_output(
                     quote!{#ident}
                 },
                 (false, Some(partial)) if layered[i] => {
+                    let partial_ty = partial.ty(&quote! { '_ }, &quote! { '_ }, &quote! { Self }, i);
                     let partial = partial.value(&quote! { Self }, &quote! { self }, i);
-                    let value = request_value(&written_request(scope_fields[i].ty.to_token_stream()), &quote! { provider });
+                    let value = request_value(&written_request(scope_fields[i].ty.to_token_stream()), &quote! { provider }, &partial_ty);
                     quote! {
                         {
                             let provider = &#partial;
@@ -1533,8 +1539,7 @@ fn gen_scope_output(
                 match &partial {
                     Some(partial) if layered[i] => {
                         let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
-                        let bound = request_bound(&partial_ty, &written_request(ty.to_token_stream()), &borrow.to_token_stream());
-                        quote! { for<#borrow> #bound }
+                        higher_ranked_request_bound(&partial_ty, &written_request(ty.to_token_stream()), &borrow)
                     }
                     _ => quote! { Self: ::nject::Provider<'scope, #ty>, },
                 }

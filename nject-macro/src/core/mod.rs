@@ -274,22 +274,85 @@ pub fn field_request(ty: TokenStream) -> TokenStream {
     }
 }
 
+/// The predicates requiring `provider` to give `request` at the borrow `lifetime` (see
+/// `nject::__private::Resolve`, implemented by the value): its key, then the value given for it.
+fn request_predicates(
+    provider: &TokenStream,
+    request: &TokenStream,
+    lifetime: &TokenStream,
+) -> [TokenStream; 2] {
+    let key_of = quote! { ::nject::__private::KeyOf<#request, &#lifetime ()> };
+    [
+        quote! { #provider: #key_of },
+        quote! {
+            <#request as ::nject::__private::Request<&#lifetime ()>>::Value:
+                ::nject::__private::Resolve<#lifetime, #provider, #request, <#provider as #key_of>::K>
+        },
+    ]
+}
+
 /// The bound requiring `provider` to give `request` at the borrow `lifetime` (see
-/// `nject::__private::Resolve`): a `where` predicate.
+/// `request_predicates`): `where` predicates, each followed by a comma.
 pub fn request_bound(
     provider: &TokenStream,
     request: &TokenStream,
     lifetime: &TokenStream,
 ) -> TokenStream {
+    let [key, value] = request_predicates(provider, request, lifetime);
+    quote! { #key, #value, }
+}
+
+/// `request_bound`, for every borrow `lifetime` (`for<'l>`), which `provider` names.
+pub fn higher_ranked_request_bound(
+    provider: &TokenStream,
+    request: &TokenStream,
+    lifetime: &Lifetime,
+) -> TokenStream {
+    let [key, value] = request_predicates(provider, request, &lifetime.to_token_stream());
+    quote! { for<#lifetime> #key, for<#lifetime> #value, }
+}
+
+/// The impl creating an injectable, `self_ty`, from the provider `provider` borrowed for `'prov`:
+/// its impl of `nject::__private::Resolve` for any request, with the key of a provider without a
+/// source for it (see `nject::__private::Inject`). `generics` are the impl's params, with `'prov`
+/// and `provider`, and `body` creates the value from `provider`. `names` are the tokens that the
+/// params it adds can't clash with.
+pub fn inject_impl(
+    names: &TokenStream,
+    generics: TokenStream,
+    provider: &TokenStream,
+    self_ty: &TokenStream,
+    predicates: TokenStream,
+    body: TokenStream,
+) -> TokenStream {
+    let request = fresh_ident(format_ident!("NjectRequest"), names);
+    let number = fresh_ident(format_ident!("NjectNumber"), names);
+    let borrow = fresh_ident(format_ident!("NjectBorrow"), names);
+    let key = quote! {
+        (::nject::__private::Bool<false>, #number, #borrow, ::nject::__private::At<0>)
+    };
     quote! {
-        #provider: ::nject::__private::KeyOf<#request, &#lifetime ()>
-            + ::nject::__private::Resolve<#lifetime, #request, <#provider as ::nject::__private::KeyOf<#request, &#lifetime ()>>::K>,
+        impl<#generics, #request, #number, #borrow> ::nject::__private::Resolve<'prov, #provider, #request, #key> for #self_ty
+            where #predicates
+        {
+            #[inline]
+            fn resolve(provider: &'prov #provider) -> Self {
+                #body
+            }
+        }
     }
 }
 
-/// The value of `request` given by the provider `provider` (an expression).
-pub fn request_value(request: &TokenStream, provider: &TokenStream) -> TokenStream {
-    quote! { ::nject::__private::resolve::<#request, _>(#provider) }
+/// The value of `request` given by the provider `provider` (an expression) of type `provider_ty`.
+/// The type is written: inferred from the argument, it would be unknown while rustc first tries to
+/// prove the bounds of the call, where every impl of `nject::__private::Resolve` for the value
+/// could apply, and rustc would explore the whole dependency chain below it.
+pub fn request_value(
+    request: &TokenStream,
+    provider: &TokenStream,
+    provider_ty: &TokenStream,
+) -> TokenStream {
+    quote! { ::nject::__private::resolve::<#request, #provider_ty>(#provider) }
 }
 
 /// Whether tokens name the lifetime `'name`, including in groups.

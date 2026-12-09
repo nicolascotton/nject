@@ -1,24 +1,26 @@
-error[E0277]: `Provider` cannot iterate over `u16`
+error[E0277]: `u8` cannot be provided by `Provider`
   --> tests/ui/iterated_export_misses_a_dependency.rs:17:29
    |
 17 |     let _ = provider.iter::<u16>().count();
-   |                             ^^^ `u16` is not given by a `#[provide]` of `Provider` or exported by the modules it imports, or one of its sources misses a dependency
+   |                             ^^^ `u8` is not provided by `Provider`
    |
-help: the trait `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `Provider`
-  --> tests/ui/iterated_export_misses_a_dependency.rs:12:1
+   = help: the trait `nject::__private::Resolve<'_, Provider, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u8>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u8`
+   = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
+  --> tests/ui/iterated_export_misses_a_dependency.rs:3:1
    |
-12 | struct Provider(#[import] Module);
-   | ^^^^^^^^^^^^^^^
-   = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported (`#[export]`) by the modules it imports, created with their dependencies
-help: `__NjectPartialProvider<'nject_l, 'nject_o, NjectOuter, NJECT_K>` implements trait `nject::__private::Resolve<'p, R, K>`
-  --> tests/ui/iterated_export_misses_a_dependency.rs:9:1
+ 3 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Module` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
+...
+ 9 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Provider` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
    |
- 9 | #[injectable]
-   | ^^^^^^^^^^^^^
-   | |
-   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<1>)>`
-   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<2>)>`
-   | `nject::__private::Resolve<'prov, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<3>)>`
+  ::: src/type_selection.rs
+   |
+   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+   | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+   | |______________________________________________________________________________________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
 note: required for `Module` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, u16, Provider>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:4:1
    |

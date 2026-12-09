@@ -66,7 +66,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     let request = input_request(i.ty.to_token_stream());
                     (
                         request_bound(&provider_ty, &request, &quote! { 'prov }),
-                        request_value(&request, &quote! { provider }),
+                        request_value(&request, &quote! { provider }, &provider_ty),
                     )
                 })
                 .unzip();

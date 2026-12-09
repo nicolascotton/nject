@@ -4,32 +4,31 @@ error[E0277]: `u16` cannot be provided by `nject::__private::WithModules<()>`
 26 |     let _provider: Provider = init!(PoolModule, ConfigModule);
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `u16` is not provided by `nject::__private::WithModules<()>`
    |
-   = help: the trait `Injectable<'_, nject::__private::WithModules<()>>` is not implemented for `u16`
+   = help: the trait `nject::__private::Resolve<'_, nject::__private::WithModules<()>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u16>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u16`
    = note: `nject::__private::WithModules<()>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-help: the following other types implement trait `Injectable<'prov, Provider>`
+   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
   --> tests/ui/init_modules_in_wrong_order.rs:3:1
    |
- 3 | #[injectable]
-   | ^^^^^^^^^^^^^ `ConfigModule` implements `Injectable<'prov, NjectProvider>`
+ 3 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `ConfigModule` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
 ...
-12 | #[injectable]
-   | ^^^^^^^^^^^^^ `PoolModule` implements `Injectable<'prov, NjectProvider>`
+12 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `PoolModule` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
 ...
-20 | #[injectable]
-   | ^^^^^^^^^^^^^ `Provider` implements `Injectable<'prov, NjectProvider>`
+20 |   #[injectable]
+   |   ^^^^^^^^^^^^^ `Provider` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
    |
   ::: src/type_selection.rs
    |
-   | impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `Injectable<'prov, P>`
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u16>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-note: required for `PoolModule` to implement `Injectable<'_, nject::__private::WithModules<()>>`
+   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+   | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+   | |______________________________________________________________________________________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
+note: required for `PoolModule` to implement `nject::__private::Resolve<'_, nject::__private::WithModules<()>, nject::__private::Dep<PoolModule>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
   --> tests/ui/init_modules_in_wrong_order.rs:12:1
    |
 12 | #[injectable]
-   | ^^^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, nject::__private::WithModules<()>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::Resolve<'_, nject::__private::Dep<PoolModule>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   | ^^^^^^^^^^^^^ type parameter would need to implement `nject::__private::Resolve<'_, nject::__private::WithModules<()>, nject::__private::Dep<PoolModule>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::Provider<'_, PoolModule>`
    = note: required for `nject::__private::WithModules<()>` to implement `nject::__private::InitProvider<'_, PoolModule>`
    = note: this error originates in the macro `init` which comes from the expansion of the derive macro `::nject::__private::InjectableHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

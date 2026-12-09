@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, Factory, ensure_unreserved_lifetimes, error, fresh_ident, input_request,
-    request_bound, with_lint_attrs,
+    DeriveInput, Factory, ensure_unreserved_lifetimes, error, fresh_ident, inject_impl,
+    input_request, request_bound, with_lint_attrs,
 };
 use crate::injectable::factory_body;
 use proc_macro::TokenStream;
@@ -34,19 +34,15 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         })
         .collect::<Vec<_>>();
     let where_predicates = input.where_predicates();
-    let creation_output = factory_body(&generic_params, &attributes, false);
-    let impl_output = quote! {
-        impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
-            where
-                #prov_lifetimes
-                #(#input_bounds)* #where_predicates
-        {
-            #[inline]
-            fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
-                #creation_output
-            }
-        }
-    };
+    let creation_output = factory_body(&generic_params, &attributes, false, &provider_ty);
+    let impl_output = inject_impl(
+        &names,
+        quote! { 'prov, #(#generic_params,)* #provider_param },
+        &provider_ty,
+        &quote! { #ident<#(#generic_keys),*> },
+        quote! { #prov_lifetimes #(#input_bounds)* #where_predicates },
+        creation_output,
+    );
     let impl_output = with_lint_attrs(&input, impl_output);
     let output = quote! {
         #input

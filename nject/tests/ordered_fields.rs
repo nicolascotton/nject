@@ -2,7 +2,7 @@
 //! those after its sources the sources of the fields before them, else what the provider creating
 //! it gives.
 
-use nject::{Injectable, Iterable, Provider, init, injectable, module, provider};
+use nject::{init, inject, injectable, module, provider};
 use std::sync::Arc;
 
 struct ConnStr(&'static str);
@@ -82,16 +82,8 @@ fn module_field_after_an_export_field_should_get_its_value() {
 #[test]
 fn sources_of_the_fields_before_should_win_over_the_provider_creating_the_struct() {
     // Given
+    #[inject(|conn: &ConnStr, port: u16| Self(format!("{}:{port}", conn.0)))]
     struct Endpoint(String);
-    impl<'prov, P: Provider<'prov, &'prov ConnStr> + Provider<'prov, u16>> Injectable<'prov, P>
-        for Endpoint
-    {
-        fn inject(provider: &'prov P) -> Self {
-            let conn: &ConnStr = provider.provide();
-            let port: u16 = provider.provide();
-            Self(format!("{}:{port}", conn.0))
-        }
-    }
     #[provider]
     #[provide(&'prov ConnStr, &self.0)]
     #[provide(u16, 5432)]
@@ -115,35 +107,6 @@ fn sources_of_the_fields_before_should_win_over_the_provider_creating_the_struct
         (app.before.0, app.after.0),
         ("outer:5432".into(), "inner:5432".into())
     );
-}
-
-#[test]
-fn fields_after_a_source_should_iterate_the_provider_creating_the_struct_then_the_fields_before() {
-    // Given
-    struct Values(Vec<u8>, u8);
-    impl<'prov, P: Iterable<'prov, u8> + Provider<'prov, u8>> Injectable<'prov, P> for Values {
-        fn inject(provider: &'prov P) -> Self {
-            Self(provider.iter().collect(), provider.provide())
-        }
-    }
-    #[provider]
-    #[provide(u8, 1)]
-    struct Outer;
-    #[injectable]
-    #[provider]
-    struct App {
-        #[provide(u8, |two| *two)]
-        #[inject(2)]
-        two: u8,
-        #[provide(u8, |three| *three)]
-        #[inject(3)]
-        three: u8,
-        values: Values,
-    }
-    // When
-    let app: App = Outer.provide();
-    // Then
-    assert_eq!((app.values.0, app.values.1), (vec![1, 2, 3], 3));
 }
 
 #[test]
@@ -294,12 +257,8 @@ fn scope_field_should_get_the_scope_fields_before_it() {
 #[test]
 fn fields_between_many_sources_should_get_the_sources_before_them() {
     // Given
-    struct Seen(u8, Vec<u8>);
-    impl<'prov, P: Iterable<'prov, u8> + Provider<'prov, u8>> Injectable<'prov, P> for Seen {
-        fn inject(provider: &'prov P) -> Self {
-            Self(provider.provide(), provider.iter().collect())
-        }
-    }
+    #[injectable]
+    struct Seen(u8);
     #[injectable]
     #[module]
     #[export(u8, 10)]
@@ -325,7 +284,7 @@ fn fields_between_many_sources_should_get_the_sources_before_them() {
         after_c: Seen,
         #[import]
         ten: TenModule,
-        // A module before the values: they win, and it is iterated first.
+        // A module before the values: they win.
         after_ten: Seen,
         #[provide(u8, |v| *v)]
         #[inject(4)]
@@ -351,16 +310,7 @@ fn fields_between_many_sources_should_get_the_sources_before_them() {
         &app.after_ten,
         &app.last,
     ];
-    assert_eq!(
-        seen.map(|s| (s.0, s.1.clone())),
-        [
-            (0, vec![0]),
-            (1, vec![0, 1]),
-            (3, vec![0, 1, 2, 3]),
-            (3, vec![0, 10, 1, 2, 3]),
-            (7, vec![0, 10, 1, 2, 3, 4, 5, 6, 7]),
-        ]
-    );
+    assert_eq!(seen.map(|s| s.0), [0, 1, 3, 3, 7]);
 }
 
 #[test]
@@ -545,16 +495,8 @@ fn field_should_decorate_the_source_of_its_type_given_by_a_field_before_it() {
 fn fields_after_the_sources_should_get_the_long_references_of_the_provider_creating_the_struct() {
     // Given
     struct Config(u8);
-    struct Seen(u8, Vec<u8>);
-    impl<'prov, P> Injectable<'prov, P> for Seen
-    where
-        P: Provider<'prov, &'prov Config> + Iterable<'prov, &'prov Config>,
-    {
-        fn inject(provider: &'prov P) -> Self {
-            let last: &Config = provider.provide();
-            Self(last.0, provider.iter().map(|c| c.0).collect())
-        }
-    }
+    #[inject(|last: &Config| Self(last.0))]
+    struct Seen(u8);
     #[module]
     #[export(&'a Config, self.0)]
     struct ConfigModule<'a>(&'a Config);
@@ -588,7 +530,7 @@ fn fields_after_the_sources_should_get_the_long_references_of_the_provider_creat
     // When
     let app: App = outer.provide();
     // Then
-    assert_eq!((app.seen.0, app.seen.1), (1, vec![0, 2, 1]));
+    assert_eq!(app.seen.0, 1);
     assert_eq!(outlives_the_borrow(&outer).0, 1);
 }
 
@@ -596,16 +538,8 @@ fn fields_after_the_sources_should_get_the_long_references_of_the_provider_creat
 fn field_should_get_the_long_references_exported_by_a_module_imported_before_it() {
     // Given
     struct Dep(u8);
-    struct Seen(u8, usize);
-    impl<'prov, P> Injectable<'prov, P> for Seen
-    where
-        P: Provider<'prov, &'prov Dep> + Iterable<'prov, &'prov Dep>,
-    {
-        fn inject(provider: &'prov P) -> Self {
-            let dep: &Dep = provider.provide();
-            Self(dep.0, provider.iter().count())
-        }
-    }
+    #[inject(|dep: &Dep| Self(dep.0))]
+    struct Seen(u8);
     #[injectable]
     #[module]
     #[export(&'a Dep, self.0)]
@@ -624,7 +558,7 @@ fn field_should_get_the_long_references_exported_by_a_module_imported_before_it(
     // When
     let app: App = outer.provide();
     // Then
-    assert_eq!((app.seen.0, app.seen.1), (5, 2));
+    assert_eq!(app.seen.0, 5);
 }
 
 #[test]

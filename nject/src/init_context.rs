@@ -58,7 +58,8 @@ pub trait Import<Module> {
 
 impl<'p, T> Provider<'p, T> for WithModules<()>
 where
-    Self: KeyOf<Dep<T>, &'p ()> + Resolve<'p, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
+    Self: KeyOf<Dep<T>, &'p ()>,
+    T: Resolve<'p, Self, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
 {
     #[inline]
     fn provide(&'p self) -> T {
@@ -366,7 +367,8 @@ macro_rules! with_modules_impls {
 
         impl<'p, $($generics)*, T> Provider<'p, T> for WithModules<$modules>
         where
-            Self: KeyOf<Dep<T>, &'p ()> + Resolve<'p, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
+            Self: KeyOf<Dep<T>, &'p ()>,
+            T: Resolve<'p, Self, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
         {
             #[inline]
             fn provide(&'p self) -> T {

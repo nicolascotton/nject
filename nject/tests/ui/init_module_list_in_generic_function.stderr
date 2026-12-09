@@ -4,11 +4,11 @@ error[E0283]: type annotations needed
 11 |     init!(M<T>)
    |     ^^^^^^^^^^^ cannot infer type for tuple `(nject::__private::Bool<_>, nject::__private::At<_>, nject::__private::Bool<_>, nject::__private::At<0>)`
    |
-   = note: multiple `impl`s satisfying `nject::__private::WithModules<&M<T>>: nject::__private::Resolve<'_, nject::__private::Dep<u8>, (nject::__private::Bool<_>, nject::__private::At<_>, nject::__private::Bool<_>, nject::__private::At<0>)>` found in the `nject` crate:
-           - impl<'p, P, R, N, A> nject::__private::Resolve<'p, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<false>, A)> for P
-             where the constant `N` has type `usize`, R: nject::__private::Request<&'p ()>, P: nject::__private::ProvideAt<'p, <R as nject::__private::Request<&'p ()>>::Value, nject::__private::At<N>>;
-           - impl<'p, P, R, N, A> nject::__private::Resolve<'p, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<true>, A)> for P
-             where the constant `N` has type `usize`, R: nject::__private::Request<&'p ()>, P: nject::__private::ProvideAtBorrow<'p, <R as nject::__private::Request<&'p ()>>::Value, nject::__private::At<N>>;
+   = note: multiple `impl`s satisfying `u8: nject::__private::Resolve<'_, nject::__private::WithModules<&M<T>>, nject::__private::Dep<u8>, (nject::__private::Bool<_>, nject::__private::At<_>, nject::__private::Bool<_>, nject::__private::At<0>)>` found in the `nject` crate:
+           - impl<'p, T, P, R, N, A> nject::__private::Resolve<'p, P, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<false>, A)> for T
+             where the constant `N` has type `usize`, P: nject::__private::ProvideAt<'p, T, nject::__private::At<N>>;
+           - impl<'p, T, P, R, N, A> nject::__private::Resolve<'p, P, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<true>, A)> for T
+             where the constant `N` has type `usize`, P: nject::__private::ProvideAtBorrow<'p, T, nject::__private::At<N>>;
    = note: required for `nject::__private::WithModules<&M<T>>` to implement `Provider<'_, u8>`
    = note: required for `nject::__private::WithModules<&M<T>>` to implement `nject::__private::InitProvider<'_, u8>`
    = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)
