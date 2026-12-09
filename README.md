@@ -546,7 +546,7 @@ fn main() {
 ```
 A field whose type has lifetimes that no source gives (ex: `service: Service<'a>`) is created, with its dependencies, by the provider creating the struct, which outlives them. To create it from what the struct gives, give it a factory naming its lifetimes (ex: `#[inject(|logger: &'a Logger, config: &Config| Service { logger, port: config.port })]`).
 #### Limitations
-1. The fields don't get what the struct gives with `#[provide]` and `#[export]` attributes using `self` or `Self`, on the struct or on its fields (ex: `#[provide(&'prov Dep, &self.dep)]`): the struct is only complete once all its fields are created.
+1. The fields don't get what the struct gives with `#[provide]` and `#[export]` attributes using `self`, on the struct or on its fields (ex: `#[provide(&'prov Dep, &self.dep)]`): the struct is only complete once all its fields are created.
 
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch: a module gets the exports of the modules imported before it. When creating a module requires the exports of a module that the provider doesn't import before it, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`).

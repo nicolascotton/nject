@@ -1264,7 +1264,7 @@ const SCOPE_PROVIDER: &str = "__nject_provider";
 /// Any other `self` is kept (ex: `self.method()`, `generic(self)`, `self::item`): the scope derefs
 /// to the provider. Groups are included (ex: `format!("{}", self.value)`), but not nested `impl`,
 /// `trait`, `struct`, `enum`, `union` and `mod` items, which have their own `self` and `Self`.
-fn replace_self(
+pub(crate) fn replace_self(
     tokens: proc_macro2::TokenStream,
     provider_type: &proc_macro2::TokenStream,
     provider: Option<&Ident>,

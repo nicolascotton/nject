@@ -350,8 +350,31 @@ fn field_factory_using_the_struct_should_not_be_given_to_the_fields_after_it() {
     struct App {
         #[inject("!")]
         suffix: &'static str,
-        // Use the struct, only complete once all its fields are created.
+        // Uses the struct, only complete once all its fields are created.
         #[provide(String, |name| format!("{}{}", name.0, self.suffix))]
+        #[inject(Name("hi"))]
+        name: Name,
+        greeting: Greeting,
+    }
+    // When
+    let app: App = Outer.provide();
+    // Then
+    assert_eq!(app.greeting.0, "outer");
+    assert_eq!(app.provide::<String>(), "hi!");
+}
+
+#[test]
+fn field_factory_using_the_struct_type_should_be_given_to_the_fields_after_it() {
+    // Given
+    struct Name(&'static str);
+    #[injectable]
+    struct Greeting(#[inject(|greeting: Option<String>| greeting.unwrap())] String);
+    #[provider]
+    struct Outer;
+    #[injectable]
+    #[provider]
+    struct App {
+        // `Self` is the struct's type: it doesn't need the struct.
         #[provide(Option<String>, |name| Self::greet(name))]
         #[inject(Name("hi"))]
         name: Name,
@@ -359,15 +382,14 @@ fn field_factory_using_the_struct_should_not_be_given_to_the_fields_after_it() {
     }
     impl App {
         fn greet(name: &Name) -> Option<String> {
-            Some(name.0.to_owned())
+            Some(format!("{} there", name.0))
         }
     }
     // When
     let app: App = Outer.provide();
     // Then
-    assert_eq!(app.greeting.0, "outer");
-    assert_eq!(app.provide::<String>(), "hi!");
-    assert_eq!(app.provide::<Option<String>>().as_deref(), Some("hi"));
+    assert_eq!(app.greeting.0, "hi there");
+    assert_eq!(app.provide::<Option<String>>().as_deref(), Some("hi there"));
 }
 
 #[test]
@@ -1007,6 +1029,64 @@ fn values_given_by_attributes_on_the_struct_with_a_path_in_the_module_should_be_
     let app: App = Outer.provide();
     // Then
     assert_eq!(app.user.0, 10);
+}
+
+#[test]
+fn values_given_by_attributes_on_the_struct_using_its_type_should_be_given_to_its_fields() {
+    // Given
+    #[injectable]
+    struct Uses(u8);
+    #[injectable]
+    struct Label(String);
+    #[injectable]
+    struct Counter(u16);
+    #[injectable]
+    struct Values<T: 'static>(Vec<T>);
+    #[provider]
+    struct Outer;
+    // `Self` is the struct's type: it doesn't need the struct.
+    #[injectable]
+    #[provider]
+    #[provide(u8, Self::BASE + 1)]
+    #[provide(String, |value: u8| format!("{}:{value}", Self::NAME))]
+    struct App {
+        uses: Uses,
+        label: Label,
+    }
+    impl App {
+        const BASE: u8 = 41;
+        const NAME: &'static str = "app";
+    }
+    #[injectable]
+    #[provider]
+    #[provide(Vec<T>, vec![T::default(); Self::LEN])]
+    struct Generic<'a, T: Default + Clone + 'static> {
+        values: Values<T>,
+        #[inject(core::marker::PhantomData)]
+        marker: core::marker::PhantomData<&'a ()>,
+    }
+    impl<T: Default + Clone + 'static> Generic<'_, T> {
+        const LEN: usize = 2;
+    }
+    #[injectable]
+    #[module]
+    #[export(u16, Self::start())]
+    struct Module {
+        counter: Counter,
+    }
+    impl Module {
+        fn start() -> u16 {
+            7
+        }
+    }
+    // When
+    let app: App = Outer.provide();
+    let generic: Generic<u8> = Outer.provide();
+    let module: Module = Outer.provide();
+    // Then
+    assert_eq!((app.uses.0, app.label.0.as_str()), (42, "app:42"));
+    assert_eq!(generic.values.0, [0, 0]);
+    assert_eq!(module.counter.0, 7);
 }
 
 #[test]
