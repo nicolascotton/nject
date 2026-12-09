@@ -7,7 +7,7 @@ use crate::core::{
 };
 use crate::partial::{PartialInput, SourceField, gen_partial};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
     Field, GenericParam, Ident, Lifetime, LifetimeParam, Member, Token, Type,
     ext::IdentExt,
@@ -469,64 +469,206 @@ fn gen_sources(
             }
         },
     );
-    let provide_impls = entries.iter().zip(provide_numbers).map(
-        |(
-            ProvideEntry { ty, body, inputs },
-            number,
-        )| {
+    // A body using the provider gets its view at its position (see `nject::__private::View`).
+    let view = Ident::new("__nject_self", Span::call_site());
+    let bodies = entries
+        .iter()
+        .zip(provide_numbers)
+        .map(|(ProvideEntry { ty, body, .. }, number)| {
+            let (body, uses_self) = view_self(body.clone(), &view);
+            let own = borrow_fn(ty.clone());
+            match uses_self {
+                true => (
+                    quote! {
+                        let #view = ::nject::__private::View::<Self, #own, #number>::of(self);
+                        #body
+                    },
+                    true,
+                ),
+                false => (body, false),
+            }
+        })
+        .collect::<Vec<_>>();
+    // Then the provider gives its sources to its views too, resolving their factory inputs with
+    // the view requesting them (see `nject::__private::ProvideVia`).
+    let viewed = entries_use_self(entries);
+    let requester = fresh_ident(format_ident!("NjectRequester"), &names);
+    let requester_value = Ident::new("__nject_requester", Span::mixed_site());
+    let provide_impls = entries.iter().zip(provide_numbers).zip(&bodies).map(
+        |((ProvideEntry { ty, inputs, .. }, number), (body, uses_self))| {
             // An input asking for the type of its `#[provide]` gets the source before it (see
             // `nject::__private::Previous`).
+            let own = borrow_fn(ty.clone());
             let requests = inputs
                 .iter()
                 .map(|(_, request)| {
-                    let own = borrow_fn(ty.clone());
                     quote! { ::nject::__private::Previous<#request, #own, ::nject::__private::Number<#number>> }
                 })
                 .collect::<Vec<_>>();
-            let bindings = inputs.iter().map(|(binding, _)| binding);
-            let values = requests
-                .iter()
-                .map(|request| request_value(request, &quote! { self }, &quote! { Self }));
-            let body = quote! {
-                #(let #bindings = #values;)*
-                #body
-            };
-            let inputs = requests
-                .iter()
-                .map(|request| request_bound(&quote! { Self }, request, &quote! { 'prov }))
-                .collect::<Vec<_>>();
             let parsed = syn::parse2::<Type>(ty.clone()).ok();
-            let (output_param, outlives, output_ty, result) = match &parsed {
-                Some(parsed) => shorten_shared_ref(parsed, body.clone(), &short),
-                None => (quote! {}, quote! {}, ty.clone(), body.clone()),
-            };
-            // A long reference, for the temporary providers of the structs it creates: for the
-            // borrow (see `nject::__private::LongLeaf`).
-            let borrow_impl = parsed.as_ref().filter(|p| is_long_ref(p)).map(|parsed| {
-                let (output_param, outlives, output_ty, result) =
-                    shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
+            // With views, the body is compiled once, in a method taking the inputs, so that its
+            // errors are reported once.
+            let method = format_ident!("__nject_provide_{}", number.to_string());
+            let params = (0..requests.len())
+                .map(|i| Ident::new(&format!("__nject_input_{i}"), Span::mixed_site()))
+                .collect::<Vec<_>>();
+            let body_method = viewed.then(|| {
+                let bindings = inputs.iter().map(|(binding, _)| binding);
                 quote! {
-                    impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAtBorrow<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                        where #outlives #where_predicates #(#inputs)*
+                    impl<#(#provider_generics),*> #provider_type
+                        where #where_predicates
                     {
+                        #[doc(hidden)]
                         #[inline]
-                        fn provide_at_borrow(&'prov self) -> #output_ty {
-                           #result
+                        fn #method<'prov>(&'prov self, #(#params: <#requests as ::nject::__private::Request<&'prov ()>>::Value),*) -> #ty {
+                            #(let #bindings = #params;)*
+                            #body
                         }
                     }
                 }
             });
+            // A body using the provider requires the view requesting it to come after it. An error
+            // points at its type.
+            let reach = uses_self.then(|| {
+                let span = parsed.as_ref().map_or_else(Span::call_site, Spanned::span);
+                quote_spanned! {span=>
+                    #requester: ::nject::__private::Reach<#number>,
+                    <#requester as ::nject::__private::Reach<#number>>::Before: ::nject::__private::WrittenBefore,
+                }
+            });
+            // The impl giving the value, and the impl for the borrow for a long reference (see
+            // `nject::__private::LongLeaf`): `ProvideAt` for the provider itself, resolving the
+            // inputs with `self`, or with `via`, `ProvideVia` for its views, resolving them with
+            // the view requesting the value.
+            let impls = |via: bool| {
+                let (value, value_ty) = match via {
+                    true => (requester_value.to_token_stream(), requester.to_token_stream()),
+                    false => (quote! { self }, quote! { Self }),
+                };
+                let values = requests
+                    .iter()
+                    .map(|request| request_value(request, &value, &value_ty))
+                    .collect::<Vec<_>>();
+                let body = match viewed {
+                    true => quote! { self.#method(#(#values),*) },
+                    false => {
+                        let bindings = inputs.iter().map(|(binding, _)| binding);
+                        quote! {
+                            #(let #bindings = #values;)*
+                            #body
+                        }
+                    }
+                };
+                let bounds = requests
+                    .iter()
+                    .map(|request| request_bound(&value_ty, request, &quote! { 'prov }))
+                    .collect::<Vec<_>>();
+                let key = quote! { ::nject::__private::At<#number> };
+                let (generics, key, param, predicates) = match via {
+                    true => {
+                        let pattern = match requests.is_empty() {
+                            true => quote! { _ },
+                            false => requester_value.to_token_stream(),
+                        };
+                        (
+                            quote! { #(#provider_generics,)* #requester },
+                            quote! { #key, #requester },
+                            quote! { , #pattern: &'prov #requester },
+                            reach.clone(),
+                        )
+                    }
+                    false => (quote! { #(#provider_generics),* }, key, quote! {}, None),
+                };
+                let (provide, provide_fn) = match via {
+                    true => (format_ident!("ProvideVia"), format_ident!("provide_via")),
+                    false => (format_ident!("ProvideAt"), format_ident!("provide_at")),
+                };
+                let (provide_borrow, provide_borrow_fn) = (
+                    format_ident!("{provide}Borrow"),
+                    format_ident!("{provide_fn}_borrow"),
+                );
+                let (output_param, outlives, output_ty, result) = match &parsed {
+                    Some(parsed) => shorten_shared_ref(parsed, body.clone(), &short),
+                    None => (quote! {}, quote! {}, ty.clone(), body.clone()),
+                };
+                let borrow_impl = parsed.as_ref().filter(|p| is_long_ref(p)).map(|parsed| {
+                    let (output_param, outlives, output_ty, result) =
+                        shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
+                    quote! {
+                        impl<'prov, #output_param #generics> ::nject::__private::#provide_borrow<'prov, #output_ty, #key> for #provider_type
+                            where #outlives #where_predicates #(#bounds)* #predicates
+                        {
+                            #[inline]
+                            fn #provide_borrow_fn(&'prov self #param) -> #output_ty {
+                               #result
+                            }
+                        }
+                    }
+                });
+                quote! {
+                    impl<'prov, #output_param #generics> ::nject::__private::#provide<'prov, #output_ty, #key> for #provider_type
+                        where #outlives #where_predicates #(#bounds)* #predicates
+                    {
+                        #[inline]
+                        fn #provide_fn(&'prov self #param) -> #output_ty {
+                           #result
+                        }
+                    }
+
+                    #borrow_impl
+                }
+            };
+            let (provided, via) = (impls(false), viewed.then(|| impls(true)));
             quote! {
-                impl<'prov, #output_param #(#provider_generics),*> ::nject::__private::ProvideAt<'prov, #output_ty, ::nject::__private::At<#number>> for #provider_type
-                    where #outlives #where_predicates #(#inputs)*
+                #body_method
+                #provided
+                #via
+            }
+        },
+    );
+    // The imports, for the views: their exports resolve their inputs with the view requesting them.
+    let module_via_impls = modules.iter().zip(module_numbers).filter(|_| viewed).map(
+        |(ImportedModule { ty: module, path, .. }, number)| {
+            let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
+            let provide = quote! { ::nject::__private::ModuleProvide<'prov, #requested, #requester> };
+            let provide_short = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, #requester> };
+            let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #requester> };
+            quote! {
+                impl<'prov, #(#provider_generics,)* #requested, #requester> ::nject::__private::ProvideVia<'prov, #requested, ::nject::__private::At<#number>, #requester> for #provider_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        #as_module::Module: #provide,
                 {
                     #[inline]
-                    fn provide_at(&'prov self) -> #output_ty {
-                       #result
+                    fn provide_via(&'prov self, #requester_value: &'prov #requester) -> #requested {
+                        <#as_module::Module as #provide>::module_provide(#as_module::as_module(&self.#path), #requester_value)
                     }
                 }
 
-                #borrow_impl
+                impl<'prov, #(#provider_generics,)* #requested, #requester> ::nject::__private::ProvideViaBorrow<'prov, #requested, ::nject::__private::At<#number>, #requester> for #provider_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        #as_module::Module: #provide_short,
+                {
+                    #[inline]
+                    fn provide_via_borrow(&'prov self, #requester_value: &'prov #requester) -> #requested {
+                        <#as_module::Module as #provide_short>::module_provide_short(#as_module::as_module(&self.#path), #requester_value)
+                    }
+                }
+
+                impl<'prov, #(#provider_generics,)* #requested, #requester> ::nject::__private::ImportVia<'prov, ::nject::__private::At<#number>, #requested, #requester> for #provider_type
+                    where
+                        #where_predicates
+                        #module: ::nject::__private::AsModule<&'prov ()>,
+                        #as_module::Module: #iterate,
+                {
+                    #[inline]
+                    fn nth_export_via(&'prov self, #requester_value: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
+                        <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), #requester_value, index)
+                    }
+                }
             }
         },
     );
@@ -617,10 +759,33 @@ fn gen_sources(
             }
         }
     };
+    let own = fresh_ident(format_ident!("NjectOwn"), &names);
+    let position = fresh_ident(format_ident!("NJECT_POSITION"), &names);
+    let below_own = quote! { ::nject::__private::BelowOwn<#iterated, #own, #position> };
+    let iterate_via = viewed.then(|| {
+        quote! {
+            #[doc(hidden)]
+            impl<'prov, #(#provider_generics,)* #requested, #requester, #own, const #position: usize> ::nject::__private::IterateVia<'prov, #requested, #requester, #own, #position> for #provider_type
+                where
+                    #below_own: ::nject::__private::IterateSources<'prov, #requester, #requested>,
+                    #distinct_bound
+                    #where_predicates
+            {
+                const LEN: usize = <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::LEN;
+
+                #[inline]
+                fn nth_via(#requester_value: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
+                    <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::nth_value(#requester_value, index)
+                }
+            }
+        }
+    });
     quote! {
         #(#module_impls)*
+        #(#module_via_impls)*
         #(#provide_impls)*
         #iterable
+        #iterate_via
         #marker_output
 
         #[doc(hidden)]
@@ -1139,6 +1304,127 @@ fn replace_self(
     output
 }
 
+/// Replaces `self` with `view` (the provider's view at a `#[provide]`, see
+/// `nject::__private::View`) where a body uses the provider itself: not in field accesses
+/// (`self.field`, `self.0`), which stay the provider's, nor in paths (`self::item`). Nested items
+/// are skipped, as in `replace_self`. Returns whether any `self` was replaced: whether the body
+/// uses the provider.
+fn view_self(tokens: proc_macro2::TokenStream, view: &Ident) -> (proc_macro2::TokenStream, bool) {
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    let (mut output, mut replaced) = (proc_macro2::TokenStream::new(), false);
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        match token {
+            TokenTree::Ident(_) if starts_nested_item(&tokens, index) => {
+                let end = nested_item_end(&tokens, index);
+                output.extend(tokens[index..end].iter().cloned());
+                index = end;
+                continue;
+            }
+            TokenTree::Ident(i) if i == "self" => {
+                if let Some((call, len)) = view_method_call(&tokens[index + 1..], view) {
+                    output.extend(call);
+                    (index, replaced) = (index + 1 + len, true);
+                    continue;
+                }
+                if !is_field_access(&tokens[index + 1..]) && !is_path(&tokens[index + 1..]) {
+                    // With the span of `self`: errors then point at the expression using it.
+                    output.extend([TokenTree::Ident(Ident::new(&view.to_string(), i.span()))]);
+                    replaced = true;
+                } else {
+                    output.extend([token.clone()]);
+                }
+            }
+            TokenTree::Group(g) => {
+                let (stream, inner) = view_self(g.stream(), view);
+                let mut group = Group::new(g.delimiter(), stream);
+                group.set_span(g.span());
+                output.extend([TokenTree::Group(group)]);
+                replaced |= inner;
+            }
+            _ => output.extend([token.clone()]),
+        }
+        index += 1;
+    }
+    (output, replaced)
+}
+
+/// The call of a method of the view on `self` (`self.provide::<T>()`, `self.iter::<T>()`, see
+/// `nject::__private::View`), from the tokens after `self`: the call on the view's requests
+/// (`View::requests(view).provide::<T>()`, see `nject::__private::Requests`), and the number of
+/// tokens it replaces. On the view, which derefs to the provider, a request failing to compile
+/// would get rustc's suggestion to call the provider's own method instead, which compiles, skips
+/// the checks of the view, and can call the body back at runtime.
+fn view_method_call(next: &[TokenTree], view: &Ident) -> Option<(proc_macro2::TokenStream, usize)> {
+    let method = match next {
+        [TokenTree::Punct(dot), TokenTree::Ident(method), ..]
+            if dot.as_char() == '.' && (method == "provide" || method == "iter") =>
+        {
+            method
+        }
+        _ => return None,
+    };
+    // An optional turbofish (`::<T>`), after `.method`.
+    let mut end = 2;
+    if let [
+        TokenTree::Punct(a),
+        TokenTree::Punct(b),
+        TokenTree::Punct(open),
+        ..,
+    ] = &next[end..]
+        && a.as_char() == ':'
+        && a.spacing() == Spacing::Joint
+        && b.as_char() == ':'
+        && open.as_char() == '<'
+    {
+        // After `::<`, up to its closing `>` (not the one of a `->` in it).
+        let (mut depth, mut index) = (1, end + 3);
+        while depth > 0 {
+            if let TokenTree::Punct(p) = next.get(index)? {
+                let arrow = matches!(&next[index - 1], TokenTree::Punct(q) if q.as_char() == '-' && q.spacing() == Spacing::Joint);
+                match p.as_char() {
+                    '<' => depth += 1,
+                    '>' if !arrow => depth -= 1,
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+        end = index;
+    }
+    let args = match next.get(end) {
+        Some(TokenTree::Group(g))
+            if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty() =>
+        {
+            g
+        }
+        _ => return None,
+    };
+    let turbofish = next[2..end]
+        .iter()
+        .cloned()
+        .collect::<proc_macro2::TokenStream>();
+    // With the span of the method: errors then point at the request.
+    let span = method.span();
+    let view = Ident::new(&view.to_string(), span);
+    let mut call_args = Group::new(Delimiter::Parenthesis, view.into_token_stream());
+    call_args.set_span(args.span());
+    let call = quote_spanned! {span=> ::nject::__private::View::requests #call_args.#method #turbofish () };
+    Some((call, end + 1))
+}
+
+/// Whether a body of `entries` uses the provider itself, and so gets its view (see `view_self`).
+fn entries_use_self(entries: &[ProvideEntry]) -> bool {
+    let view = Ident::new("__nject_self", Span::call_site());
+    entries.iter().any(|e| view_self(e.body.clone(), &view).1)
+}
+
+/// Whether the tokens after `self` make it a path (`self::item`).
+fn is_path(next: &[TokenTree]) -> bool {
+    matches!(next, [TokenTree::Punct(p), ..] if p.as_char() == ':' && p.spacing() == Spacing::Joint)
+}
+
 /// Whether the identifier at `index` starts a nested item. `union` is only a keyword before the
 /// declaration of a union (`union Name {` or `union Name<`): it is also a method (ex:
 /// `a.union(&self.0)` on sets) or a variable name.
@@ -1423,17 +1709,37 @@ fn gen_scope_output(
                 #self_injectable_covariant
             },
             false => {
+                let names = quote! { #scope_type #where_predicates };
                 let self_injectable = inject_impl(
-                    &quote! { #scope_type #where_predicates },
+                    &names,
                     quote! { 'prov, #short #(, #scope_generic_params)* },
                     &scope_type,
                     &quote! { &#short #scope_type },
                     quote! { 'prov: #short, #where_predicates },
                     quote! { provider },
                 );
+                // A body using `self` resolves with a view of the scope (see
+                // `nject::__private::View`), which derefs to it.
+                let view_injectable = entries_use_self(&provide_entries).then(|| {
+                    let own = fresh_ident(format_ident!("NjectOwn"), &names);
+                    let position = fresh_ident(format_ident!("NJECT_POSITION"), &names);
+                    let view_injectable = inject_impl(
+                        &names,
+                        quote! { 'prov, #short #(, #scope_generic_params)*, #own, const #position: usize },
+                        &quote! { ::nject::__private::View<#scope_type, #own, #position> },
+                        &quote! { &#short #scope_type },
+                        quote! { 'prov: #short, #where_predicates },
+                        quote! { provider },
+                    );
+                    quote! {
+                        #[doc(hidden)]
+                        #view_injectable
+                    }
+                });
                 quote! {
                     #[doc(hidden)]
                     #self_injectable
+                    #view_injectable
                 }
             }
         };

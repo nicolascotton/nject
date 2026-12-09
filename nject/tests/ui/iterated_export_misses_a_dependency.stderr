@@ -6,7 +6,7 @@ error[E0277]: `u8` cannot be provided by `Provider`
    |
    = help: the trait `nject::__private::Resolve<'_, Provider, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> u8>, for<'nject_prov> fn(&'nject_prov ()) -> u16, nject::__private::InModule<Module>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u8`
    = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
 help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
   --> tests/ui/iterated_export_misses_a_dependency.rs:3:1
    |

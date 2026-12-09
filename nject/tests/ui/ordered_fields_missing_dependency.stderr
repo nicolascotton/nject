@@ -6,7 +6,7 @@ error[E0277]: `&'nject_l Missing` cannot be provided by `__NjectPartialApp<'njec
    |
    = help: the trait `for<'nject_l> nject::__private::Resolve<'nject_l, __NjectPartialApp<'nject_l, '_, Outer, 1>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&'nject_l Missing`
    = note: `__NjectPartialApp<'nject_l, '_, Outer, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
    = help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`:
              `&'nject_out RootScope<'prov>` implements `nject::__private::Resolve<'prov, NjectInScope, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
              `&'prov (dyn Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
@@ -42,7 +42,7 @@ error[E0277]: `&'nject_l Missing` cannot be provided by `__NjectPartialRootScope
    |
    = help: the trait `for<'nject_l> nject::__private::Resolve<'nject_l, __NjectPartialRootScope<'nject_l, '_, '_, Root, 1>, nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Missing>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&'nject_l Missing`
    = note: `__NjectPartialRootScope<'nject_l, '_, '_, Root, 1>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
    = help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`:
              `&'nject_out RootScope<'prov>` implements `nject::__private::Resolve<'prov, NjectInScope, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
              `&'prov (dyn Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`

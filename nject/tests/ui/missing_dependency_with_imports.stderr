@@ -10,7 +10,7 @@ help: the trait `nject::__private::Resolve<'_, Provider, nject::__private::Dep<N
  3 | struct NotInjectable;
    | ^^^^^^^^^^^^^^^^^^^^
    = note: `Provider` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
-   = note: a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
 help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
   --> tests/ui/missing_dependency_with_imports.rs:5:1
    |
