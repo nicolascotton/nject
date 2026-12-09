@@ -14,8 +14,8 @@
 
 use crate::__private::{AsModule, RefInjectable};
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateExports, IterateTree, Leaf, LeafIs, MODULE_LAST, ModuleExports,
-    OfBorrow, same,
+    At, Bool, ExportTree, IterateExports, IterateTree, Leaf, MODULE_LAST, ModuleExports, OfBorrow,
+    same,
 };
 use core::marker::{PhantomData, gca};
 
@@ -132,101 +132,8 @@ impl<'prov, M: RefInjectableBorrow<'prov, At<N>, T, P>, T, P, const N: usize>
     }
 }
 
-/// A long reference in the tree that a provider iterates for a temporary provider (`IterateAll`),
-/// or in the tree of a module's exports iterated by one (`IterateModuleShort`): for the borrow.
-pub struct ShortLeaf<F, const N: usize>(PhantomData<fn() -> F>);
-
-impl<'prov, T, P, F: OfBorrow<&'prov ()>, const N: usize> IterateTree<'prov, T, P>
-    for ShortLeaf<F, N>
-where
-    <F as LeafIs<T, &'prov ()>>::Found: ProvideShortIf<'prov, N, P, T>,
-{
-    const COUNT: usize = same::<T, F::Value>() as usize;
-
-    #[inline]
-    fn nth(provider: &'prov P, _: usize) -> Option<T> {
-        <<F as LeafIs<T, &'prov ()>>::Found as ProvideShortIf<'prov, N, P, T>>::get(provider)
-    }
-}
-
-/// Only a matching `#[provide]` requires its factory.
-#[doc(hidden)]
-pub trait ProvideShortIf<'prov, const N: usize, P, T> {
-    fn get(provider: &'prov P) -> Option<T>;
-}
-
-impl<'prov, P: ProvideAtBorrow<'prov, T, At<N>>, const N: usize, T> ProvideShortIf<'prov, N, P, T>
-    for Bool<true>
-{
-    #[inline]
-    fn get(provider: &'prov P) -> Option<T> {
-        Some(provider.provide_at_borrow())
-    }
-}
-
-impl<'prov, const N: usize, P, T> ProvideShortIf<'prov, N, P, T> for Bool<false> {
-    #[inline]
-    fn get(_: &'prov P) -> Option<T> {
-        None
-    }
-}
-
-impl<'prov, T, M, P, F: OfBorrow<&'prov ()>, const N: usize> IterateExports<'prov, T, M, P>
-    for ShortLeaf<F, N>
-where
-    <F as LeafIs<T, &'prov ()>>::Found: RefShortIf<'prov, M, N, P, T>,
-{
-    const COUNT: usize = same::<T, F::Value>() as usize;
-
-    #[inline]
-    fn nth(module: &'prov M, provider: &'prov P, _: usize) -> Option<T> {
-        <<F as LeafIs<T, &'prov ()>>::Found as RefShortIf<'prov, M, N, P, T>>::get(module, provider)
-    }
-}
-
-/// Only a matching export requires its factory.
-#[doc(hidden)]
-pub trait RefShortIf<'prov, M, const N: usize, P, T> {
-    fn get(module: &'prov M, provider: &'prov P) -> Option<T>;
-}
-
-impl<'prov, M: RefInjectableBorrow<'prov, At<N>, T, P>, const N: usize, P, T>
-    RefShortIf<'prov, M, N, P, T> for Bool<true>
-{
-    #[inline]
-    fn get(module: &'prov M, provider: &'prov P) -> Option<T> {
-        Some(module.inject_borrow(provider))
-    }
-}
-
-impl<'prov, M, const N: usize, P, T> RefShortIf<'prov, M, N, P, T> for Bool<false> {
-    #[inline]
-    fn get(_: &'prov M, _: &'prov P) -> Option<T> {
-        None
-    }
-}
-
-/// A module's exports of `T` iterated for a temporary provider: its long references for the
-/// borrow. Its private tree is used only in its generated impl.
-#[doc(hidden)]
-pub trait IterateModuleShort<'prov, T, P> {
-    /// Number of matching exports.
-    const COUNT: usize;
-    /// Constructs the export at `index`, where `index < COUNT`.
-    fn nth_short(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
-}
-
-/// The exports of the imported module at field index `Key` iterated for a temporary provider (see
-/// `ImportAt`).
-#[doc(hidden)]
-pub trait ImportAtShort<'prov, Key, T> {
-    /// Constructs the export of type `T` at `index`, where `index` is less than the module's count.
-    fn nth_export_short(&'prov self, index: usize) -> Option<T>;
-}
-
-/// An imported module in the tree that a provider iterates for a temporary provider, and in the
-/// tree of a temporary provider's own imports: selected as a `ModuleLeaf`, iterated with
-/// `ImportAtShort`.
+/// An imported module in the tree of a temporary provider's own imports: selected as a
+/// `ModuleLeaf`, with its long exports for the borrow.
 pub struct ShortModuleLeaf<M, const N: usize>(PhantomData<fn() -> M>);
 
 impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ShortModuleLeaf<M, N>
@@ -236,17 +143,4 @@ where
     const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
     const BORROW: bool = true;
     const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
-}
-
-impl<'prov, T, P: ImportAtShort<'prov, At<N>, T>, M: AsModule<P>, const N: usize>
-    IterateTree<'prov, T, P> for ShortModuleLeaf<M, N>
-where
-    M::Module: IterateModuleShort<'prov, T, P>,
-{
-    const COUNT: usize = <M::Module as IterateModuleShort<'prov, T, P>>::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        provider.nth_export_short(index)
-    }
 }

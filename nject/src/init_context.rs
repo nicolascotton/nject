@@ -3,14 +3,13 @@
 //! capture the caller's type or const parameters.
 
 use crate::__private::AsModule;
+use crate::Provider;
 use crate::resolve::{Dep, KeyOf, Request, Resolve, resolve};
-use crate::short::{IterateModuleShort, ModuleProvideShort, ProvideAtBorrow};
+use crate::short::{ModuleProvideShort, ProvideAtBorrow};
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateAll, IterateModule, IterateSources, IterateTree, ModuleExports,
-    ModuleProvide, Node, ProvideAt, same,
+    At, Bool, ExportTree, ModuleExports, ModuleProvide, Node, ProvideAt, same,
 };
-use crate::{Iter, Iterable, Provider};
-use core::marker::{PhantomData, gca};
+use core::marker::gca;
 
 /// Intermediate provider of `init!`, creating each listed module, then the value, from the exports
 /// of the modules listed before it.
@@ -40,20 +39,9 @@ impl WithModules<()> {
 pub struct ByModule;
 pub struct ByReference;
 
-/// A listed module, for references to it and the iteration over its exports.
+/// A listed module, for references to it.
 pub trait Import<Module> {
     fn reference(&self) -> &Module;
-    /// The export at `index`, where the module is known to outlive the borrow (see `Lookup`).
-    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        Self: Sized,
-        Module: IterateModule<'p, V, Self>;
-    /// The export at `index` for a temporary provider: long references for the borrow (see
-    /// `crate::short`).
-    fn nth_export_short<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        Self: Sized,
-        Module: IterateModuleShort<'p, V, Self>;
 }
 
 impl<'p, T> Provider<'p, T> for WithModules<()>
@@ -98,12 +86,6 @@ pub trait Lookup<T, C> {
     fn module_provide_short<'p, V, P>(&'p self, provider: &'p P) -> V
     where
         Self::Module: ModuleProvideShort<'p, V, P>;
-    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModule<'p, V, P>;
-    fn nth_export_short<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModuleShort<'p, V, P>;
 }
 
 impl<T, C, M> Lookup<T, C> for &M {
@@ -126,20 +108,6 @@ impl<T, C, M> Lookup<T, C> for &M {
     {
         M::module_provide_short(self, provider)
     }
-    #[inline]
-    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        M: IterateModule<'p, V, P>,
-    {
-        M::nth(self, provider, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        M: IterateModuleShort<'p, V, P>,
-    {
-        M::nth_short(self, provider, index)
-    }
 }
 
 pub trait Branch<T, C, L, R> {
@@ -151,12 +119,6 @@ pub trait Branch<T, C, L, R> {
     fn module_provide_short<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
         Self::Module: ModuleProvideShort<'p, V, P>;
-    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModule<'p, V, P>;
-    fn nth_export_short<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModuleShort<'p, V, P>;
 }
 
 impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
@@ -179,20 +141,6 @@ impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
     {
         pair.1.module_provide_short(provider)
     }
-    #[inline]
-    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModule<'p, V, P>,
-    {
-        pair.1.nth_export(provider, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModuleShort<'p, V, P>,
-    {
-        pair.1.nth_export_short(provider, index)
-    }
 }
 
 impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
@@ -214,20 +162,6 @@ impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
         Self::Module: ModuleProvideShort<'p, V, P>,
     {
         pair.0.module_provide_short(provider)
-    }
-    #[inline]
-    fn nth_export<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModule<'p, V, P>,
-    {
-        pair.0.nth_export(provider, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V, P>(pair: &'p (L, R), provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModuleShort<'p, V, P>,
-    {
-        pair.0.nth_export_short(provider, index)
     }
 }
 
@@ -256,22 +190,6 @@ where
     {
         <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::module_provide_short(self, provider)
     }
-    #[inline]
-    fn nth_export<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModule<'p, V, P>,
-    {
-        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::nth_export(self, provider, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V, P>(&'p self, provider: &'p P, index: usize) -> Option<V>
-    where
-        Self::Module: IterateModuleShort<'p, V, P>,
-    {
-        <Bool<{ gca!(HAS::<T, C, R>) }> as Branch<T, C, L, R>>::nth_export_short(
-            self, provider, index,
-        )
-    }
 }
 
 // Separate impls for `&M` and `(L, R)` rather than blanket `S`: `WithModules<()>` lists no module.
@@ -279,20 +197,6 @@ impl<M> Import<M> for WithModules<&M> {
     #[inline]
     fn reference(&self) -> &M {
         self.0
-    }
-    #[inline]
-    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        M: IterateModule<'p, V, Self>,
-    {
-        Lookup::<M, ByModule>::nth_export(&self.0, self, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        M: IterateModuleShort<'p, V, Self>,
-    {
-        Lookup::<M, ByModule>::nth_export_short(&self.0, self, index)
     }
 }
 
@@ -303,20 +207,6 @@ where
     #[inline]
     fn reference(&self) -> &M {
         self.0.get()
-    }
-    #[inline]
-    fn nth_export<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        M: IterateModule<'p, V, Self>,
-    {
-        self.0.nth_export(self, index)
-    }
-    #[inline]
-    fn nth_export_short<'p, V>(&'p self, index: usize) -> Option<V>
-    where
-        M: IterateModuleShort<'p, V, Self>,
-    {
-        self.0.nth_export_short(self, index)
     }
 }
 
@@ -427,96 +317,3 @@ impl<M, R: ExportTree<M, ByModule>> Disjoint<R> for &M where
 impl<L: Disjoint<S>, R: Disjoint<S>, S> Disjoint<S> for (L, R) {}
 impl<M: AsModule> Valid for &M {}
 impl<L: Valid + Disjoint<R>, R: Valid> Valid for (L, R) {}
-
-impl<'prov, T, P: Import<M>, M: IterateModule<'prov, T, P>> IterateTree<'prov, T, P> for &M {
-    const COUNT: usize = M::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        provider.nth_export(index)
-    }
-}
-
-impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> IterateTree<'prov, T, P>
-    for (L, R)
-{
-    const COUNT: usize = L::COUNT + R::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        if index < L::COUNT {
-            L::nth(provider, index)
-        } else {
-            R::nth(provider, index - L::COUNT)
-        }
-    }
-}
-
-impl<'p, T, S: Valid + IterateSources<'p, Self, T>> Iterable<'p, T> for WithModules<S> {
-    type Iter
-        = Iter<'p, Self, T>
-    where
-        Self: 'p;
-    #[inline]
-    fn iter(&'p self) -> Self::Iter {
-        Iter::new(self)
-    }
-    const LEN: usize = S::LEN;
-    #[inline]
-    fn nth_value(&'p self, index: usize) -> Option<T> {
-        S::nth_value(self, index)
-    }
-}
-
-impl<'p, T> IterateAll<'p, T> for WithModules<()> {
-    const LEN: usize = 0;
-    #[inline]
-    fn nth_all(&'p self, _: usize) -> Option<T> {
-        None
-    }
-}
-
-impl<'p, T, S: Valid> IterateAll<'p, T> for WithModules<S>
-where
-    Short<S>: IterateTree<'p, T, Self>,
-{
-    const LEN: usize = <Short<S> as IterateTree<'p, T, Self>>::COUNT;
-    #[inline]
-    fn nth_all(&'p self, index: usize) -> Option<T> {
-        <Short<S> as IterateTree<'p, T, Self>>::nth(self, index)
-    }
-}
-
-/// The listed modules, iterated for a temporary provider: their long references for the borrow
-/// (see `crate::short`).
-pub struct Short<S>(PhantomData<fn() -> S>);
-
-impl<'prov, T, P: Import<M>, M: IterateModuleShort<'prov, T, P>> IterateTree<'prov, T, P>
-    for Short<&M>
-{
-    const COUNT: usize = M::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        provider.nth_export_short(index)
-    }
-}
-
-impl<'prov, T, P, L, R> IterateTree<'prov, T, P> for Short<(L, R)>
-where
-    Short<L>: IterateTree<'prov, T, P>,
-    Short<R>: IterateTree<'prov, T, P>,
-{
-    const COUNT: usize = <Short<L> as IterateTree<'prov, T, P>>::COUNT
-        + <Short<R> as IterateTree<'prov, T, P>>::COUNT;
-
-    #[inline]
-    fn nth(provider: &'prov P, index: usize) -> Option<T> {
-        let left = <Short<L> as IterateTree<'prov, T, P>>::COUNT;
-        if index < left {
-            <Short<L> as IterateTree<'prov, T, P>>::nth(provider, index)
-        } else {
-            <Short<R> as IterateTree<'prov, T, P>>::nth(provider, index - left)
-        }
-    }
-}

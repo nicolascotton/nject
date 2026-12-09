@@ -271,7 +271,6 @@ pub(crate) fn gen_partial(
         // them (see `nject::__private::Written`).
         let provide = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, Self> };
         let provide_long = quote! { ::nject::__private::ModuleProvide<'prov, #requested, Self> };
-        let iterate = quote! { ::nject::__private::IterateModuleShort<'prov, #requested, Self> };
         quote! {
             #[doc(hidden)]
             impl<'prov, #params, #requested> ::nject::__private::ProvideAtBorrow<'prov, #requested, ::nject::__private::At<#number>> for #self_ty
@@ -296,19 +295,6 @@ pub(crate) fn gen_partial(
                 #[inline]
                 fn provide_at(&'prov self) -> #requested {
                     <#as_module::Module as #provide_long>::module_provide(#as_module::as_module(self.slots.#slot.unwrap()), self)
-                }
-            }
-
-            #[doc(hidden)]
-            impl<'prov, #params, #requested> ::nject::__private::ImportAtShort<'prov, ::nject::__private::At<#number>, #requested> for #self_ty
-                where
-                    #where_predicates
-                    #module: ::nject::__private::AsModule<&'prov ()>,
-                    #as_module::Module: #iterate,
-            {
-                #[inline]
-                fn nth_export_short(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                    <#as_module::Module as #iterate>::nth_short(#as_module::as_module(self.slots.#slot.unwrap()), self, index)
                 }
             }
         }
@@ -413,25 +399,6 @@ pub(crate) fn gen_partial(
             })
             .collect::<Vec<_>>(),
     );
-    let leaf = |n: usize| {
-        let (number, ty) = (
-            number(modules.len() + n),
-            borrow_fn(value_types[n].0.clone()),
-        );
-        quote! { ::nject::__private::ShortLeaf<#ty, #number> }
-    };
-    // The struct's own values are given to all the fields it creates.
-    let struct_values_tree =
-        crate::module::export_tree(&(0..struct_values.len()).map(leaf).collect::<Vec<_>>());
-    let values_tree = fields_tree(
-        &values
-            .iter()
-            .enumerate()
-            .map(|(n, (s, _, _))| (s.index, leaf(struct_values.len() + n)))
-            .collect::<Vec<_>>(),
-    );
-    // Iterated in the order of the sources: the modules' exports, then the values.
-    let tree = quote! { ::nject::__private::Node<#modules_tree, ::nject::__private::Node<#struct_values_tree, #values_tree>> };
     // Selected from the values in a single const (see `nject::__private::Values`), else from the
     // modules' tree.
     let values_list = value_types
@@ -475,8 +442,6 @@ pub(crate) fn gen_partial(
     let dep = quote! { ::nject::__private::Dep<#requested> };
     let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
     let provide_value = request_value(&dep, &quote! { self }, &quote! { Self });
-    let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
-    let iterate_all = quote! { ::nject::__private::IterateAll<'prov, #requested> };
     let doc = format!(
         "The temporary provider creating a field of `{owner}`: it gives what `{owner}` gives with attributes on it and the sources of the fields before it, else what the provider creating `{owner}` gives."
     );
@@ -520,11 +485,6 @@ pub(crate) fn gen_partial(
                 let outer: &'prov #outer = self.outer;
                 <#outer as ::nject::__private::InScope<'prov, #requested>>::scope(outer)
             }
-        }
-
-        #[doc(hidden)]
-        impl<#params> ::nject::__private::Creating for #self_ty where #where_predicates {
-            type Field = ::nject::__private::At<#k>;
         }
 
         // The selection among the struct's values and the sources of the fields before (see
@@ -582,51 +542,6 @@ pub(crate) fn gen_partial(
             #[inline]
             fn provide(&'prov self) -> #requested {
                 #provide_value
-            }
-        }
-
-        #[doc(hidden)]
-        impl<'prov, #params, #requested> #iterate_all for #self_ty
-            where
-                #outer: #iterate_all,
-                #tree: #iterate_tree,
-                #where_predicates
-        {
-            const LEN: usize = <#outer as #iterate_all>::LEN + <#tree as #iterate_tree>::COUNT;
-
-            #[inline]
-            fn nth_all(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                let outer: &'prov #outer = self.outer;
-                let len = <#outer as #iterate_all>::LEN;
-                if index < len {
-                    <#outer as #iterate_all>::nth_all(outer, index)
-                } else {
-                    <#tree as #iterate_tree>::nth(self, index - len)
-                }
-            }
-        }
-
-        #[doc(hidden)]
-        impl<'prov, #params, #requested> ::nject::Iterable<'prov, #requested> for #self_ty
-            where
-                Self: ::nject::__private::IterateSome<'prov, #requested>,
-                #where_predicates
-        {
-            type Iter
-                = ::nject::Iter<'prov, Self, #requested>
-            where
-                Self: 'prov;
-
-            #[inline]
-            fn iter(&'prov self) -> Self::Iter {
-                ::nject::Iter::new(self)
-            }
-
-            const LEN: usize = <Self as ::nject::__private::IterateSome<'prov, #requested>>::LEN;
-
-            #[inline]
-            fn nth_value(&'prov self, index: usize) -> ::core::option::Option<#requested> {
-                <Self as ::nject::__private::IterateSome<'prov, #requested>>::nth_some(self, index)
             }
         }
     };
