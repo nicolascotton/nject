@@ -15,6 +15,9 @@ struct Doubled(#[inject(|x: u32| x * 2)] u32);
 #[injectable]
 struct Uses(u32);
 
+// A type naming the scope's lifetime, which the macros can't tell covariant in it.
+struct Ref<'a>(&'a u32);
+
 mod items {
     pub fn twice(value: u8) -> u8 {
         value * 2
@@ -272,10 +275,10 @@ fn provide_body_in_a_scope_should_resolve_from_its_position_in_the_scope() {
 }
 
 #[test]
-fn provide_body_in_a_scope_should_give_the_scope_to_what_it_requests() {
+fn provide_body_in_a_scope_injecting_itself_should_give_the_scope_to_what_it_requests() {
     // Given
     #[injectable]
-    struct Handler(#[inject(|s: &'prov ProviderScope<'prov>| *s.provide::<&u32>())] u32);
+    struct Handler(#[inject(|s: &'prov ProviderScope<'prov>| *s.provide::<&Ref>().0)] u32);
     #[injectable]
     #[module]
     #[export(String, |h: Handler| format!("scoped {}", h.0))]
@@ -284,29 +287,30 @@ fn provide_body_in_a_scope_should_give_the_scope_to_what_it_requests() {
     #[module]
     #[export(String, String::from("root"))]
     struct RootModule;
-    // The scope borrows its arg for `'scope`: it only injects itself (see `Holder`).
+    // A scope with a field that the macros can't tell covariant in `'scope` only injects itself.
     #[provider]
     #[provide(usize, self.provide::<String>().len())]
     #[scope(#[import] ScopeModule)]
-    #[scope(#[arg] &'scope u32)]
+    #[scope(#[arg] Ref<'scope>)]
     struct Provider(#[import] RootModule);
     let provider = Provider(RootModule);
     // When
     let (value, scoped) = (
         provider.provide::<usize>(),
-        provider.scope(&7).provide::<usize>(),
+        provider.scope(Ref(&7)).provide::<usize>(),
     );
     // Then
     assert_eq!((value, scoped), (4, 8));
 }
 
 #[test]
-fn struct_created_by_a_provide_body_in_a_scope_should_get_the_scope_for_its_fields() {
+fn struct_created_by_a_provide_body_in_a_scope_injecting_itself_should_get_the_scope_for_its_fields()
+ {
     // Given
     // A field with lifetimes, injected with the provider creating its struct: the scope.
     #[injectable]
     struct Handler<'a>(
-        #[inject(|s: &'prov ProviderScope<'prov>| *s.provide::<&u32>())] u32,
+        #[inject(|s: &'prov ProviderScope<'prov>| *s.provide::<&Ref>().0)] u32,
         #[inject(std::marker::PhantomData)] std::marker::PhantomData<&'a ()>,
     );
     #[injectable]
@@ -327,17 +331,17 @@ fn struct_created_by_a_provide_body_in_a_scope_should_get_the_scope_for_its_fiel
     #[provider]
     #[provide(usize, self.provide::<String>().len())]
     #[scope(#[import] ScopeModule)]
-    #[scope(#[arg] &'scope u32)]
+    #[scope(#[arg] Ref<'scope>)]
     struct Provider(#[import] RootModule);
     let provider = Provider(RootModule);
     // When
-    let scoped = provider.scope(&12345).provide::<usize>();
+    let scoped = provider.scope(Ref(&12345)).provide::<usize>();
     // Then
     assert_eq!(scoped, 12);
 }
 
 #[test]
-fn provide_body_in_a_scope_not_naming_its_lifetime_should_give_the_scope_to_what_it_requests() {
+fn provide_body_in_a_scope_shortening_its_lifetime_should_give_the_scope_to_what_it_requests() {
     // Given
     #[injectable]
     struct Handler(#[inject(|s: &'prov ProviderScope<'prov>| *s.provide::<&u32>())] u32);

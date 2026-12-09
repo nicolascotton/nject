@@ -1414,6 +1414,30 @@ fn view_method_call(next: &[TokenTree], view: &Ident) -> Option<(proc_macro2::To
     Some((call, end + 1))
 }
 
+/// Whether `ty` is covariant in the lifetime param `lifetime`, as far as its syntax tells: it
+/// doesn't name it, or names it only as the lifetime of references, through shared references,
+/// `*const` pointers, tuples, arrays and slices. Another type naming it (ex: `Cell<&'scope T>`, or
+/// `Foo<'scope>`, whose variance the macro can't see) may not be covariant in it.
+fn covariant_in(ty: &Type, lifetime: &[&GenericParam]) -> bool {
+    if !uses_params(lifetime, ty) {
+        return true;
+    }
+    match ty {
+        Type::Reference(r) if r.mutability.is_none() => covariant_in(&r.elem, lifetime),
+        Type::Reference(r) => !uses_params(lifetime, &r.elem),
+        Type::Ptr(p) => match p.mutability {
+            syn::PointerMutability::Const(_) => covariant_in(&p.elem, lifetime),
+            syn::PointerMutability::Mut(_) => !uses_params(lifetime, &p.elem),
+        },
+        Type::Tuple(t) => t.elems.iter().all(|e| covariant_in(e, lifetime)),
+        Type::Array(a) => covariant_in(&a.elem, lifetime),
+        Type::Slice(s) => covariant_in(&s.elem, lifetime),
+        Type::Paren(p) => covariant_in(&p.elem, lifetime),
+        Type::Group(g) => covariant_in(&g.elem, lifetime),
+        _ => false,
+    }
+}
+
 /// Whether a body of `entries` uses the provider itself, and so gets its view (see `view_self`).
 fn entries_use_self(entries: &[ProvideEntry]) -> bool {
     let view = Ident::new("__nject_self", Span::call_site());
@@ -1677,12 +1701,12 @@ fn gen_scope_output(
         let short = Lifetime::new(&format!("'{out}"), out.span());
         // The scope, and the temporary providers creating the fields of a struct it creates, give
         // it, with its lifetime shortened to the borrow: under a bound for every borrow, an elided
-        // `&Scope` is `&'l Scope<'l>`. Only a scope whose fields don't use `'scope` is covariant in
-        // it (it then only borrows its provider): another only injects itself.
+        // `&Scope` is `&'l Scope<'l>`. Only a scope whose fields are covariant in `'scope` (see
+        // `covariant_in`) is covariant in it: another only injects itself.
         let scope_lifetime_param = scope_generic_params.iter().copied()
             .filter(|p| matches!(p, GenericParam::Lifetime(l) if l.lifetime.ident == "scope"))
             .collect::<Vec<_>>();
-        let covariant = !scope_fields.iter().any(|f| uses_params(&scope_lifetime_param, &f.ty));
+        let covariant = scope_fields.iter().all(|f| covariant_in(&f.ty, &scope_lifetime_param));
         let in_scope = fresh_ident(format_ident!("NjectInScope"), &quote! { #scope_type #where_predicates });
         let shortened = quote! { #scope_ident<'prov, #(#generic_keys),*> };
         let self_injectable_covariant = inject_impl(

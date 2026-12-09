@@ -884,3 +884,64 @@ fn scope_field_with_a_bare_provide_attr_should_give_its_reference_once() {
     // Then
     assert_eq!(values, vec![1]);
 }
+
+#[test]
+fn struct_created_in_a_scope_borrowing_its_arg_should_give_the_scope_to_its_fields() {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct OneModule;
+    #[injectable]
+    struct Handler(#[inject(|s: &'prov RootScope<'prov>| *s.provide::<&u32>())] u32);
+    // The fields after the import are created from the fields before them.
+    #[injectable]
+    #[provider]
+    struct Holder {
+        #[import]
+        one: OneModule,
+        handler: Handler,
+    }
+    #[provider]
+    #[scope(#[arg] &'scope u32)]
+    struct Root;
+    // When
+    let holder = Root.scope(&7).provide::<Holder>();
+    // Then
+    assert_eq!(holder.handler.0, 7);
+}
+
+#[test]
+fn struct_created_in_a_scope_borrowing_its_args_through_tuples_arrays_and_pointers_should_give_the_scope_to_its_fields()
+ {
+    // Given
+    #[injectable]
+    #[module]
+    #[export(u8, 1)]
+    struct OneModule;
+    #[injectable]
+    struct Handler(
+        #[inject(|s: &'prov RootScope<'prov>| {
+            let (value, values) = *s.provide::<&(&u32, [&u8; 1])>();
+            *value + u32::from(*values[0]) + u32::from(!s.provide::<&*const &u16>().is_null())
+        })]
+        u32,
+    );
+    #[injectable]
+    #[provider]
+    struct Holder {
+        #[import]
+        one: OneModule,
+        handler: Handler,
+    }
+    #[provider]
+    #[scope(#[arg] (&'scope u32, [&'scope u8; 1]))]
+    #[scope(#[arg] *const &'scope u16)]
+    struct Root;
+    let (value, byte, short) = (100, 20, 3);
+    let pointer: *const &u16 = &&short;
+    // When
+    let holder = Root.scope((&value, [&byte]), pointer).provide::<Holder>();
+    // Then
+    assert_eq!(holder.handler.0, 121);
+}

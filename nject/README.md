@@ -714,6 +714,7 @@ fn main() {
 ```
 #### Limitations
 1. The body of a `#[provide]` is compiled for the provider and for each of its scopes: it can't request with `self` a type that only a scope gives (ex: `self.provide::<&RequestId>()`), even if the value is only requested on that scope. Declare it as a factory input instead (ex: `#[provide(String, |id: &RequestId| format!("request {}", id.0))]`): only the scopes giving it then give the value.
+1. A field of a struct created from the fields before it (see [Create fields from the fields before them](#create-fields-from-the-fields-before-them)) only gets the scope (ex: `&'prov RootScope<'prov>`) when the scope's fields name `'scope` only as the lifetime of references (ex: `#[arg] &'scope Config`, also in tuples, arrays and slices), or when the field's type has a lifetime of the struct (ex: `handler: Handler<'a>`): nject can't tell whether a scope with another type naming `'scope` (ex: `#[arg] Request<'scope>`) can be lent for the shorter borrow creating the field.
 ### Inject providers for post-creation value injection
 ```rust
 use nject::{injectable, provider};
