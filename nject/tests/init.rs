@@ -1,7 +1,7 @@
 use nject::{init, injectable, module, provider};
 
 #[test]
-fn init_steps_keep_import_order_for_iteration() {
+fn init_steps_give_the_export_of_the_last_listed_module() {
     #[injectable]
     #[module]
     #[export(u8, N)]
@@ -10,14 +10,9 @@ fn init_steps_keep_import_order_for_iteration() {
     #[module]
     struct Empty;
 
-    struct Values(Vec<u8>, u8);
-    impl<'p, P: nject::Iterable<'p, u8> + nject::Provider<'p, u8>> nject::Injectable<'p, P> for Values {
-        fn inject(p: &'p P) -> Self {
-            Self(p.iter().collect(), p.provide())
-        }
-    }
-    let Values(all, last) = init!(M<7>, Empty, M<3>, M<9>);
-    assert_eq!(all, [7, 3, 9]);
+    #[injectable]
+    struct Last(u8);
+    let Last(last) = init!(M<7>, Empty, M<3>, M<9>);
     assert_eq!(last, 9);
 }
 

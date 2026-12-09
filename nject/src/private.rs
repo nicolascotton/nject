@@ -8,8 +8,9 @@ pub use crate::partial::{
     select_fields, value_id,
 };
 pub use crate::resolve::{
-    Action, Dep, FieldKeyFrom, FieldSources, Forward, Input, KeyFrom, KeyOf, Merge, OuterKey,
-    Request, Resolve, Selection, Sources, Written, resolve, select, with_input, with_written,
+    Action, Dep, FieldKeyFrom, FieldSources, Forward, Inject, Input, KeyFrom, KeyOf, Merge,
+    OuterKey, Partial, Request, Resolve, Selection, Sources, Written, resolve, select, with_input,
+    with_written,
 };
 pub use crate::short::{
     ImportAtShort, IterateModuleShort, LongLeaf, ModuleKeyShort, ModuleProvideShort,

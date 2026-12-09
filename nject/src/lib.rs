@@ -63,7 +63,8 @@ pub trait Provider<'prov, Value> {
     fn provide(&'prov self) -> Value;
 }
 
-/// Inject dependencies for a specific type and return its value. Should be used with the `injectable` macro for a better experience.
+/// Inject dependencies for a specific type and return its value. Implemented by the `injectable`
+/// and `inject` macros.
 /// ```rust
 /// use nject::{injectable, provider};
 ///
@@ -82,28 +83,8 @@ pub trait Provider<'prov, Value> {
 ///
 /// let _facade: Facade = Provider.provide();
 /// ```
-/// It can also be implemented manually:
-/// ```rust
-/// use nject::{Injectable, Provider, provider};
-///
-/// struct Greeting(String);
-///
-/// impl<'prov, P> Injectable<'prov, P> for Greeting
-/// where
-///     P: Provider<'prov, &'prov str>,
-/// {
-///     fn inject(provider: &'prov P) -> Self {
-///         Greeting(format!("Hello {}", provider.provide()))
-///     }
-/// }
-///
-/// #[provider]
-/// #[provide(&'prov str, "world")]
-/// struct Prov;
-///
-/// let greeting: Greeting = Prov.provide();
-/// assert_eq!(greeting.0, "Hello world");
-/// ```
+/// It can't be implemented manually: to create a value differently, give `#[inject(...)]` a
+/// factory (ex: `#[inject(|name: &'prov str| Self(format!("Hello {name}")))]`).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be provided by `{Provider}`",
     label = "`{Self}` is not provided by `{Provider}`",
@@ -112,6 +93,16 @@ pub trait Provider<'prov, Value> {
 pub trait Injectable<'prov, Provider> {
     /// Creates the value, injecting its dependencies from `provider`.
     fn inject(provider: &'prov Provider) -> Self;
+}
+
+impl<'prov, P, T> Injectable<'prov, P> for T
+where
+    T: __private::Resolve<'prov, P, __private::Dep<T>, __private::Inject>,
+{
+    #[inline]
+    fn inject(provider: &'prov P) -> Self {
+        T::resolve(provider)
+    }
 }
 
 /// Iterate over all the values of a type given to a provider: those exported (`#[export]`) by the

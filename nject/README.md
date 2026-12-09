@@ -63,7 +63,7 @@ fn main() {
 }
 ```
 #### Limitations
-1. With Rust's default recursion limit, dependency chains of about 60 levels compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 120 levels. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
+1. With Rust's default recursion limit, dependency chains of about 115 levels compile without a recursion warning. The current nightly warns for deeper chains and rejects chains beyond about 125 levels. For a deeper acyclic chain, raise the limit at the crate root (ex: `#![recursion_limit = "256"]`). If a factory's inputs lead back to its own output, the same "overflow evaluating the requirement" error indicates a cycle: increasing the limit won't fix it.
 ### Works with lifetimes - enables shared dependencies
 ```rust
 use nject::{injectable, provider};

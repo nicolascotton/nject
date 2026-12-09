@@ -10,7 +10,7 @@
 //! The traits are hidden from the docs so that their impls on user types are too.
 
 use crate::__private::{AsModule, RefInjectable};
-use crate::{Injectable, Provider};
+use crate::Provider;
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
@@ -505,9 +505,11 @@ where
     }
 }
 
-impl<'prov, P: Provider<'prov, T>, T> Injectable<'prov, P> for &'prov dyn Provider<'prov, T> {
+impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+    crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+{
     #[inline]
-    fn inject(provider: &'prov P) -> Self {
+    fn resolve(provider: &'prov P) -> Self {
         provider
     }
 }

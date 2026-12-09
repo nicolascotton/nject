@@ -1,8 +1,8 @@
-//! The resolution of a dependency: one keyed dispatch, `Resolve`, from a request to its source or
-//! to `Injectable`. A level of a dependency chain costs rustc two trait steps (`Resolve`, then
-//! `Injectable`) wherever the value is created: by a provider, a scope, `init!`, or the temporary
-//! provider creating the fields of a struct (see `crate::partial`). Deeper chains then stay within
-//! the recursion limit.
+//! The resolution of a dependency: one keyed dispatch, `Resolve`, implemented by the value. Its key
+//! selects a source, else the impl of the injectable itself: a level of a dependency chain costs
+//! rustc one trait step wherever the value is created, by a provider, a scope, `init!`, or the
+//! temporary provider creating the fields of a struct (see `crate::partial`). Deeper chains then
+//! stay within the recursion limit.
 //!
 //! A request tells how it is written (`Request`): a field of an injectable (`Dep`), a factory input
 //! written as a function of the borrow (`Input`), a request as it is written (`Written`), or a
@@ -12,7 +12,6 @@
 //! the provider's private types, which an associated type can't name, nor the generic params its
 //! sources don't use, which generic code couldn't evaluate.
 
-use crate::Injectable;
 use crate::partial::HAS_LIFETIMES;
 use crate::short::ProvideAtBorrow;
 use crate::type_selection::{At, Bool, ExportTree, OfBorrow, ProvideAt, names_borrow};
@@ -133,50 +132,44 @@ pub trait KeyOf<R, C> {
     type K;
 }
 
-/// Gives the request `R` as its key `K` tells (see `KeyOf`). A dependency goes through it, then
-/// through `Injectable`.
+/// The value of the request `R` (see `Request::Value`), given by the provider `P` as its key `K`
+/// tells (see `KeyOf`): from a source, with the blanket impls below, or created by the injectable,
+/// whose impl for the key `Inject` creates it. The value implements it rather than the provider:
+/// the impl of an injectable is then the dispatch itself, and a dependency costs rustc one trait
+/// step rather than two.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot provide a dependency: `{R}`",
-    label = "a dependency is not provided by `{Self}`",
-    note = "`{Self}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
+    message = "`{Self}` cannot be provided by `{P}`",
+    label = "`{Self}` is not provided by `{P}`",
+    note = "`{P}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
     note = "a `__NjectPartial…` provider creates a field of a struct: it gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives"
 )]
-pub trait Resolve<'p, R: Request<&'p ()>, K> {
+pub trait Resolve<'p, P, R, K>: Sized {
     /// Gives the value.
-    fn resolve(&'p self) -> R::Value;
+    fn resolve(provider: &'p P) -> Self;
 }
 
-// No source: the value injected with the provider.
-impl<'p, P, R: Request<&'p ()>, N, B> Resolve<'p, R, (Bool<false>, N, B, At<0>)> for P
+/// The key of a request to a provider without a source for it (see `KeyOf`): the injectable
+/// creates the value. Its impl of `Resolve` takes any key without a source and with this action.
+pub type Inject = (Bool<false>, At<0>, Bool<false>, At<0>);
+
+impl<'p, T, P, R, const N: usize, A> Resolve<'p, P, R, (Bool<true>, At<N>, Bool<false>, A)> for T
 where
-    R::Value: Injectable<'p, P>,
+    P: ProvideAt<'p, T, At<N>>,
 {
     #[inline(always)]
-    fn resolve(&'p self) -> R::Value {
-        <R::Value as Injectable<'p, P>>::inject(self)
+    fn resolve(provider: &'p P) -> T {
+        provider.provide_at()
     }
 }
 
-impl<'p, P, R: Request<&'p ()>, const N: usize, A>
-    Resolve<'p, R, (Bool<true>, At<N>, Bool<false>, A)> for P
+impl<'p, T, P, R, const N: usize, A> Resolve<'p, P, R, (Bool<true>, At<N>, Bool<true>, A)> for T
 where
-    P: ProvideAt<'p, R::Value, At<N>>,
+    P: ProvideAtBorrow<'p, T, At<N>>,
 {
     #[inline(always)]
-    fn resolve(&'p self) -> R::Value {
-        self.provide_at()
-    }
-}
-
-impl<'p, P, R: Request<&'p ()>, const N: usize, A>
-    Resolve<'p, R, (Bool<true>, At<N>, Bool<true>, A)> for P
-where
-    P: ProvideAtBorrow<'p, R::Value, At<N>>,
-{
-    #[inline(always)]
-    fn resolve(&'p self) -> R::Value {
-        self.provide_at_borrow()
+    fn resolve(provider: &'p P) -> T {
+        provider.provide_at_borrow()
     }
 }
 
@@ -186,9 +179,10 @@ where
 pub fn resolve<'p, R, P>(provider: &'p P) -> R::Value
 where
     R: Request<&'p ()>,
-    P: KeyOf<R, &'p ()> + Resolve<'p, R, <P as KeyOf<R, &'p ()>>::K>,
+    P: KeyOf<R, &'p ()>,
+    R::Value: Resolve<'p, P, R, <P as KeyOf<R, &'p ()>>::K>,
 {
-    <P as Resolve<'p, R, <P as KeyOf<R, &'p ()>>::K>>::resolve(provider)
+    <R::Value as Resolve<'p, P, R, <P as KeyOf<R, &'p ()>>::K>>::resolve(provider)
 }
 
 /// Calls the factory of an injectable with one of its inputs, for an input using the generic params
@@ -204,7 +198,8 @@ pub fn with_input<'p, P, F, V>(
 ) -> V
 where
     F: for<'b> OfBorrow<&'b ()>,
-    P: KeyOf<Input<F>, &'p ()> + Resolve<'p, Input<F>, <P as KeyOf<Input<F>, &'p ()>>::K>,
+    P: KeyOf<Input<F>, &'p ()>,
+    <F as OfBorrow<&'p ()>>::Value: Resolve<'p, P, Input<F>, <P as KeyOf<Input<F>, &'p ()>>::K>,
 {
     factory(resolve::<Input<F>, P>(provider))
 }
@@ -218,7 +213,8 @@ pub fn with_written<'p, P, F, V>(
 ) -> V
 where
     F: for<'b> OfBorrow<&'b ()>,
-    P: KeyOf<Written<F>, &'p ()> + Resolve<'p, Written<F>, <P as KeyOf<Written<F>, &'p ()>>::K>,
+    P: KeyOf<Written<F>, &'p ()>,
+    <F as OfBorrow<&'p ()>>::Value: Resolve<'p, P, Written<F>, <P as KeyOf<Written<F>, &'p ()>>::K>,
 {
     factory(resolve::<Written<F>, P>(provider))
 }
@@ -307,6 +303,63 @@ impl<N, B> OuterKey for (Bool<false>, N, B, At<2>) {
 
 impl<N, B> OuterKey for (Bool<false>, N, B, At<3>) {
     type Gives = Bool<false>;
+}
+
+/// A temporary provider creating a field of a struct (see `crate::partial`), with the provider
+/// creating the struct, borrowed for `'o`. Its actions without a source of its own (see `Merge`)
+/// are blanket impls of `Resolve` for it: an impl per temporary provider for any value would break
+/// the orphan rules.
+#[doc(hidden)]
+pub trait Partial<'o> {
+    /// The provider creating the struct.
+    type Outer: 'o;
+    /// Gives `T` from the provider creating the struct for the request `R` and the key `K`, for
+    /// the borrow of the temporary provider: a method of each temporary provider, whose type
+    /// implies that the provider creating the struct outlives its borrow. The key is a param: rustc
+    /// rejects the impls of a method bound on a projection of `Self::Outer`.
+    fn forward<'p, T, R, K>(&'p self) -> T
+    where
+        T: Resolve<'p, Self::Outer, R, K>;
+    /// The provider creating the struct, at its own borrow.
+    fn outer(&self) -> &'o Self::Outer;
+}
+
+// Forwarded to the provider creating the struct, for the borrow of the temporary provider.
+impl<'p, 'o, T, P: Partial<'o>, R: Request<&'p ()>, N, B>
+    Resolve<'p, P, R, (Bool<false>, N, B, At<1>)> for T
+where
+    P::Outer: KeyOf<Forward<R>, &'p ()>,
+    T: Resolve<'p, P::Outer, Forward<R>, <P::Outer as KeyOf<Forward<R>, &'p ()>>::K>,
+{
+    #[inline(always)]
+    fn resolve(provider: &'p P) -> T {
+        provider.forward::<T, Forward<R>, <P::Outer as KeyOf<Forward<R>, &'p ()>>::K>()
+    }
+}
+
+// Asked as written to the provider creating the struct, at its own borrow: the request doesn't name
+// the borrow of the temporary provider (see `Request::FIXED`).
+impl<'p, 'o, T, P: Partial<'o>, R, N, B> Resolve<'p, P, R, (Bool<false>, N, B, At<2>)> for T
+where
+    P::Outer: KeyOf<Dep<T>, &'o ()>,
+    T: Resolve<'o, P::Outer, Dep<T>, <P::Outer as KeyOf<Dep<T>, &'o ()>>::K>,
+{
+    #[inline(always)]
+    fn resolve(provider: &'p P) -> T {
+        T::resolve(provider.outer())
+    }
+}
+
+// Injected with the provider creating the struct: a type with lifetimes, for a request as written,
+// borrows it for them, which only it outlives.
+impl<'p, 'o, T, P: Partial<'o>, R, N, B> Resolve<'p, P, R, (Bool<false>, N, B, At<3>)> for T
+where
+    T: Resolve<'o, P::Outer, Dep<T>, Inject>,
+{
+    #[inline(always)]
+    fn resolve(provider: &'p P) -> T {
+        T::resolve(provider.outer())
+    }
 }
 
 /// The action of a temporary provider without a source of its own (see `Merge`), by whether the

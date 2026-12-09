@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, Factory, FieldFactoryExpr, TypedFactory, borrow_fn, error, field_request,
-    fresh_ident, input_request, names_lifetime, rename_lifetime, request_bound, request_value,
-    uses_params, with_lint_attrs, written_request,
+    fresh_ident, higher_ranked_request_bound, inject_impl, input_request, names_lifetime,
+    rename_lifetime, request_bound, request_value, uses_params, with_lint_attrs, written_request,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_self};
 use proc_macro2::{Span, TokenStream};
@@ -90,7 +90,6 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         match (&partial, layered[i]) {
             (Some(partial), true) => {
                 let partial_ty = partial.ty(&borrow.to_token_stream(), &prov, &provider_ty, i);
-                let lifetime = borrow.to_token_stream();
                 // The field itself doesn't name the borrow of the temporary provider: it is given
                 // as written, and so are its factory inputs not naming it (see
                 // `nject::__private::Written`).
@@ -102,10 +101,11 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         .map(|input| written_request(input.ty.to_token_stream()))
                         .collect(),
                 };
-                bounds.extend(requests.iter().map(|request| {
-                    let bound = request_bound(&partial_ty, request, &lifetime);
-                    quote! { for<#borrow> #bound }
-                }));
+                bounds.extend(
+                    requests
+                        .iter()
+                        .map(|request| higher_ranked_request_bound(&partial_ty, request, &borrow)),
+                );
             }
             _ => {
                 let requests = match attr {
@@ -126,10 +126,24 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     }
     bounds.dedup_by(|a, b| a.to_string() == b.to_string());
 
-    let value = |i: usize, layered: bool| match (&attributes[i], layered) {
-        (Some(attr), layered) => factory_body(&generic_params, attr, layered),
-        (None, false) => request_value(&field_request(fields[i].ty.to_token_stream()), &provider),
-        (None, true) => request_value(&written_request(fields[i].ty.to_token_stream()), &provider),
+    // The type of the provider creating the field at `i`: the temporary provider, if `layered`.
+    let field_provider_ty = |i: usize, layered: bool| match (&partial, layered) {
+        (Some(partial), true) => partial.ty(&quote! { '_ }, &quote! { '_ }, &provider_ty, i),
+        _ => provider_ty.clone(),
+    };
+    let value = |i: usize, layered: bool| {
+        let provider_ty = field_provider_ty(i, layered);
+        match (&attributes[i], layered) {
+            (Some(attr), layered) => factory_body(&generic_params, attr, layered, &provider_ty),
+            (None, false) => {
+                let request = field_request(fields[i].ty.to_token_stream());
+                request_value(&request, &provider, &provider_ty)
+            }
+            (None, true) => {
+                let request = written_request(fields[i].ty.to_token_stream());
+                request_value(&request, &provider, &provider_ty)
+            }
+        }
     };
     let creation_output = match &partial {
         // Without a temporary provider, the fields are created in the struct expression.
@@ -175,20 +189,18 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         }
     };
     let partial_output = partial.as_ref().map(|p| &p.output);
+    let inject_impl = inject_impl(
+        &names,
+        quote! { 'prov, #(#generic_params,)* #provider_param },
+        &provider_ty,
+        &quote! { #ident<#(#generic_keys),*> },
+        quote! { #prov_lifetimes #(#bounds)* #where_predicates },
+        creation_output,
+    );
     let impl_output = quote! {
         #partial_output
 
-        impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
-            where
-                #prov_lifetimes
-                #(#bounds)*
-                #where_predicates
-        {
-            #[inline]
-            fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
-                #creation_output
-            }
-        }
+        #inject_impl
     };
     Ok(with_lint_attrs(input, impl_output))
 }
@@ -262,11 +274,13 @@ fn source_fields<'a>(fields: &[&'a Field]) -> Vec<SourceField<'a>> {
 /// `'prov`. So its value can't outlive the factory, unless its type names a lifetime of the
 /// injectable rather than the borrow (ex: `&'a Wrapper<T>`, not `&Wrapper<T>`).
 ///
-/// From a temporary provider, `'prov` in the inputs' types is its borrow.
+/// From a temporary provider, `'prov` in the inputs' types is its borrow. `provider_ty` is the type
+/// of `provider` (see `request_value`).
 pub(crate) fn factory_body(
     params: &[&GenericParam],
     factory: &Factory,
     temporary: bool,
+    provider_ty: &TokenStream,
 ) -> TokenStream {
     let body = &factory.body;
     factory
@@ -289,14 +303,14 @@ pub(crate) fn factory_body(
                     false => quote! { with_input },
                 };
                 quote! {
-                    ::nject::__private::#with_input::<_, #input_fn, _>(provider, |#(#attrs)* #pat: #ty| { #rest })
+                    ::nject::__private::#with_input::<#provider_ty, #input_fn, _>(provider, |#(#attrs)* #pat: #ty| { #rest })
                 }
             } else {
                 let ty = match temporary {
                     true => rename_lifetime(ty.to_token_stream(), "prov", "_"),
                     false => ty.to_token_stream(),
                 };
-                let value = request_value(&request, &quote! { provider });
+                let value = request_value(&request, &quote! { provider }, provider_ty);
                 quote! {
                     {
                         #(#attrs)*

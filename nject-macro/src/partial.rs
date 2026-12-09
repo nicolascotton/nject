@@ -212,8 +212,7 @@ pub(crate) fn gen_partial(
         Span::call_site(),
     );
     let request = fresh_ident(format_ident!("NjectRequest"), &names);
-    let number_ty = fresh_ident(format_ident!("NjectNumber"), &names);
-    let borrow_ty = fresh_ident(format_ident!("NjectBorrow"), &names);
+    let key = fresh_ident(format_ident!("NjectKey"), &names);
     let (lifetime_params, other_params): (Vec<&GenericParam>, Vec<&GenericParam>) = generic_params
         .iter()
         .copied()
@@ -326,7 +325,7 @@ pub(crate) fn gen_partial(
                 .collect::<Vec<_>>();
             let values = requests
                 .iter()
-                .map(|request| request_value(request, &quote! { self }));
+                .map(|request| request_value(request, &quote! { self }, &quote! { Self }));
             let body = &value.factory.body;
             let body = quote! {
                 #(let #inputs = #values;)*
@@ -471,25 +470,11 @@ pub(crate) fn gen_partial(
     let request_value_ty = quote! { <#request as #request_trait>::Value };
     let field_key = quote! { ::nject::__private::FieldKeyFrom<#request, &'prov (), #at_k> };
     let forward = quote! { ::nject::__private::Forward<#request> };
-    let outer_key = quote! { <#outer as ::nject::__private::KeyOf<#forward, &'prov ()>>::K };
-    let forward_bound = request_bound(&outer.to_token_stream(), &forward, &quote! { 'prov });
-    let forward_value = request_value(&forward, &quote! { outer });
-    // A request as written, at the borrow of the provider creating the struct.
-    let as_written = quote! { ::nject::__private::Dep<#request_value_ty> };
-    let as_written_bound = request_bound(
-        &outer.to_token_stream(),
-        &as_written,
-        &outer_borrow.to_token_stream(),
-    );
-    let as_written_value = request_value(&as_written, &quote! { self.outer });
-    let no_source = |action: usize| {
-        let action = proc_macro2::Literal::usize_unsuffixed(action);
-        quote! { (::nject::__private::Bool<false>, #number_ty, #borrow_ty, ::nject::__private::At<#action>) }
-    };
-    let (forwarded, asked, outer_injected) = (no_source(1), no_source(2), no_source(3));
+    let outer_key_of = quote! { ::nject::__private::KeyOf<#forward, &'prov ()> };
+    let outer_key = quote! { <#outer as #outer_key_of>::K };
     let dep = quote! { ::nject::__private::Dep<#requested> };
     let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
-    let provide_value = request_value(&dep, &quote! { self });
+    let provide_value = request_value(&dep, &quote! { self }, &quote! { Self });
     let iterate_tree = quote! { ::nject::__private::IterateTree<'prov, #requested, Self> };
     let iterate_all = quote! { ::nject::__private::IterateAll<'prov, #requested> };
     let doc = format!(
@@ -567,49 +552,24 @@ pub(crate) fn gen_partial(
             type K = <<#slots_ty as #field_key>::K as ::nject::__private::Merge<#outer_key>>::K;
         }
 
-        // Forwarded to the provider creating the struct, for the borrow of the temporary provider.
+        // What it does without a source of its own (see `nject::__private::Partial`).
         #[doc(hidden)]
-        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #forwarded> for #self_ty
+        impl<#params> ::nject::__private::Partial<#outer_borrow> for #self_ty where #where_predicates {
+            type Outer = #outer;
+
+            #[inline(always)]
+            fn forward<'prov, #requested, #request, #key>(&'prov self) -> #requested
             where
-                #request: #request_trait,
-                #forward_bound
-                #where_predicates
-        {
-            #[inline]
-            fn resolve(&'prov self) -> #request_value_ty {
+                #requested: ::nject::__private::Resolve<'prov, #outer, #request, #key>,
+            {
+                // Its type implies that the provider creating the struct outlives its borrow.
                 let outer: &'prov #outer = self.outer;
-                #forward_value
+                <#requested as ::nject::__private::Resolve<'prov, #outer, #request, #key>>::resolve(outer)
             }
-        }
 
-        // Asked as written to the provider creating the struct, at its own borrow: the request
-        // doesn't name the borrow of the temporary provider (see
-        // `nject::__private::Request::FIXED`).
-        #[doc(hidden)]
-        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #asked> for #self_ty
-            where
-                #request: #request_trait,
-                #as_written_bound
-                #where_predicates
-        {
-            #[inline]
-            fn resolve(&'prov self) -> #request_value_ty {
-                #as_written_value
-            }
-        }
-
-        // Injected with the provider creating the struct: a type with lifetimes, for a request as
-        // written, borrows it for them, which only it outlives.
-        #[doc(hidden)]
-        impl<'prov, #params, #request, #number_ty, #borrow_ty> ::nject::__private::Resolve<'prov, #request, #outer_injected> for #self_ty
-            where
-                #request: #request_trait,
-                #request_value_ty: ::nject::Injectable<#outer_borrow, #outer>,
-                #where_predicates
-        {
-            #[inline]
-            fn resolve(&'prov self) -> #request_value_ty {
-                <#request_value_ty as ::nject::Injectable<#outer_borrow, #outer>>::inject(self.outer)
+            #[inline(always)]
+            fn outer(&self) -> &#outer_borrow #outer {
+                self.outer
             }
         }
 
