@@ -14,7 +14,9 @@
 
 use crate::partial::HAS_LIFETIMES;
 use crate::short::ProvideAtBorrow;
-use crate::type_selection::{At, Bool, ExportTree, OfBorrow, ProvideAt, names_borrow};
+use crate::type_selection::{
+    At, Bool, ExportTree, LastBelow, Modules, OfBorrow, ProvideAt, names_borrow, same,
+};
 use core::marker::{PhantomData, gca};
 
 /// A field of an injectable, or a request through `Provider`: the type at the provider borrow.
@@ -33,11 +35,33 @@ pub struct Written<F>(PhantomData<fn() -> F>);
 /// own borrow: a long reference is given for that borrow (see `crate::short`).
 pub struct Forward<R>(PhantomData<fn() -> R>);
 
+/// A factory input `R` of a source giving the type `F` (a function of the borrow, see `OfBorrow`),
+/// at the position `P` among the sources of the provider (`Number`, or `InModule` for a module's
+/// export): asking for the type it gives, it gets the previous source of that type, the last one
+/// before that position (see `Bound`). A decorator then wraps the source it replaces, rather than
+/// itself.
+pub struct Previous<R, F, P>(PhantomData<fn() -> R>, PhantomData<fn() -> (F, P)>);
+
+/// The position of a `#[provide]`, or of a temporary provider's value: its number (see `At`).
+pub struct Number<const N: usize>;
+
+/// The position of an export of the module `M`: the number of the module among the sources of the
+/// provider, which a module doesn't know.
+pub struct InModule<M>(PhantomData<fn() -> M>);
+
+/// The bound of a request without a position: it gets the last source of its type.
+pub struct NoBound;
+
+/// The bound of `Previous`: the type `F` its source gives, at the position `P`.
+pub struct Own<F, P>(PhantomData<fn() -> (F, P)>);
+
 /// A request, at the borrow of `C` (`&'prov ()`).
 #[doc(hidden)]
 pub trait Request<C> {
     /// The requested type.
     type Value;
+    /// The sources it can get, by their position (see `Bound`).
+    type Bound;
     /// Gets the sources of a temporary provider as written, among those not naming its borrow (see
     /// `ExportTree::FIXED_LAST`), which it only lends for its borrow: the type doesn't name it.
     const FIXED: bool;
@@ -50,6 +74,7 @@ pub trait Request<C> {
 
 impl<T, C> Request<C> for Dep<T> {
     type Value = T;
+    type Bound = NoBound;
     const FIXED: bool = false;
     const BORROW: bool = false;
     const LIFETIMES: bool = HAS_LIFETIMES::<T>;
@@ -57,6 +82,7 @@ impl<T, C> Request<C> for Dep<T> {
 
 impl<F: OfBorrow<C>, C> Request<C> for Input<F> {
     type Value = F::Value;
+    type Bound = NoBound;
     const FIXED: bool = false;
     // A reference for the borrow can't outlive it: a long reference is given for the borrow, which
     // a bound for every borrow (`for<'p>`) accepts.
@@ -66,16 +92,54 @@ impl<F: OfBorrow<C>, C> Request<C> for Input<F> {
 
 impl<F: OfBorrow<C>, C> Request<C> for Written<F> {
     type Value = F::Value;
+    type Bound = NoBound;
     const FIXED: bool = !names_borrow::<F, C>();
     const BORROW: bool = names_borrow::<F, C>();
     const LIFETIMES: bool = HAS_LIFETIMES::<F::Value>;
 }
 
+// The position of a `Previous` request is among the sources of the temporary provider: the
+// provider creating its struct gives the last source of the type.
 impl<R: Request<C>, C> Request<C> for Forward<R> {
     type Value = R::Value;
+    type Bound = NoBound;
     const FIXED: bool = false;
     const BORROW: bool = true;
     const LIFETIMES: bool = R::LIFETIMES;
+}
+
+impl<R: Request<C>, F, P, C> Request<C> for Previous<R, F, P> {
+    type Value = R::Value;
+    type Bound = Own<F, P>;
+    const FIXED: bool = R::FIXED;
+    const BORROW: bool = R::BORROW;
+    const LIFETIMES: bool = R::LIFETIMES;
+}
+
+/// The bound of the sources of a request (see `Request::Bound`) of type `V`, at the borrow of `C`,
+/// among the sources of a provider whose imported modules are the tree `M`: the number below which
+/// it gets the last source of its type, or `usize::MAX` for any.
+#[doc(hidden)]
+pub trait Bound<V, C, M> {
+    const BELOW: usize;
+}
+
+impl<V, C, M> Bound<V, C, M> for NoBound {
+    const BELOW: usize = usize::MAX;
+}
+
+// A factory input of another type gets the last source of its type.
+impl<V, C, M, F: OfBorrow<C>, const N: usize> Bound<V, C, M> for Own<F, Number<N>> {
+    const BELOW: usize = if same::<V, F::Value>() { N } else { usize::MAX };
+}
+
+// The sources of the modules imported before the module. Not found, it has no previous source.
+impl<V, C, M: ExportTree<X, Modules>, F: OfBorrow<C>, X> Bound<V, C, M> for Own<F, InModule<X>> {
+    const BELOW: usize = if same::<V, F::Value>() {
+        M::LAST
+    } else {
+        usize::MAX
+    };
 }
 
 /// The source selected for a request: its number (`0` for none, see `ExportTree`), and whether it
@@ -87,13 +151,50 @@ pub struct Selection {
     pub borrow: bool,
 }
 
-/// Selects the source of the request `R` among the sources `E` of a provider: the last one.
+/// The selection of the request `R` among the sources `E` of a provider, whose imported modules are
+/// the tree `M` (see `select`), implemented by the bound of the request (see `Bound`): only a
+/// request with a position requires `LastBelow` of the sources, which costs rustc a proof over the
+/// whole tree. A trait rather than a function: the generated code can't name the const trait
+/// `LastBelow` without the crate enabling `const_trait_impl`.
 #[doc(hidden)]
-pub const fn select<R: Request<C>, C, E: ExportTree<R::Value, C>>() -> Selection {
-    let number = E::LAST;
+pub trait SelectBounded<R, C, E, M> {
+    const SELECTION: Selection;
+}
+
+impl<R: Request<C>, C, E: ExportTree<R::Value, C>, M> SelectBounded<R, C, E, M> for NoBound {
+    const SELECTION: Selection = Selection {
+        number: E::LAST,
+        borrow: E::LAST != 0 && R::BORROW && E::BORROW,
+    };
+}
+
+impl<R, C, E, M, F, P> SelectBounded<R, C, E, M> for Own<F, P>
+where
+    R: Request<C>,
+    Self: Bound<R::Value, C, M>,
+    E: ExportTree<R::Value, C> + const LastBelow<R::Value, C>,
+{
+    const SELECTION: Selection = select::<R, C, E, M, Self>();
+}
+
+/// Selects the source of the request `R` among the sources `E` of a provider, whose imported
+/// modules are the tree `M`: the last one, below the bound `B` of the request (see `Bound`).
+const fn select<R, C, E, M, B>() -> Selection
+where
+    R: Request<C>,
+    B: Bound<R::Value, C, M>,
+    E: ExportTree<R::Value, C> + [const] LastBelow<R::Value, C>,
+{
+    let (number, borrow) = match B::BELOW {
+        usize::MAX => (E::LAST, E::BORROW),
+        below => {
+            let last = E::last_below(below);
+            (last.number, last.borrow)
+        }
+    };
     Selection {
         number,
-        borrow: number != 0 && R::BORROW && E::BORROW,
+        borrow: number != 0 && R::BORROW && borrow,
     }
 }
 
@@ -170,6 +271,42 @@ where
     #[inline(always)]
     fn resolve(provider: &'p P) -> T {
         provider.provide_at_borrow()
+    }
+}
+
+/// The key element of the export of a module listed in `init!` before the module `X` (see
+/// `crate::init_context::ModulesBefore`): the listed modules aren't numbered.
+pub struct ListedBefore<X>(PhantomData<fn() -> X>);
+
+/// The last export of `T` of the modules listed in `init!` before the module `X`.
+#[doc(hidden)]
+pub trait ProvideListedBefore<'p, T, X> {
+    fn provide_listed_before(&'p self) -> T;
+}
+
+/// `ProvideListedBefore`, with a long reference for the borrow (see `crate::short`).
+#[doc(hidden)]
+pub trait ProvideListedBeforeBorrow<'p, T, X> {
+    fn provide_listed_before_borrow(&'p self) -> T;
+}
+
+impl<'p, T, P, R, X, A> Resolve<'p, P, R, (Bool<true>, ListedBefore<X>, Bool<false>, A)> for T
+where
+    P: ProvideListedBefore<'p, T, X>,
+{
+    #[inline(always)]
+    fn resolve(provider: &'p P) -> T {
+        provider.provide_listed_before()
+    }
+}
+
+impl<'p, T, P, R, X, A> Resolve<'p, P, R, (Bool<true>, ListedBefore<X>, Bool<true>, A)> for T
+where
+    P: ProvideListedBeforeBorrow<'p, T, X>,
+{
+    #[inline(always)]
+    fn resolve(provider: &'p P) -> T {
+        provider.provide_listed_before_borrow()
     }
 }
 

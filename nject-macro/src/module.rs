@@ -55,15 +55,22 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // impls are keyed by the export index `At<N>`: their types alone could overlap for some
     // generic args (ex: `T` and `u8` exported by a `Module<T>`).
     let provider_ty = quote! { #provider_param };
+    // An input asking for the type of its export gets the source before the module (see
+    // `nject::__private::Previous`): the provider knows its position.
+    let module_ty = quote! { #ident<#(#generic_keys),*> };
     let mut exports = struct_exports
         .iter()
         .map(|export| {
             let inputs = &export.factory.inputs;
             let value = &export.factory.body;
+            let own = borrow_fn(elide_to_prov(&export.ty).to_token_stream());
             let (bounds, values): (Vec<_>, Vec<_>) = inputs
                 .iter()
                 .map(|i| {
                     let request = input_request(i.ty.to_token_stream());
+                    let request = quote! {
+                        ::nject::__private::Previous<#request, #own, ::nject::__private::InModule<#module_ty>>
+                    };
                     (
                         request_bound(&provider_ty, &request, &quote! { 'prov }),
                         request_value(&request, &quote! { provider }, &provider_ty),

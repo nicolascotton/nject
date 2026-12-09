@@ -4,12 +4,13 @@
 use crate::Provider;
 pub use crate::init_context::WithModules;
 pub use crate::partial::{
-    Before, Fields, InScope, Index, Precedes, SelectBefore, Values, select_fields, value_id,
+    Before, Fields, InScope, Index, Precedes, SelectBefore, SelectFieldsBounded, Values, value_id,
 };
 pub use crate::resolve::{
-    Action, Dep, FieldKeyFrom, FieldSources, Forward, Inject, Input, KeyFrom, KeyOf, Merge,
-    OuterKey, Partial, Request, Resolve, Selection, Sources, Written, resolve, select, with_input,
-    with_written,
+    Action, Bound, Dep, FieldKeyFrom, FieldSources, Forward, InModule, Inject, Input, KeyFrom,
+    KeyOf, ListedBefore, Merge, NoBound, Number, OuterKey, Own, Partial, Previous,
+    ProvideListedBefore, ProvideListedBeforeBorrow, Request, Resolve, SelectBounded, Selection,
+    Sources, Written, resolve, with_input, with_written,
 };
 pub use crate::short::{
     LongLeaf, ModuleKeyShort, ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort,
@@ -17,8 +18,9 @@ pub use crate::short::{
 };
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Leaf, LeafIs,
-    ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
+    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Last, LastBelow,
+    Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Modules, Node, OfBorrow,
+    ProvideAt, names_borrow,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{

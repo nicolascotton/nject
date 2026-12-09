@@ -474,7 +474,24 @@ fn gen_sources(
             ProvideEntry { ty, body, inputs },
             number,
         )| {
-            let inputs = inputs
+            // An input asking for the type of its `#[provide]` gets the source before it (see
+            // `nject::__private::Previous`).
+            let requests = inputs
+                .iter()
+                .map(|(_, request)| {
+                    let own = borrow_fn(ty.clone());
+                    quote! { ::nject::__private::Previous<#request, #own, ::nject::__private::Number<#number>> }
+                })
+                .collect::<Vec<_>>();
+            let bindings = inputs.iter().map(|(binding, _)| binding);
+            let values = requests
+                .iter()
+                .map(|request| request_value(request, &quote! { self }, &quote! { Self }));
+            let body = quote! {
+                #(let #bindings = #values;)*
+                #body
+            };
+            let inputs = requests
                 .iter()
                 .map(|request| request_bound(&quote! { Self }, request, &quote! { 'prov }))
                 .collect::<Vec<_>>();
@@ -554,8 +571,8 @@ fn gen_sources(
     );
     let marker_ty = &marker.ty;
     let marker_sources = replace_self(sources.clone(), provider_type, None);
+    let marker_modules = replace_self(modules_tree.clone(), provider_type, None);
     let (marker_params, marker_predicates) = (&marker.params, &marker.predicates);
-    let request_value_ty = quote! { <#request as ::nject::__private::Request<&'prov ()>>::Value };
     let marker_output = marker.declaration();
     let dep = quote! { ::nject::__private::Dep<#requested> };
     let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
@@ -610,10 +627,10 @@ fn gen_sources(
         impl<'prov, #(#marker_params,)* #request> ::nject::__private::Sources<#request, &'prov ()> for #marker_ty
             where
                 #request: ::nject::__private::Request<&'prov ()>,
-                #marker_sources: ::nject::__private::ExportTree<#request_value_ty, &'prov ()>,
+                <#request as ::nject::__private::Request<&'prov ()>>::Bound: ::nject::__private::SelectBounded<#request, &'prov (), #marker_sources, #marker_modules>,
                 #marker_predicates
         {
-            const SELECTION: ::nject::__private::Selection = ::nject::__private::select::<#request, &'prov (), #marker_sources>();
+            const SELECTION: ::nject::__private::Selection = <<#request as ::nject::__private::Request<&'prov ()>>::Bound as ::nject::__private::SelectBounded<#request, &'prov (), #marker_sources, #marker_modules>>::SELECTION;
         }
 
         // The key of a request (see `nject::__private::KeyOf`): from the marker of the sources.
@@ -961,14 +978,15 @@ fn gen_unified_scope_imports(
     Ok((outputs, modules))
 }
 
-/// A value given by a `#[provide]`: its type, and the body creating it (`self` is the provider).
+/// A value given by a `#[provide]`: its type, and the body creating it (`self` is the provider),
+/// after its factory inputs.
 struct ProvideEntry {
     ty: proc_macro2::TokenStream,
     body: proc_macro2::TokenStream,
-    /// The requests of the factory inputs (see `input_request`), for their bounds. Even concrete
-    /// providers need these: otherwise a factory which selects itself compiles into unbounded
-    /// runtime recursion.
-    inputs: Vec<proc_macro2::TokenStream>,
+    /// The factory inputs: their bindings (`pattern: type`), and their requests (see
+    /// `input_request`), for their bounds. Even concrete providers need these: otherwise a factory
+    /// which selects itself compiles into unbounded runtime recursion.
+    inputs: Vec<(proc_macro2::TokenStream, proc_macro2::TokenStream)>,
 }
 
 /// The `#[provide]`s on the fields of a provider (`fields_path_prefix`: the path to them from
@@ -1030,10 +1048,6 @@ fn provide_entries_on_struct(
                     }
                 })
                 .collect::<Vec<_>>();
-            let values = requests
-                .iter()
-                .map(|request| request_value(request, &quote! { self }, &quote! { Self }))
-                .collect::<Vec<_>>();
             let (ty, inputs, value) = match scope {
                 None => (
                     ty.to_token_stream(),
@@ -1066,11 +1080,8 @@ fn provide_entries_on_struct(
             };
             ProvideEntry {
                 ty,
-                body: quote! {
-                    #(let #inputs = #values;)*
-                    #value
-                },
-                inputs: requests,
+                body: value,
+                inputs: inputs.into_iter().zip(requests).collect(),
             }
         });
     input_provide_outputs.collect()

@@ -9,8 +9,8 @@
 //! (`At<K>`). Its selection only considers the sources of the fields before, so one type serves
 //! every field.
 
-use crate::resolve::{Request, Selection};
-use crate::type_selection::{At, Bool, ExportTree, OfBorrow};
+use crate::resolve::{Bound, NoBound, Own, Request, Selection};
+use crate::type_selection::{At, Bool, ExportTree, Last, LastBelow, Modules, OfBorrow};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info::{self, Generic, TypeKind};
@@ -56,6 +56,36 @@ where
     const LAST: usize = <(Max::Found, Min::Found) as SelectBefore<'prov, T, K, S>>::LAST;
     const FIXED_LAST: usize =
         <(Max::Found, Min::Found) as SelectBefore<'prov, T, K, S>>::FIXED_LAST;
+}
+
+impl<T, S: ExportTree<T, Modules>, Min, Max> ExportTree<T, Modules> for Fields<S, Min, Max> {
+    const LAST: usize = S::LAST;
+}
+
+const impl<'prov, T, S: [const] LastBelow<T, &'prov ()>, Min, Max> LastBelow<T, &'prov ()>
+    for Fields<S, Min, Max>
+{
+    fn last_below(bound: usize) -> Last {
+        S::last_below(bound)
+    }
+}
+
+// As in `ExportTree`: whole when all its fields are before the field created, else skipped when
+// none is.
+const impl<'prov, T, S, Min: Index, Max: Index, K: Index> LastBelow<T, Before<'prov, K>>
+    for Fields<S, Min, Max>
+where
+    S: [const] LastBelow<T, &'prov ()> + [const] LastBelow<T, Before<'prov, K>>,
+{
+    fn last_below(bound: usize) -> Last {
+        if PRECEDES::<Max, K> {
+            <S as LastBelow<T, &'prov ()>>::last_below(bound)
+        } else if PRECEDES::<Min, K> {
+            <S as LastBelow<T, Before<'prov, K>>>::last_below(bound)
+        } else {
+            Last::NONE
+        }
+    }
 }
 
 /// The last source of `T` in the subtree `S` of the fields before the field at index `K`, by
@@ -108,15 +138,15 @@ pub const fn value_id<F: OfBorrow<C>, C>() -> TypeId {
     type_info::of::<F::Value>()
 }
 
-/// The number of the last value of `T` given to the field at index `field`, or `0`: of those not
-/// naming the provider borrow if `fixed` (see `ExportTree::FIXED_LAST`).
-const fn last_value<T, C, S: Values<C>>(field: usize, fixed: bool) -> usize {
+/// The number of the last value of `T` given to the field at index `field`, numbered below `below`,
+/// or `0`: of those not naming the provider borrow if `fixed` (see `ExportTree::FIXED_LAST`).
+const fn last_value<T, C, S: Values<C>>(field: usize, fixed: bool, below: usize) -> usize {
     let id = type_info::of::<T>();
     let values = S::VALUES;
     let (mut i, mut last) = (0, 0);
     while i < values.len() {
         let (value, index, number, _, names_borrow) = values[i];
-        if index <= field && value == id && !(fixed && names_borrow) {
+        if index <= field && number < below && value == id && !(fixed && names_borrow) {
             last = number;
         }
         i += 1;
@@ -127,13 +157,13 @@ const fn last_value<T, C, S: Values<C>>(field: usize, fixed: bool) -> usize {
 /// The number of the last source of `T` given to the field at index `K`: the values of the struct
 /// and of the fields before, which win, else the modules they import, in the tree `M`. `0` if none.
 const LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize = {
-    let value = last_value::<T, C, S>(K::N, false);
+    let value = last_value::<T, C, S>(K::N, false, usize::MAX);
     if value != 0 { value } else { M::LAST }
 };
 
 /// `LAST_BEFORE`, among the sources that the field itself can get (see `ExportTree::FIXED_LAST`).
 const FIXED_LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize = {
-    let value = last_value::<T, C, S>(K::N, true);
+    let value = last_value::<T, C, S>(K::N, true, usize::MAX);
     if value != 0 { value } else { M::FIXED_LAST }
 };
 
@@ -154,13 +184,34 @@ const fn as_written<C, S: Values<C>>(number: usize) -> bool {
 
 /// The selection of the temporary provider creating the field at index `K` (`At<K>`) of a struct,
 /// for the request `R` (see `crate::resolve::FieldSources`): among the values of `S` at the borrow
-/// of `C`, and the modules of the tree `M` in the context `CM` (`Before<'prov, K>`). A request as
-/// written (see `Request::FIXED`) only gets the sources not naming the borrow of the temporary
-/// provider, which it only lends for its borrow, as written: a long reference or a module has an
-/// impl for each (`ProvideAt`), the other values one, `ProvideAtBorrow`. Another request gets them
-/// for the borrow.
-#[doc(hidden)]
-pub const fn select_fields<R, C, CM, M, S, K>() -> Selection
+/// of `C`, and the modules of the tree `M` in the context `CM` (`Before<'prov, K>`), below the
+/// bound of the request (see `crate::resolve::Bound`). A request as written (see `Request::FIXED`)
+/// only gets the sources not naming the borrow of the temporary provider, which it only lends for
+/// its borrow, as written: a long reference or a module has an impl for each (`ProvideAt`), the
+/// other values one, `ProvideAtBorrow`. Another request gets them for the borrow.
+const fn select_fields<R, C, CM, M, S, K, B>() -> Selection
+where
+    R: Request<C>,
+    B: Bound<R::Value, C, M>,
+    M: ExportTree<R::Value, CM> + [const] LastBelow<R::Value, CM>,
+    S: Values<C>,
+    K: Index,
+{
+    let number = match B::BELOW {
+        usize::MAX => return select_fields_unbounded::<R, C, CM, M, S, K>(),
+        below => match last_value::<R::Value, C, S>(K::N, R::FIXED, below) {
+            0 => {
+                let last = M::last_below(below);
+                if R::FIXED { last.fixed } else { last.number }
+            }
+            value => value,
+        },
+    };
+    selection::<R, C, S>(number)
+}
+
+/// `select_fields` without a bound.
+const fn select_fields_unbounded<R, C, CM, M, S, K>() -> Selection
 where
     R: Request<C>,
     M: ExportTree<R::Value, CM>,
@@ -171,10 +222,44 @@ where
         true => FIXED_LAST_BEFORE::<R::Value, C, CM, M, S, K>,
         false => LAST_BEFORE::<R::Value, C, CM, M, S, K>,
     };
+    selection::<R, C, S>(number)
+}
+
+/// The selection of the source number `number` of a temporary provider, given as written to a
+/// request as written if it has an impl for it (see `as_written`).
+const fn selection<R: Request<C>, C, S: Values<C>>(number: usize) -> Selection {
     Selection {
         number,
         borrow: number != 0 && !(R::FIXED && as_written::<C, S>(number)),
     }
+}
+
+/// `select_fields` among the modules `M`, implemented by the bound of the request (see
+/// `crate::resolve::SelectBounded`).
+#[doc(hidden)]
+pub trait SelectFieldsBounded<R, C, CM, M, S, K> {
+    const SELECTION: Selection;
+}
+
+impl<R, C, CM, M, S, K> SelectFieldsBounded<R, C, CM, M, S, K> for NoBound
+where
+    R: Request<C>,
+    M: ExportTree<R::Value, CM>,
+    S: Values<C>,
+    K: Index,
+{
+    const SELECTION: Selection = select_fields_unbounded::<R, C, CM, M, S, K>();
+}
+
+impl<R, C, CM, M, S, K, F, P> SelectFieldsBounded<R, C, CM, M, S, K> for Own<F, P>
+where
+    R: Request<C>,
+    Self: Bound<R::Value, C, M>,
+    M: ExportTree<R::Value, CM> + const LastBelow<R::Value, CM>,
+    S: Values<C>,
+    K: Index,
+{
+    const SELECTION: Selection = select_fields::<R, C, CM, M, S, K, Self>();
 }
 
 /// Whether a type has a lifetime: a reference, or a lifetime arg, in it or in its type args, its
