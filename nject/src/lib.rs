@@ -20,9 +20,12 @@ use core::{fmt, iter::FusedIterator, marker::PhantomData};
 pub mod __private;
 mod init_context;
 mod lazy;
+mod lookup;
+mod nested;
 mod partial;
 mod resolve;
 mod short;
+mod traversal;
 mod type_selection;
 mod view;
 
@@ -193,6 +196,18 @@ pub trait Iterable<'prov, T> {
         let _ = index;
         None
     }
+
+    /// Traverses the remaining range without repeating the indexed lookup for each value.
+    #[doc(hidden)]
+    #[inline]
+    fn fold_values<B, const REV: bool>(
+        &'prov self,
+        range: traversal::Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        range.fold(init, f, |i| self.nth_value(i))
+    }
 }
 
 /// The iterator over the values of type `T` given to a provider `P`: the exports of its imported
@@ -262,6 +277,15 @@ where
     fn last(mut self) -> Option<T> {
         self.next_back()
     }
+
+    #[inline(always)]
+    fn fold<B, F: FnMut(B, T) -> B>(self, init: B, mut f: F) -> B {
+        let range = traversal::Traversal::<false> {
+            start: self.front,
+            end: self.back,
+        };
+        self.provider.fold_values(range, init, &mut f)
+    }
 }
 
 impl<'prov, P, T> DoubleEndedIterator for Iter<'prov, P, T>
@@ -281,6 +305,15 @@ where
     fn nth_back(&mut self, n: usize) -> Option<T> {
         self.back -= n.min(self.back - self.front);
         self.next_back()
+    }
+
+    #[inline(always)]
+    fn rfold<B, F: FnMut(B, T) -> B>(self, init: B, mut f: F) -> B {
+        let range = traversal::Traversal::<true> {
+            start: self.front,
+            end: self.back,
+        };
+        self.provider.fold_values(range, init, &mut f)
     }
 }
 

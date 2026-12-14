@@ -20,13 +20,13 @@ note: required for `Provider` to implement `nject::__private::ProvideVia<'_, Con
 16 | #[provide(Config, Config(self.provide::<&Db>().0 + 1))]
    |           ------ unsatisfied trait bound
    = note: required for `nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>` to implement `nject::__private::ProvideAt<'_, Config, nject::__private::At<2>>`
-   = note: required for `Config` to implement `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> Config>, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db, nject::__private::InModule<DbModule>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-note: required for `DbModule` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>>`
+   = note: required for `Config` to implement `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> Config>, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db, nject::__private::Number<1>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+note: required for `DbModule` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
   --> tests/ui/lazy_export_reaches_a_body.rs:7:1
    |
  7 | #[module]
-   | ^^^^^^^^^ type parameter would need to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>>`
-   = note: required for `DbModule` to implement `nject::__private::ModuleProvide<'_, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>>`
+   | ^^^^^^^^^ type parameter would need to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
+   = note: required for `DbModule` to implement `nject::__private::ModuleProvide<'_, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
    = note: 3 redundant requirements hidden
    = note: required for `&Db` to implement `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Dep<&Db>, (nject::__private::Bool<true>, nject::__private::At<1>, nject::__private::Bool<false>, nject::__private::At<0>)>`
    = note: required for `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>` to implement `nject::Provider<'_, &Db>`

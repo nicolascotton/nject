@@ -2,13 +2,16 @@
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
 mod core;
+mod factory;
 mod init;
 mod inject;
 mod injectable;
 mod lazy;
 mod module;
+mod nested;
 mod partial;
 mod provider;
+mod source;
 use crate::core::{DeriveInput, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs};
 use init::handle_init;
 use inject::handle_inject;
@@ -83,7 +86,7 @@ pub fn injectable_helper_attr(item: TokenStream) -> TokenStream {
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ModuleHelperAttr, attributes(export, lazy, __nject_exports))]
+#[proc_macro_derive(ModuleHelperAttr, attributes(import, export, lazy, __nject_exports))]
 pub fn module_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
         item,

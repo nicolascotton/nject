@@ -16,7 +16,7 @@ use crate::__private::{AsModule, RefInjectable};
 use crate::partial::Before;
 use crate::type_selection::{
     At, Bool, ExportTree, IterateExports, IterateTree, Last, LastBelow, Leaf, MODULE_LAST,
-    ModuleExports, Modules, OfBorrow, same,
+    ModuleExports, OfBorrow, same,
 };
 use core::marker::{PhantomData, gca};
 
@@ -56,15 +56,15 @@ where
     }
 }
 
-impl<'prov, T, M, P, F, const N: usize> IterateExports<'prov, T, M, P> for LongLeaf<F, N>
+impl<'prov, T, M, P, S, F, const N: usize> IterateExports<'prov, T, M, P, S> for LongLeaf<F, N>
 where
-    Leaf<F, N>: IterateExports<'prov, T, M, P>,
+    Leaf<F, N>: IterateExports<'prov, T, M, P, S>,
 {
-    const COUNT: usize = <Leaf<F, N> as IterateExports<'prov, T, M, P>>::COUNT;
+    const COUNT: usize = <Leaf<F, N> as IterateExports<'prov, T, M, P, S>>::COUNT;
 
     #[inline]
     fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
-        <Leaf<F, N> as IterateExports<'prov, T, M, P>>::nth(module, provider, index)
+        <Leaf<F, N> as IterateExports<'prov, T, M, P, S>>::nth(module, provider, index)
     }
 }
 
@@ -82,13 +82,13 @@ pub trait ProvideAtBorrow<'prov, T, Key> {
 
 /// A module export of a long reference, for the borrow of the provider (see `RefInjectable`).
 #[doc(hidden)]
-pub trait RefInjectableBorrow<'prov, Key, Value, Provider> {
+pub trait RefInjectableBorrow<'prov, Key, Value, Provider, S> {
     fn inject_borrow(&'prov self, provider: &'prov Provider) -> Value;
 }
 
 /// The selected export of a module, for the borrow of the provider if it's a long reference.
 #[doc(hidden)]
-pub trait ModuleProvideShort<'prov, T, P> {
+pub trait ModuleProvideShort<'prov, T, P, S>: Sized {
     /// Constructs the selected module export.
     fn module_provide_short(&'prov self, provider: &'prov P) -> T;
 }
@@ -109,14 +109,14 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKeyShort<T, C> for M {
     );
 }
 
-impl<'prov, M, P, T> ModuleProvideShort<'prov, T, P> for M
+impl<'prov, M, P, T, S> ModuleProvideShort<'prov, T, P, S> for M
 where
     M: ModuleKeyShort<T, &'prov ()>
-        + RefShort<'prov, <M as ModuleKeyShort<T, &'prov ()>>::Key, T, P>,
+        + RefShort<'prov, <M as ModuleKeyShort<T, &'prov ()>>::Key, T, P, S>,
 {
     #[inline]
     fn module_provide_short(&'prov self, provider: &'prov P) -> T {
-        <M as RefShort<'prov, <M as ModuleKeyShort<T, &'prov ()>>::Key, T, P>>::ref_short(
+        <M as RefShort<'prov, <M as ModuleKeyShort<T, &'prov ()>>::Key, T, P, S>>::ref_short(
             self, provider,
         )
     }
@@ -146,19 +146,19 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKeyEager<T, C> for M {
 /// `ModuleProvide`, among the exports given while a struct is being created (see
 /// `ModuleExports::EAGER_LAST`): to a temporary provider and `init!`.
 #[doc(hidden)]
-pub trait ModuleProvideEager<'prov, T, P> {
+pub trait ModuleProvideEager<'prov, T, P, S = crate::resolve::InModule<Self>>: Sized {
     /// Constructs the selected module export.
     fn module_provide_eager(&'prov self, provider: &'prov P) -> T;
 }
 
-impl<'prov, M, P, T> ModuleProvideEager<'prov, T, P> for M
+impl<'prov, M, P, T, S> ModuleProvideEager<'prov, T, P, S> for M
 where
     M: ModuleKeyEager<T, &'prov ()>
-        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P>,
+        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P, S>,
 {
     #[inline]
     fn module_provide_eager(&'prov self, provider: &'prov P) -> T {
-        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P>>::ref_short(
+        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P, S>>::ref_short(
             self, provider,
         )
     }
@@ -167,19 +167,19 @@ where
 /// `ModuleProvideShort`, among the exports given while a struct is being created (see
 /// `ModuleProvideEager`).
 #[doc(hidden)]
-pub trait ModuleProvideEagerShort<'prov, T, P> {
+pub trait ModuleProvideEagerShort<'prov, T, P, S = crate::resolve::InModule<Self>>: Sized {
     /// Constructs the selected module export.
     fn module_provide_eager_short(&'prov self, provider: &'prov P) -> T;
 }
 
-impl<'prov, M, P, T> ModuleProvideEagerShort<'prov, T, P> for M
+impl<'prov, M, P, T, S> ModuleProvideEagerShort<'prov, T, P, S> for M
 where
     M: ModuleKeyEager<T, &'prov ()>
-        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P>,
+        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P, S>,
 {
     #[inline]
     fn module_provide_eager_short(&'prov self, provider: &'prov P) -> T {
-        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P>>::ref_short(
+        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P, S>>::ref_short(
             self, provider,
         )
     }
@@ -187,12 +187,12 @@ where
 
 /// The export of `ModuleKeyShort`: `RefInjectable`, or `RefInjectableBorrow` for a long reference.
 #[doc(hidden)]
-pub trait RefShort<'prov, Key, T, P> {
+pub trait RefShort<'prov, Key, T, P, S> {
     fn ref_short(&'prov self, provider: &'prov P) -> T;
 }
 
-impl<'prov, M: RefInjectable<'prov, At<N>, T, P>, T, P, const N: usize>
-    RefShort<'prov, (At<N>, Bool<false>), T, P> for M
+impl<'prov, M: RefInjectable<'prov, At<N>, T, P, S>, T, P, S, const N: usize>
+    RefShort<'prov, (At<N>, Bool<false>), T, P, S> for M
 {
     #[inline(always)]
     fn ref_short(&'prov self, provider: &'prov P) -> T {
@@ -200,8 +200,8 @@ impl<'prov, M: RefInjectable<'prov, At<N>, T, P>, T, P, const N: usize>
     }
 }
 
-impl<'prov, M: RefInjectableBorrow<'prov, At<N>, T, P>, T, P, const N: usize>
-    RefShort<'prov, (At<N>, Bool<true>), T, P> for M
+impl<'prov, M: RefInjectableBorrow<'prov, At<N>, T, P, S>, T, P, S, const N: usize>
+    RefShort<'prov, (At<N>, Bool<true>), T, P, S> for M
 {
     #[inline(always)]
     fn ref_short(&'prov self, provider: &'prov P) -> T {
@@ -257,8 +257,4 @@ where
     fn last_below(bound: usize) -> Last {
         <Self as LastBelow<T, &'prov ()>>::last_below(bound)
     }
-}
-
-impl<T, M: AsModule, const N: usize> ExportTree<T, Modules> for ShortModuleLeaf<M, N> {
-    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
 }

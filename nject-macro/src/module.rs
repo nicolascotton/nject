@@ -1,12 +1,14 @@
 use crate::core::{
-    DeriveInput, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, elide_to_prov, error,
-    fresh_ident, input_request, is_long_ref, member, request_value, shorten_shared_ref,
+    DeriveInput, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, elide_to_prov,
+    fresh_ident, is_long_ref, member, request_value, shorten_shared_ref,
     shorten_shared_ref_to_borrow, with_lint_attrs,
 };
+use crate::factory::{self, Kind};
 use crate::lazy::LazyField;
+use crate::source::{self, Source};
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
-use syn::{Type, spanned::Spanned};
+use syn::Type;
 
 pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     input.ensure_struct("module", None)?;
@@ -21,14 +23,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .attrs
         .iter()
         .filter(|a| a.path().is_ident("export"))
-        .map(|a| {
-            a.parse_args::<TypedFactory>().map_err(|e| {
-                error::combine(
-                    syn::Error::new(a.span(), "Unable to parse struct export attribute."),
-                    e,
-                )
-            })
-        })
+        .map(|a| crate::core::parse_attr::<TypedFactory>(a, "struct export"))
         .collect::<syn::Result<Vec<_>>>()?;
     crate::core::validate_attrs::<FieldFactoryExpr>(
         fields
@@ -44,15 +39,22 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let generic_keys = input.generic_keys();
     let where_predicates = input.where_predicates();
 
-    // The exports, numbered from 1 in the order they are written: on the struct, then on the
-    // fields. `Self` in their types is the module: they are only used in impls on the module. The
+    // Local exports follow the forwarded children: first the struct, then the fields.
+    // `Self` in their types is the module: they are only used in impls on the module. The
     // impls are keyed by the export index `At<N>`: their types alone could overlap for some
     // generic args (ex: `T` and `u8` exported by a `Module<T>`).
+    let slot = fresh_ident(format_ident!("NjectSlot"), &tokens);
+    let children = crate::nested::children(input, &provider_param, &slot, &requested)?;
+    // Each nested module has a normal and an eager forwarding key.
+    let first = 2 * children.count + 1;
     let provider_ty = quote! { #provider_param };
     // A field's `#[export]`s, or its `#[lazy]`, which exports `&T` (see `crate::lazy`).
     let mut field_exports = Vec::new();
     for (i, field) in fields.iter().enumerate() {
         for attr in field.attrs.iter().filter(|a| a.path().is_ident("export")) {
+            if crate::nested::is_import(field) && matches!(attr.meta, syn::Meta::Path(_)) {
+                continue;
+            }
             let member = member(field, i);
             let (ty, body) = FieldFactoryExpr::of(attr).field_value(field, quote! { self.#member });
             field_exports.push((syn::parse2::<Type>(ty)?, FieldExport::Value(body)));
@@ -76,29 +78,27 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // Long references (see `nject::__private::LongLeaf`) are given to the temporary providers
     // creating the fields of a struct for their borrow: selected in a `LongLeaf`. They don't get
     // the `#[lazy]` exports (see `nject::__private::LazyLeaf`).
-    let tree = export_tree(
-        &types
-            .iter()
-            .zip(&lazy)
-            .enumerate()
-            .map(|(i, (ty, lazy))| {
-                let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
-                let long = is_long_ref(ty);
-                let ty = borrow_fn(ty.to_token_stream());
-                match (lazy, long) {
-                    (true, _) => quote! { ::nject::__private::LazyLeaf<#ty, #index> },
-                    (false, true) => quote! { ::nject::__private::LongLeaf<#ty, #index> },
-                    (false, false) => quote! { ::nject::__private::Leaf<#ty, #index> },
-                }
-            })
-            .collect::<Vec<_>>(),
-    );
+    let sources = types
+        .iter()
+        .zip(lazy)
+        .enumerate()
+        .map(|(i, (ty, lazy))| Source::new(ty.to_token_stream(), i + first, lazy))
+        .collect::<Vec<_>>();
+    let tree = export_tree(&sources.iter().map(Source::leaf).collect::<Vec<_>>());
+    let table = if types.len() <= 1 {
+        tree.clone()
+    } else {
+        quote!(::nject::__private::Table<Self>)
+    };
+    let local = &children.local;
+    let input_sources = quote!(::nject::__private::Local<#table, #local>);
     let module_ty = quote! { #ident<#(#generic_keys),*> };
     let provider = syn::Ident::new("__nject_provider", proc_macro2::Span::mixed_site());
     let inputs = ExportInputs {
         tokens: &tokens,
-        tree: &tree,
-        module_ty: &module_ty,
+        slot: &slot,
+        first,
+        sources: &input_sources,
         provider: &provider,
     };
     let mut exports = struct_exports
@@ -106,9 +106,9 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .zip(&types)
         .enumerate()
         .map(|(i, (export, ty))| {
-            let (bindings, value) = (&export.factory.inputs, &export.factory.body);
-            let input_types = bindings.iter().map(|input| input.ty.to_token_stream());
-            let (values, keys, bounds) = inputs.values(input_types, i, ty, &provider_ty);
+            let value = &export.factory.body;
+            let bindings = export.factory.inputs.iter().map(factory::binding);
+            let (values, keys, bounds) = inputs.values(&export.factory.inputs, i, ty, &provider_ty);
             Export {
                 ty: ty.clone(),
                 body: quote! {
@@ -122,7 +122,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .collect::<Vec<_>>();
     // The owner as a projection, rather than a param bound to it: rustc then knows it outlives the
     // borrow, as its components do.
-    let owner_of = quote! { ::nject::__private::OwnerOf<'prov, Self> };
+    let owner_of = quote! { ::nject::__private::OwnerOf<'prov, #slot> };
     let owner_ty = quote! { <#provider_param as #owner_of>::Owner };
     exports.extend(
         field_exports
@@ -141,10 +141,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     // first request.
                     FieldExport::Lazy(lazy) => {
                         let i = struct_exports.len() + n;
-                        let input_types = lazy.inputs().map(|(_, ty)| ty);
-                        let (values, keys, bounds) = inputs.values(input_types, i, &ty, &owner_ty);
+                        let (values, keys, bounds) =
+                            inputs.values(&lazy.factory.inputs, i, &ty, &owner_ty);
                         let member = member(fields[lazy.index], lazy.index);
-                        let bindings = &lazy.factory.inputs;
+                        let bindings = lazy.factory.inputs.iter().map(factory::binding);
                         let body = &lazy.factory.body;
                         let value = crate::lazy::value(
                             &quote! { self.#member },
@@ -157,7 +157,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         Export {
                             ty,
                             keys,
-                            inputs: quote! { #provider_param: #owner_of, #bounds },
+                            inputs: quote! { #slot: 'prov, #provider_param: #owner_of, #bounds },
                             body: value,
                         }
                     }
@@ -172,7 +172,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             inputs,
             body,
         } = export;
-        let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
+        let index = proc_macro2::Literal::usize_unsuffixed(i + first);
         // A shared reference may be shortened to the caller's lifetime. Keep the written
         // type on the value: in particular an export declared `'static` must really be static.
         let (output_param, outlives, output_ty, result) =
@@ -182,7 +182,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let (output_param, outlives, output_ty, result) =
                 shorten_shared_ref_to_borrow(ty, body.clone(), &short);
             quote! {
-                impl<'prov, #output_param #(#generic_params,)* #keys #provider_param> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
+                impl<'prov, #output_param #(#generic_params,)* #keys #provider_param, #slot> ::nject::__private::RefInjectableBorrow<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param, #slot> for #ident<#(#generic_keys),*>
                     where
                         #outlives #inputs #where_predicates
                 {
@@ -194,7 +194,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         });
         quote! {
-            impl<'prov, #output_param #(#generic_params,)* #keys #provider_param> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param> for #ident<#(#generic_keys),*>
+            impl<'prov, #output_param #(#generic_params,)* #keys #provider_param, #slot> ::nject::__private::RefInjectable<'prov, ::nject::__private::At<#index>, #output_ty, #provider_param, #slot> for #ident<#(#generic_keys),*>
                 where
                     #outlives #inputs #where_predicates
             {
@@ -208,31 +208,49 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
     });
 
-    // A provider selects the module's last export of a type, and iterates over all of them, through
-    // their tree.
-    let iterate =
-        quote! { ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param> };
-    // Without `#[lazy]` fields, the exports given while a struct is created are all of them: the
-    // defaults.
-    let eager = has_lazy.then(|| {
-        let tree = quote! { <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>> };
+    // Iteration needs every typed leaf. Single-value selection only needs the local table.
+    let iterate = quote! { ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param, #slot> };
+    // Forward public children in both representations, before the module's own exports.
+    let with_forwarded = |local: TokenStream2| match &children.public {
+        Some(public) => quote!(::nject::__private::Node<#public, #local>),
+        None => local,
+    };
+    let (tree, table) = (with_forwarded(tree), with_forwarded(table));
+    let nested = children.output;
+    let export_bounds = children
+        .public
+        .as_ref()
+        .map(|public| quote!(#public: ::nject::__private::ExportTree<#requested, &'prov ()>,));
+    let eager = (has_lazy || children.public.is_some()).then(|| {
+        let tree = quote! { <#table as ::nject::__private::ExportTree<#requested, &'prov ()>> };
         quote! {
             const EAGER_LAST: usize = #tree::EAGER_LAST;
             const EAGER_BORROW: bool = #tree::EAGER_BORROW;
             const EAGER_FIXED_LAST: usize = #tree::EAGER_FIXED_LAST;
         }
     });
+    let records_impl = source::records(
+        &sources,
+        &module_ty,
+        &generic_params,
+        &where_predicates,
+        None,
+    );
+    let acc = fresh_ident(format_ident!("NjectAcc"), &tokens);
+    let rev = fresh_ident(format_ident!("NJECT_REVERSE"), &tokens);
     let exports_tree_output = quote! {
+        #nested
+        #records_impl
         impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ModuleExports<#requested, &'prov ()> for #ident<#(#generic_keys),*>
-            where #where_predicates
+            where #export_bounds #where_predicates
         {
-            const LAST: usize = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::LAST;
-            const BORROW: bool = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::BORROW;
-            const FIXED_LAST: usize = <#tree as ::nject::__private::ExportTree<#requested, &'prov ()>>::FIXED_LAST;
+            const LAST: usize = <#table as ::nject::__private::ExportTree<#requested, &'prov ()>>::LAST;
+            const BORROW: bool = <#table as ::nject::__private::ExportTree<#requested, &'prov ()>>::BORROW;
+            const FIXED_LAST: usize = <#table as ::nject::__private::ExportTree<#requested, &'prov ()>>::FIXED_LAST;
             #eager
         }
 
-        impl<'prov, #(#generic_params,)* #provider_param, #requested> ::nject::__private::IterateModule<'prov, #requested, #provider_param> for #ident<#(#generic_keys),*>
+        impl<'prov, #(#generic_params,)* #provider_param, #requested, #slot> ::nject::__private::IterateModule<'prov, #requested, #provider_param, #slot> for #ident<#(#generic_keys),*>
             where #tree: #iterate, #where_predicates
         {
             const COUNT: usize = <#tree as #iterate>::COUNT;
@@ -240,6 +258,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #[inline]
             fn nth(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
                 <#tree as #iterate>::nth(self, provider, index)
+            }
+            #[inline(always)]
+            fn fold<#acc, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                <#tree as #iterate>::fold(self, provider, range, init, f)
             }
         }
 
@@ -284,10 +306,10 @@ enum FieldExport<'a> {
 struct ExportInputs<'a> {
     /// The tokens of the module, for fresh names.
     tokens: &'a TokenStream2,
-    /// Its export tree.
-    tree: &'a TokenStream2,
-    /// Its type.
-    module_ty: &'a TokenStream2,
+    /// Position of this import in its provider.
+    slot: &'a syn::Ident,
+    first: usize,
+    sources: &'a TokenStream2,
     /// Hygienic binding, never shadowed by the user's input patterns.
     provider: &'a syn::Ident,
 }
@@ -303,24 +325,31 @@ impl ExportInputs<'_> {
     /// no export before it.
     fn values(
         &self,
-        input_types: impl Iterator<Item = TokenStream2>,
+        arguments: &[syn::PatType],
         i: usize,
         ty: &Type,
         provider_ty: &TokenStream2,
     ) -> (Vec<TokenStream2>, TokenStream2, TokenStream2) {
-        let (tokens, tree, module_ty) = (self.tokens, self.tree, self.module_ty);
+        let (tokens, slot) = (self.tokens, self.slot);
         let provider = self.provider;
         let own = borrow_fn(ty.to_token_stream());
-        let index = proc_macro2::Literal::usize_unsuffixed(i + EXPORT_INDEX_START);
+        let index = proc_macro2::Literal::usize_unsuffixed(i + self.first);
+        let sources = self.sources;
         let mut bounds = RequestBounds::new(tokens);
         let (mut export_bounds, mut export_params) = (Vec::new(), Vec::new());
-        let values = input_types
-            .map(|input_ty| {
-                let request = input_request(input_ty);
-                let request = quote! {
-                    ::nject::__private::Previous<#request, #own, ::nject::__private::InModule<#module_ty>>
+        let values = arguments.iter()
+            .map(|arg| {
+                let request = match Kind::new(arg) {
+                    Kind::One(r) => r,
+                    Kind::All(f) => {
+                        bounds.iterate(provider_ty, &f, &quote!('prov));
+                        return factory::iter(&f, &quote!(#provider), provider_ty);
+                    }
                 };
-                if i == 0 {
+                let request = quote! {
+                    ::nject::__private::Previous<#request, #own, #slot>
+                };
+                if i == 0 && self.first == 1 {
                     bounds.add(provider_ty, &request, &quote! { 'prov });
                     return request_value(&request, &quote! { #provider }, provider_ty);
                 }
@@ -330,12 +359,12 @@ impl ExportInputs<'_> {
                 let key = fresh_ident(format_ident!("NjectExportKey{n}"), tokens);
                 let requested = fresh_ident(format_ident!("NjectExportRequest{n}"), tokens);
                 export_params.push(quote! { #key, #requested, });
-                let input = quote! { ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request> };
+                let input = quote! { ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request, #slot> };
                 let requested = requested.to_token_stream();
                 bounds.add(provider_ty, &requested, &quote! { 'prov });
                 export_bounds.push(quote! {
-                    #tree: ::nject::__private::ExportKey<#request, &'prov (), #own, #index, K = #key>,
-                    #key: ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request, Request = #requested>,
+                    #sources: ::nject::__private::ExportKey<#request, &'prov (), #own, #index, K = #key>,
+                    #key: ::nject::__private::ExportInput<'prov, Self, #provider_ty, #request, #slot, Request = #requested>,
                     #requested: ::nject::__private::Request<&'prov ()>,
                 });
                 let value = request_value(&requested, &quote! { #provider }, provider_ty);
@@ -363,11 +392,6 @@ struct Export {
     inputs: TokenStream2,
     body: TokenStream2,
 }
-
-/// The index of the first export, in `nject::__private::RefInjectable`: from 1, the number of an
-/// `nject::__private::Leaf` of the module's `nject::__private::ModuleExports` tree, where `0` means
-/// "no export".
-const EXPORT_INDEX_START: usize = 1;
 
 /// Balanced `nject::__private::Node`s of the leaves: the depth of the type comparisons grows with
 /// the logarithm of the number of exports.

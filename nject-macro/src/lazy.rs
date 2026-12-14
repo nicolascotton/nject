@@ -3,7 +3,7 @@
 
 use crate::core::{Factory, elide_to_prov, error};
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::quote;
 use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spanned};
 
 /// A `#[lazy]` field.
@@ -15,16 +15,6 @@ pub(crate) struct LazyField {
     pub ty: Type,
     /// The factory of the attribute. A bare `#[lazy]` takes `T`, and gives it back.
     pub factory: Factory,
-}
-
-impl LazyField {
-    /// The factory inputs: their bindings (`pattern: type`), and their types.
-    pub fn inputs(&self) -> impl Iterator<Item = (TokenStream, TokenStream)> + '_ {
-        self.factory
-            .inputs
-            .iter()
-            .map(|input| (input.to_token_stream(), input.ty.to_token_stream()))
-    }
 }
 
 /// Cache the factory result in the field at `path` (ex: `self.db`). `init` includes the input

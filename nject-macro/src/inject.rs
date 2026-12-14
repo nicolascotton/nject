@@ -27,6 +27,10 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
     let provider_ty = quote! { #provider_param };
     let mut input_bounds = RequestBounds::new(&names);
     for input in &attributes.inputs {
+        if let Some(f) = crate::factory::all(input) {
+            input_bounds.iterate(&provider_ty, &f, &quote!('prov));
+            continue;
+        }
         let request = input_request(quote::ToTokens::to_token_stream(&*input.ty));
         input_bounds.add(&provider_ty, &request, &quote! { 'prov });
     }

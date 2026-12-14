@@ -10,7 +10,7 @@
 //! every field.
 
 use crate::resolve::{Bound, NoBound, Own, Request, Selection};
-use crate::type_selection::{At, Bool, ExportTree, Last, LastBelow, Modules, OfBorrow};
+use crate::type_selection::{At, Bool, ExportTree, Last, LastBelow, OfBorrow};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info::{self, Generic, TypeKind};
@@ -56,10 +56,6 @@ where
     const LAST: usize = <(Max::Found, Min::Found) as SelectBefore<'prov, T, K, S>>::LAST;
     const FIXED_LAST: usize =
         <(Max::Found, Min::Found) as SelectBefore<'prov, T, K, S>>::FIXED_LAST;
-}
-
-impl<T, S: ExportTree<T, Modules>, Min, Max> ExportTree<T, Modules> for Fields<S, Min, Max> {
-    const LAST: usize = S::LAST;
 }
 
 const impl<'prov, T, S: [const] LastBelow<T, &'prov ()>, Min, Max> LastBelow<T, &'prov ()>
@@ -192,7 +188,7 @@ const fn as_written<C, S: Values<C>>(number: usize) -> bool {
 const fn select_fields<R, C, CM, M, S, K, B>() -> Selection
 where
     R: Request<C>,
-    B: Bound<R::Value, C, M>,
+    B: Bound<R::Value, C>,
     M: ExportTree<R::Value, CM> + [const] LastBelow<R::Value, CM>,
     S: Values<C>,
     K: Index,
@@ -254,7 +250,7 @@ where
 impl<R, C, CM, M, S, K, F, P> SelectFieldsBounded<R, C, CM, M, S, K> for Own<F, P>
 where
     R: Request<C>,
-    Self: Bound<R::Value, C, M>,
+    Self: Bound<R::Value, C>,
     M: ExportTree<R::Value, CM> + const LastBelow<R::Value, CM>,
     S: Values<C>,
     K: Index,
@@ -265,47 +261,50 @@ where
 /// Whether a type has a lifetime: a reference, or a lifetime arg, in it or in its type args, its
 /// elements or the types it points to. Function pointers and trait objects are not looked into.
 pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
-    let mut stack: [Option<TypeId>; 128] = [None; 128];
-    stack[0] = Some(type_info::of::<T>());
-    let (mut len, mut found) = (1, false);
-    while len > 0 && !found {
+    // Reflection is restricted to const blocks. Save a cursor per pending branch, rather
+    // than a TypeId per sibling: wide tuples and chains of unary wrappers use one slot.
+    let mut stack = [(type_info::of::<T>(), 0); 128];
+    let mut len = 1;
+    loop {
+        if len == 0 {
+            break false;
+        }
         len -= 1;
-        let id = stack[len].unwrap();
-        match id.info() {
-            TypeKind::Reference => found = true,
+        let (id, mut i) = stack[len];
+        let (child, more) = match id.info() {
+            TypeKind::Reference => break true,
             TypeKind::Tuple => {
-                let mut i = 0;
-                while i < id.fields(0) {
-                    stack[len] = Some(id.field(0, i).type_id());
-                    (len, i) = (len + 1, i + 1);
+                let fields = id.fields(0);
+                if i == fields {
+                    continue;
                 }
+                (id.field(0, i).type_id(), i + 1 < fields)
             }
-            TypeKind::Array | TypeKind::Slice => {
-                stack[len] = id.element_ty();
-                len += 1;
-            }
-            TypeKind::Pointer => {
-                stack[len] = id.points_to();
-                len += 1;
-            }
+            TypeKind::Array | TypeKind::Slice => (id.element_ty().unwrap(), false),
+            TypeKind::Pointer => (id.points_to().unwrap(), false),
             _ => {
                 let generics = id.generics();
-                let mut i = 0;
-                while i < generics.len() {
-                    match &generics[i] {
-                        Generic::Lifetime(_) => found = true,
-                        Generic::Type(t) => {
-                            stack[len] = Some(t.ty);
-                            len += 1;
-                        }
-                        _ => {}
-                    }
+                while i < generics.len()
+                    && !matches!(&generics[i], Generic::Lifetime(_) | Generic::Type(_))
+                {
                     i += 1;
                 }
+                if i == generics.len() {
+                    continue;
+                }
+                let Generic::Type(t) = &generics[i] else {
+                    break true;
+                };
+                (t.ty, i + 1 < generics.len())
             }
+        };
+        if more {
+            stack[len] = (id, i + 1);
+            len += 1;
         }
+        stack[len] = (child, 0);
+        len += 1;
     }
-    found
 };
 
 const PRECEDES<I: Index, K: Index>: bool = I::N < K::N;

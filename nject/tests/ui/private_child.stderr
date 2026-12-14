@@ -1,0 +1,26 @@
+error[E0277]: `u32` cannot be provided by `App`
+  --> tests/ui/private_child.rs:12:42
+   |
+12 |     let _ = App(Parent(Child)).provide::<u32>();
+   |                                          ^^^ `u32` is not provided by `App`
+   |
+   = help: the trait `nject::__private::Resolve<'_, App, nject::__private::Dep<u32>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `u32`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
+help: the trait `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>` is implemented for `&'prov (dyn Provider<'prov, T> + 'prov)`
+  --> src/type_selection.rs
+   |
+   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+   | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+   | |______________________________________________________________________________________________________^
+note: required for `App` to implement `Provider<'_, u32>`
+  --> tests/ui/private_child.rs:8:1
+   |
+ 8 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, u32>`
+note: required by a bound in `App::provide`
+  --> tests/ui/private_child.rs:8:1
+   |
+ 8 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

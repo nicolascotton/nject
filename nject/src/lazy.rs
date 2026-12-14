@@ -13,13 +13,11 @@
 //! the complete provider (see `crate::type_selection::ModuleExports::EAGER_LAST`).
 
 use crate::resolve::Nothing;
-use crate::type_selection::{
-    Bool, ExportTree, IterateExports, Last, LastBelow, Leaf, OfBorrow, same,
-};
+use crate::type_selection::{ExportTree, IterateExports, Last, LastBelow, Leaf, OfBorrow, same};
 use crate::view::View;
 use core::cell::OnceCell;
 use core::fmt;
-use core::marker::{PhantomData, gca};
+use core::marker::PhantomData;
 
 /// A value created on first use and cached: the type of a field marked `#[lazy]` on a provider,
 /// a module or a scope, which then gives `&T` (see the `provider` and `module` macros).
@@ -128,19 +126,19 @@ const impl<T, C, F: OfBorrow<C>, const N: usize> LastBelow<T, C> for LazyLeaf<F,
     }
 }
 
-impl<'prov, T, M, P, F, const N: usize> IterateExports<'prov, T, M, P> for LazyLeaf<F, N>
+impl<'prov, T, M, P, S, F, const N: usize> IterateExports<'prov, T, M, P, S> for LazyLeaf<F, N>
 where
-    Leaf<F, N>: IterateExports<'prov, T, M, P>,
+    Leaf<F, N>: IterateExports<'prov, T, M, P, S>,
 {
-    const COUNT: usize = <Leaf<F, N> as IterateExports<'prov, T, M, P>>::COUNT;
+    const COUNT: usize = <Leaf<F, N> as IterateExports<'prov, T, M, P, S>>::COUNT;
 
     #[inline]
     fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T> {
-        <Leaf<F, N> as IterateExports<'prov, T, M, P>>::nth(module, provider, index)
+        <Leaf<F, N> as IterateExports<'prov, T, M, P, S>>::nth(module, provider, index)
     }
 }
 
-/// The provider owning the imported module `M`, from a provider giving its exports: the module's
+/// The provider owning the import at position `M`, from a provider giving its exports: the module's
 /// `#[lazy]` exports resolve their factory inputs with it (see the module docs). A provider owns
 /// its modules; a scope its own, and its provider those of the provider; a view (see
 /// `crate::view::View`) those of its provider. `LIMIT` is the position of the requesting body
@@ -156,52 +154,3 @@ pub trait OwnerOf<'p, M, const LIMIT: usize = { usize::MAX }> {
 /// A factory gets the owner's last sources, even for the type of the body requesting it. Erase
 /// that type (`Nothing`), but keep the body's position for `Reach` to prevent reentry.
 pub type OwnerView<P, const LIMIT: usize> = View<P, for<'b> fn(&'b ()) -> Nothing, LIMIT>;
-
-/// Whether a provider imports the module `M`, for its scopes (see `OwnerOf`). A const of the
-/// provider, rather than an associated type: its modules can be private.
-#[doc(hidden)]
-pub trait ImportsModule<M> {
-    /// Whether it imports `M`.
-    const IMPORTS: bool;
-}
-
-const IMPORTS<M, P: ImportsModule<M>>: bool = P::IMPORTS;
-
-/// `ImportsModule`, as a type: `Bool<imports>`.
-#[doc(hidden)]
-pub trait ImportsModuleKey<M> {
-    /// `Bool<imports>`.
-    type Found;
-}
-
-impl<M, P: ImportsModule<M>> ImportsModuleKey<M> for P {
-    type Found = Bool<{ gca!(IMPORTS::<M, P>) }>;
-}
-
-/// The owner of a module `M` given by a scope, whose own modules are owned by `O` (the scope or its
-/// `OwnerView`), and whose provider is `R` (see `OwnerOf`), by whether `R` imports it.
-#[doc(hidden)]
-pub trait ScopeOwner<'p, M, O, R> {
-    /// `R`'s owner of `M`, or `O`.
-    type Owner;
-    /// The owner, from the scope's and its provider.
-    fn owner(own: &'p O, root: &'p R) -> &'p Self::Owner;
-}
-
-impl<'p, M, O, R: OwnerOf<'p, M>> ScopeOwner<'p, M, O, R> for Bool<true> {
-    type Owner = R::Owner;
-
-    #[inline(always)]
-    fn owner(_: &'p O, root: &'p R) -> &'p R::Owner {
-        root.owner()
-    }
-}
-
-impl<'p, M, O, R> ScopeOwner<'p, M, O, R> for Bool<false> {
-    type Owner = O;
-
-    #[inline(always)]
-    fn owner(own: &'p O, _: &'p R) -> &'p O {
-        own
-    }
-}
