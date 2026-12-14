@@ -92,6 +92,11 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let (prov, provider) = (quote! { 'prov }, quote! { provider });
     let mut bounds = RequestBounds::new(&names);
     for (i, (field, attr)) in fields.iter().zip(&attributes).enumerate() {
+        if let Some(factory) = attr {
+            for f in factory.inputs.iter().filter_map(crate::factory::all) {
+                bounds.iterate(&provider_ty, &f, &prov);
+            }
+        }
         match (&partial, layered[i]) {
             (Some(partial), true) => {
                 let partial_ty = partial.ty(&borrow.to_token_stream(), &prov, &provider_ty, i);
@@ -103,6 +108,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                     Some(attr) => attr
                         .inputs
                         .iter()
+                        .filter(|i| crate::factory::all(i).is_none())
                         .map(|input| written_request(input.ty.to_token_stream()))
                         .collect(),
                 };
@@ -116,6 +122,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                     Some(attr) => attr
                         .inputs
                         .iter()
+                        .filter(|i| crate::factory::all(i).is_none())
                         .map(|input| input_request(input.ty.to_token_stream()))
                         .collect(),
                 };
@@ -253,6 +260,12 @@ fn source_fields<'a>(fields: &[&'a Field]) -> Vec<SourceField<'a>> {
             let exports = attrs("import").next().is_some();
             let values = attrs("provide")
                 .chain(attrs("export"))
+                // A bare export on an import forwards its exports, not a reference to the module.
+                .filter(|a| {
+                    !(exports
+                        && a.path().is_ident("export")
+                        && matches!(a.meta, syn::Meta::Path(_)))
+                })
                 .filter_map(|a| match &a.meta {
                     syn::Meta::Path(_) => Some(FieldFactoryExpr::None),
                     _ => a.parse_args::<FieldFactoryExpr>().ok(),
@@ -290,6 +303,15 @@ pub(crate) fn factory_body(
         .rev()
         .fold(quote! { #body }, |rest, input| {
             let PatType { attrs, pat, ty, .. } = input;
+            if let Some(f) = crate::factory::all(input) {
+                let (provider, ty) = if temporary {
+                    (quote!(::nject::__private::Partial::outer(provider)), quote!(<#provider_ty as ::nject::__private::Partial<'_>>::Outer))
+                } else {
+                    (quote!(provider), provider_ty.clone())
+                };
+                let values = crate::factory::iter(&f, &provider, &ty);
+                return quote!({ #(#attrs)* let #pat = #values; #rest });
+            }
             // The inputs of a field created by a temporary provider are requested as written.
             let request = match temporary {
                 true => written_request(ty.to_token_stream()),

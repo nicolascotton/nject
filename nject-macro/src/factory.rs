@@ -1,0 +1,78 @@
+//! Requests with special factory syntax. `All<T>` binds an iterator (never a collection or
+//! erased iterator). `Previous<T>` makes the existing same-output decorator rule explicit.
+
+use crate::core::{borrow_fn, input_request};
+use proc_macro2::TokenStream;
+use quote::{ToTokens, quote};
+use syn::{GenericArgument, PatType, PathArguments, Type};
+
+pub(crate) fn marker<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
+    let Type::Path(path) = ty else { return None };
+    if path.qself.is_some()
+        || path.path.leading_colon.is_some()
+        || path.path.segments.len() != 1
+        || path.path.segments[0].ident != name
+    {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &path.path.segments[0].arguments else {
+        return None;
+    };
+    if let Some(GenericArgument::Type(t)) = args.args.first()
+        && args.args.len() == 1
+    {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn all(input: &PatType) -> Option<TokenStream> {
+    marker(&input.ty, "All").map(|t| borrow_fn(t.to_token_stream()))
+}
+
+pub(crate) fn binding(input: &PatType) -> TokenStream {
+    if marker(&input.ty, "All").is_some() {
+        let PatType { attrs, pat, .. } = input;
+        quote!(#(#attrs)* #pat)
+    } else {
+        input.to_token_stream()
+    }
+}
+
+pub(crate) fn item(f: &TokenStream, lifetime: &TokenStream) -> TokenStream {
+    quote!(<#f as ::nject::__private::OfBorrow<&#lifetime ()>>::Value)
+}
+
+pub(crate) fn iter(f: &TokenStream, provider: &TokenStream, ty: &TokenStream) -> TokenStream {
+    let item = item(f, &quote!('_));
+    quote!(::nject::Iter::<'_, #ty, #item>::new(#provider))
+}
+
+pub(crate) struct Argument {
+    pub binding: TokenStream,
+    pub kind: Kind,
+}
+
+pub(crate) enum Kind {
+    One(TokenStream),
+    All(TokenStream),
+}
+
+impl Kind {
+    pub fn new(input: &PatType) -> Self {
+        match all(input) {
+            Some(f) => Self::All(f),
+            None => Self::One(input_request(input.ty.to_token_stream())),
+        }
+    }
+}
+
+impl Argument {
+    pub fn new(input: &PatType) -> Self {
+        Self {
+            binding: binding(input),
+            kind: Kind::new(input),
+        }
+    }
+}

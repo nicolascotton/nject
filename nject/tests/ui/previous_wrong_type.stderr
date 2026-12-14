@@ -1,0 +1,7 @@
+error[E0277]: `Previous<u8>` must match the factory output `u32`
+ --> tests/ui/previous_wrong_type.rs:5:29
+  |
+5 | #[provide(u32, |x: Previous<u8>| x.into())]
+  |                             ^^ the trait `nject::__private::PreviousOf<u32>` is not implemented for `u8`
+  |
+  = note: use `u8` directly for an ordinary dependency, or `Previous<u32>` to wrap the preceding source

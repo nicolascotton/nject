@@ -3,7 +3,9 @@
 
 use crate::Provider;
 pub use crate::init_context::WithModules;
-pub use crate::lazy::{ImportsModule, ImportsModuleKey, LazyLeaf, OwnerOf, OwnerView, ScopeOwner};
+pub use crate::lazy::{LazyLeaf, OwnerOf, OwnerView};
+pub use crate::lookup::{Record, Records, Table};
+pub use crate::nested::{Local, ReExport};
 pub use crate::partial::{
     Before, Fields, InScope, Index, Precedes, SelectBefore, SelectFieldsBounded, Values, value_id,
 };
@@ -18,11 +20,11 @@ pub use crate::short::{
     LongLeaf, ModuleKeyEager, ModuleKeyShort, ModuleProvideEager, ModuleProvideEagerShort,
     ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort, ShortModuleLeaf,
 };
+pub use crate::traversal::Traversal;
 pub use crate::type_selection::{
-    At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,
-    ImportsDisjoint, IterateExports, IterateModule, IterateSources, IterateTree, Last, LastBelow,
-    Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf, ModuleProvide, Modules, Node, OfBorrow,
-    ProvideAt, names_borrow,
+    At, Bool, Empty, ExportTree, Exported, HasExport, ImportAt, IterateExports, IterateModule,
+    IterateSources, IterateTree, Last, LastBelow, Leaf, LeafIs, ModuleExports, ModuleKey,
+    ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
 };
 pub use crate::view::{
     BelowOwn, ImportVia, IterateVia, IteratedBelow, ProvideVia, ProvideViaBorrow, Reach, Requests,
@@ -39,8 +41,22 @@ pub use nject_macro::{
 /// `Key` tells the exports apart: types alone could overlap for some generic args (ex: `T` and
 /// `u8` exported by a `Module<T>`).
 #[doc(hidden)]
-pub trait RefInjectable<'prov, Key, Value, Provider> {
+pub trait RefInjectable<'prov, Key, Value, Provider, Slot> {
     fn inject(&'prov self, provider: &'prov Provider) -> Value;
+}
+
+/// Check explicit decorator inputs after Rust has resolved aliases and associated types.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`Previous<{Self}>` must match the factory output `{Output}`",
+    note = "use `{Self}` directly for an ordinary dependency, or `Previous<{Output}>` to wrap the preceding source"
+)]
+pub trait PreviousOf<Output> {
+    const CHECK: ();
+}
+
+impl<T> PreviousOf<T> for T {
+    const CHECK: () = ();
 }
 
 /// Creates the value of `init!` from its last intermediate provider. Its message explains

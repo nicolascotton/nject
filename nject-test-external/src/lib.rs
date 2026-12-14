@@ -124,6 +124,27 @@ pub mod services {
     pub fn module() -> LibraryModule {
         LibraryModule(Internal(4))
     }
+
+    #[module]
+    #[export(u16, |x: &Internal| u16::from(x.0))]
+    pub struct Bundle(
+        #[import] LibraryModule,
+        #[import]
+        #[export]
+        PrivateModule<u8>,
+    );
+
+    pub fn bundle() -> Bundle {
+        Bundle(module(), PrivateModule(Field(5), 0))
+    }
+
+    #[injectable]
+    pub struct Client<'a>(&'a Field);
+    impl Client<'_> {
+        pub fn value(&self) -> u8 {
+            self.0.0
+        }
+    }
 }
 
 /// Field exports of a type of another crate and of a generic param, and a generic provider: their
@@ -142,7 +163,7 @@ pub mod fields {
         value: T,
     }
 
-    /// Imports two modules, which must be different.
+    /// Imports two modules, possibly of the same type.
     #[provider]
     #[scope(#[arg] u8)]
     pub struct Pair<A, B>(#[import] pub A, #[import] pub B);

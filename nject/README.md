@@ -297,8 +297,42 @@ fn main() {
 }
 ```
 Field exports can be any type, including types of other crates and generic parameters. Like [struct exports](#use-modules-to-export-dependencies), they are provided and iterated, and can name private types: a type only needs to be visible where the module declares its export, not where the provider imports the module.
-#### Limitations
-1. A provider imports each module once, including in its scopes. Importing a module again fails to compile, even through an alias, a re-export or generic args (ex: `App<M, M>` for `struct App<A, B>(#[import] A, #[import] B)`).
+
+### Compose modules and import multiple instances
+Each `#[import]` field identifies a separate source. The same module type can appear several times, including in both a provider and its scopes. Iteration visits the instances in import order, `provide()` uses the last match, and decorators resolve relative to their own instance. Each owned instance keeps its own lazy values.
+
+Inside a module, `#[import]` makes a child available to later fields and to the module's export factories. Add `#[export]` to forward the child's exports to the caller. Forwarded children come first, in import order, followed by the module's own exports. The caller only sees the public exports, even across crates.
+
+```rust
+use nject::{module, provider};
+
+#[module]
+#[export(u16, self.0)]
+struct Port(u16);
+
+#[module]
+#[export(&str, self.0)]
+struct Host(&'static str);
+
+#[module]
+#[export(String, |host: &str, port: u16| format!("{host}:{port}"))]
+struct Endpoint {
+    #[import] host: Host,             // private
+    #[import] #[export] port: Port,   // forwarded
+}
+
+#[provider]
+struct App(#[import] Endpoint, #[import] Endpoint);
+
+let app = App(
+    Endpoint { host: Host("primary"), port: Port(5432) },
+    Endpoint { host: Host("replica"), port: Port(5433) },
+);
+assert_eq!(app.iter::<String>().collect::<Vec<_>>(), ["primary:5432", "replica:5433"]);
+assert_eq!(app.provide::<u16>(), 5433);
+```
+
+An export's single-value inputs check the module's imports before the importing provider. A child resolves its own factories in its immediate parent, so it can depend on sibling modules. Supply dependencies needed by a child at that boundary. The separate list of temporary modules in `init!(...)` still requires distinct module types.
 
 ### Use modules to export dependencies
 ```rust
@@ -364,6 +398,27 @@ A `#[provide]` body using `self` resolves from its position. Asking for the type
 #### Limitations
 1. Cycles through code reaching a provider by its own type aren't detected: its methods (ex: `self.total()`, where `total` iterates over the `u32`s), functions taking it (ex: `fn total(provider: &Provider)`), or a reference to it, or to one of its scopes, that a value requests while being created (ex: in an `#[inject]` factory). They compile, and overflow the stack or hang at runtime. Requests through `self`, factory inputs, and generic code taking `self` as a provider (ex: `impl nject::Iterable<'prov, u32>`) are checked.
 1. In a `#[provide]` body, `self` converts to the provider only where Rust applies deref (ex: method calls, arguments typed as the provider), and formats as the provider. Elsewhere, write `self as &Self`: to give the provider as a trait object (ex: `#[provide(&'prov dyn Greeter, self as &Self)]`), to match it against a pattern (ex: `let Self(a, b) = self as &Self;`), or where a type is inferred from it (ex: `describe(self as &Self)` if only the provider implements what `describe` requires; `Self::clone(self)` rather than `self.clone()`, which clones a reference).
+
+### Request all values or the previous value in a factory
+
+`All<T>` and `Previous<T>` are factory syntax; no imports are needed. `All<T>` binds a lazy, double-ended iterator over the resolving provider's sources of `T`, in `iter()` order. It doesn't allocate a collection. As with `iter()`, at least one source must exist. It includes every matching source, so collecting the factory's own output this way creates a cycle. For an aggregation over earlier sources of the same type, use `self.iter::<T>()` in a `#[provide]` body.
+
+`Previous<T>` on a struct-level `#[provide]` or `#[export]` explicitly requests the source being wrapped. `T` must be the factory's output type, including through aliases. The ordinary same-type input still works.
+
+```rust
+use nject::provider;
+
+#[provider]
+#[provide(u32, 2)]
+#[provide(u32, |value: Previous<u32>| value * 3)]
+#[provide(String, |numbers: All<u32>| numbers.sum::<u32>().to_string())]
+struct App;
+
+assert_eq!(App.provide::<u32>(), 6);
+assert_eq!(App.provide::<String>(), "8");
+```
+
+`All<T>` also works in `#[inject]`, `#[export]` and `#[lazy]` factories. While constructing fields, iteration uses the outer provider, not the partially constructed struct. Struct factories taking `All<T>` are available after construction, like bodies that iterate via `self`.
 
 ### Use generic modules
 Imported modules can also be provider parameters—including multiple generic imports, mixed concrete and generic imports, or generic imports combined with scoped imports (ex: `#[provider] struct App<A, B>(#[import] A, #[import] B);`).

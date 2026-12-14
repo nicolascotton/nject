@@ -2,6 +2,98 @@ use nject::{Iterable, init, injectable, module, provider};
 use std::vec;
 
 #[test]
+fn folds_cross_subtrees_in_both_directions_without_calling_skipped_factories() {
+    use core::cell::Cell;
+    #[module]
+    #[export(u8, { self.1.set(self.1.get() + 1); self.0 })]
+    struct Number(u8, Cell<usize>);
+    #[provider]
+    struct Numbers(
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+        #[import] Number,
+    );
+    let n = |x| Number(x, Cell::new(0));
+    let p = Numbers(
+        n(0),
+        n(1),
+        n(2),
+        n(3),
+        n(4),
+        n(5),
+        n(6),
+        n(7),
+        n(8),
+        n(9),
+        n(10),
+        n(11),
+    );
+    for start in 0..=12 {
+        for end in start..=12 {
+            let mut it = p.iter::<u8>();
+            if start > 0 {
+                it.nth(start - 1);
+            }
+            if end < 12 {
+                it.nth_back(11 - end);
+            }
+            let before = p.5.1.get();
+            let append = |mut acc: Vec<u8>, v| {
+                acc.push(v);
+                acc
+            };
+            let expected = start as u8..end as u8;
+            assert_eq!(
+                it.clone().fold(Vec::new(), append),
+                expected.clone().collect::<Vec<_>>()
+            );
+            assert_eq!(
+                it.rfold(Vec::new(), append),
+                expected.clone().rev().collect::<Vec<_>>()
+            );
+            assert_eq!(p.5.1.get() - before, 2 * usize::from(expected.contains(&5)));
+        }
+    }
+}
+
+#[test]
+fn folds_follow_source_order_and_only_consume_the_remaining_range() {
+    #[module]
+    #[export(u8, 1)]
+    #[export(bool, false)]
+    #[export(u8, 2)]
+    struct Pair;
+    #[module]
+    struct Wrapped(
+        #[import]
+        #[export]
+        Pair,
+    );
+    #[provider]
+    #[provide(u8, 3)]
+    struct App(#[import] Wrapped, #[import] Pair);
+    let app = App(Wrapped(Pair), Pair);
+    let mut values = app.iter::<u8>();
+    let append = |v: u32, n: u8| 10 * v + u32::from(n);
+    assert_eq!(values.clone().fold(0, append), 12123);
+    assert_eq!(values.clone().rfold(0, append), 32121);
+    assert_eq!(values.next(), Some(1));
+    assert_eq!(values.next_back(), Some(3));
+    assert_eq!(values.clone().fold(0, append), 212);
+    assert_eq!(values.next(), Some(2));
+    assert_eq!(values.rfold(0, append), 21);
+}
+
+#[test]
 fn iter_with_multiple_exports_for_a_type_from_different_modules_should_return_iterable_of_exports()
 {
     // Given

@@ -16,7 +16,7 @@ use crate::__private::RefInjectable;
 use crate::partial::HAS_LIFETIMES;
 use crate::short::ProvideAtBorrow;
 use crate::type_selection::{
-    At, Bool, ExportTree, LastBelow, Modules, OfBorrow, ProvideAt, names_borrow, same,
+    At, Bool, ExportTree, LastBelow, OfBorrow, ProvideAt, names_borrow, same,
 };
 use core::marker::{PhantomData, gca};
 
@@ -37,8 +37,8 @@ pub struct Written<F>(PhantomData<fn() -> F>);
 pub struct Forward<R>(PhantomData<fn() -> R>);
 
 /// A factory input `R` of a source giving the type `F` (a function of the borrow, see `OfBorrow`),
-/// at the position `P` among the sources of the provider (`Number`, or `InModule` for a module's
-/// export): asking for the type it gives, it gets the previous source of that type, the last one
+/// at the position `P` among the sources of the provider (`Number`, or `InModule` for `init!`):
+/// asking for the type it gives, it gets the previous source of that type, the last one
 /// before that position (see `Bound`). A decorator then wraps the source it replaces, rather than
 /// itself.
 pub struct Previous<R, F, P>(PhantomData<fn() -> R>, PhantomData<fn() -> (F, P)>);
@@ -46,9 +46,7 @@ pub struct Previous<R, F, P>(PhantomData<fn() -> R>, PhantomData<fn() -> (F, P)>
 /// The position of a `#[provide]`, or of a temporary provider's value: its number (see `At`).
 pub struct Number<const N: usize>;
 
-/// The position of an export of the module `M`: the number of the module among the sources of the
-/// provider, which a module doesn't know. The module itself gives the exports written before it
-/// first (see `ExportInput`).
+/// The position of a module listed in `init!`, whose list has no numbered import slots.
 pub struct InModule<M>(PhantomData<fn() -> M>);
 
 /// The bound of a request without a position: it gets the last source of its type.
@@ -135,36 +133,25 @@ impl<R: Request<C>, F, C, const N: usize> Request<C> for InView<R, F, N> {
 }
 
 /// The bound of the sources of a request (see `Request::Bound`) of type `V`, at the borrow of `C`,
-/// among the sources of a provider whose imported modules are the tree `M`: the number below which
+/// among the sources of a provider: the number below which
 /// it gets the last source of its type, or `usize::MAX` for any.
 #[doc(hidden)]
-pub trait Bound<V, C, M> {
+pub trait Bound<V, C> {
     const BELOW: usize;
 }
 
-impl<V, C, M> Bound<V, C, M> for NoBound {
+impl<V, C> Bound<V, C> for NoBound {
     const BELOW: usize = usize::MAX;
 }
 
 // A factory input of another type gets the last source of its type.
-impl<V, C, M, F: OfBorrow<C>, const N: usize> Bound<V, C, M> for Own<F, Number<N>> {
+impl<V, C, F: OfBorrow<C>, const N: usize> Bound<V, C> for Own<F, Number<N>> {
     const BELOW: usize = if same::<V, F::Value>() { N } else { usize::MAX };
-}
-
-// The sources of the modules imported before the module. Not found, it has no previous source.
-impl<V, C, M: ExportTree<X, Modules>, F: OfBorrow<C>, X> Bound<V, C, M> for Own<F, InModule<X>> {
-    const BELOW: usize = if same::<V, F::Value>() {
-        M::LAST
-    } else {
-        usize::MAX
-    };
 }
 
 // Both the bound of the request and that of the body: for the type the body gives, the sources
 // before it.
-impl<V, C, M, B: Bound<V, C, M>, F: OfBorrow<C>, const N: usize> Bound<V, C, M>
-    for ViewBound<B, F, N>
-{
+impl<V, C, B: Bound<V, C>, F: OfBorrow<C>, const N: usize> Bound<V, C> for ViewBound<B, F, N> {
     const BELOW: usize = {
         let own = if same::<V, F::Value>() { N } else { usize::MAX };
         if B::BELOW < own { B::BELOW } else { own }
@@ -180,47 +167,45 @@ pub struct Selection {
     pub borrow: bool,
 }
 
-/// The selection of the request `R` among the sources `E` of a provider, whose imported modules are
-/// the tree `M` (see `select`), implemented by the bound of the request (see `Bound`): only a
+/// Selection of `R` among the provider's sources `E`, by its bound (`Bound`): only a
 /// request with a position requires `LastBelow` of the sources, which costs rustc a proof over the
 /// whole tree. A trait rather than a function: the generated code can't name the const trait
 /// `LastBelow` without the crate enabling `const_trait_impl`.
 #[doc(hidden)]
-pub trait SelectBounded<R, C, E, M> {
+pub trait SelectBounded<R, C, E> {
     const SELECTION: Selection;
 }
 
-impl<R: Request<C>, C, E: ExportTree<R::Value, C>, M> SelectBounded<R, C, E, M> for NoBound {
+impl<R: Request<C>, C, E: ExportTree<R::Value, C>> SelectBounded<R, C, E> for NoBound {
     const SELECTION: Selection = Selection {
         number: E::LAST,
         borrow: E::LAST != 0 && R::BORROW && E::BORROW,
     };
 }
 
-impl<R, C, E, M, F, P> SelectBounded<R, C, E, M> for Own<F, P>
+impl<R, C, E, F, P> SelectBounded<R, C, E> for Own<F, P>
 where
     R: Request<C>,
-    Self: Bound<R::Value, C, M>,
+    Self: Bound<R::Value, C>,
     E: ExportTree<R::Value, C> + const LastBelow<R::Value, C>,
 {
-    const SELECTION: Selection = select::<R, C, E, M, Self>();
+    const SELECTION: Selection = select::<R, C, E, Self>();
 }
 
-impl<R, C, E, M, B, F, const N: usize> SelectBounded<R, C, E, M> for ViewBound<B, F, N>
+impl<R, C, E, B, F, const N: usize> SelectBounded<R, C, E> for ViewBound<B, F, N>
 where
     R: Request<C>,
-    Self: Bound<R::Value, C, M>,
+    Self: Bound<R::Value, C>,
     E: ExportTree<R::Value, C> + const LastBelow<R::Value, C>,
 {
-    const SELECTION: Selection = select::<R, C, E, M, Self>();
+    const SELECTION: Selection = select::<R, C, E, Self>();
 }
 
-/// Selects the source of the request `R` among the sources `E` of a provider, whose imported
-/// modules are the tree `M`: the last one, below the bound `B` of the request (see `Bound`).
-const fn select<R, C, E, M, B>() -> Selection
+/// Selects the last source of `R` among `E` below the request's bound `B`.
+const fn select<R, C, E, B>() -> Selection
 where
     R: Request<C>,
-    B: Bound<R::Value, C, M>,
+    B: Bound<R::Value, C>,
     E: ExportTree<R::Value, C> + [const] LastBelow<R::Value, C>,
 {
     let (number, borrow) = match B::BELOW {
@@ -247,13 +232,19 @@ pub trait ExportBefore<R, C, F, const I: usize> {
     const NUMBER: usize;
 }
 
-impl<R: Request<C>, C, F: OfBorrow<C>, E, const I: usize> ExportBefore<R, C, F, I> for E
+impl<R: Request<C>, C, F: OfBorrow<C>, E, Imports, const I: usize> ExportBefore<R, C, F, I>
+    for crate::nested::Local<E, Imports>
 where
     E: const LastBelow<R::Value, C>,
+    Imports: ExportTree<R::Value, C>,
 {
-    const NUMBER: usize = match same::<R::Value, F::Value>() {
-        true => E::last_below(I).number,
-        false => 0,
+    const NUMBER: usize = {
+        if same::<R::Value, F::Value>() {
+            let last = E::last_below(I).number;
+            if last != 0 { last } else { Imports::LAST }
+        } else {
+            Imports::LAST
+        }
     };
 }
 
@@ -278,7 +269,7 @@ impl<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize> ExportKey<R, C, F, I>
 /// request made to the provider is a projection (`Request`), rather than a bound of the impl, so
 /// that an input from the provider costs rustc no step more than a provider's.
 #[doc(hidden)]
-pub trait ExportInput<'p, M, P, R: Request<&'p ()>> {
+pub trait ExportInput<'p, M, P, R: Request<&'p ()>, S> {
     /// The request made to the provider: `R`, or none (`NoRequest`).
     type Request: Request<&'p ()>;
     /// Gives the value, from the value the provider gave for `Request`.
@@ -289,9 +280,10 @@ pub trait ExportInput<'p, M, P, R: Request<&'p ()>> {
     ) -> R::Value;
 }
 
-impl<'p, M, P, R: Request<&'p ()>, const N: usize> ExportInput<'p, M, P, R> for (Bool<true>, At<N>)
+impl<'p, M, P, R: Request<&'p ()>, const N: usize, S> ExportInput<'p, M, P, R, S>
+    for (Bool<true>, At<N>)
 where
-    M: RefInjectable<'p, At<N>, R::Value, P>,
+    M: RefInjectable<'p, At<N>, R::Value, P, S>,
 {
     type Request = NoRequest;
 
@@ -301,7 +293,7 @@ where
     }
 }
 
-impl<'p, M, P, R: Request<&'p ()>> ExportInput<'p, M, P, R> for (Bool<false>, At<0>) {
+impl<'p, M, P, R: Request<&'p ()>, S> ExportInput<'p, M, P, R, S> for (Bool<false>, At<0>) {
     type Request = R;
 
     #[inline(always)]

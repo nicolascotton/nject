@@ -1,6 +1,5 @@
 pub mod collection;
 pub mod error;
-pub mod type_key;
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use std::ops::Deref;
@@ -215,12 +214,23 @@ pub struct TypedFactory {
 
 impl Parse for TypedFactory {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let ty = input.parse()?;
+        let ty: Type = input.parse()?;
         input.parse::<Token![,]>()?;
-        Ok(Self {
-            ty,
-            factory: input.parse()?,
-        })
+        let mut factory: Factory = input.parse()?;
+        for argument in &mut factory.inputs {
+            if let Some(inner) = crate::factory::marker(&argument.ty, "Previous") {
+                // Let Rust verify aliases and associated types, rather than matching spellings.
+                let output = elide_to_prov(&ty);
+                let expected = elide_to_prov(inner);
+                let body = &factory.body;
+                factory.body = syn::parse_quote_spanned!(argument.ty.span()=> {
+                    let () = <#expected as ::nject::__private::PreviousOf<#output>>::CHECK;
+                    #body
+                });
+                *argument.ty = inner.clone();
+            }
+        }
+        Ok(Self { ty, factory })
     }
 }
 
@@ -337,6 +347,16 @@ pub struct RequestBounds {
 }
 
 impl RequestBounds {
+    pub fn iterate(&mut self, provider: &TokenStream, f: &TokenStream, lifetime: &TokenStream) {
+        let ty = crate::factory::item(f, lifetime);
+        let bound = quote!(#provider: ::nject::Iterable<#lifetime, #ty>);
+        let written = bound.to_string();
+        if !self.written.contains(&written) {
+            self.predicates.push(quote!(#bound,));
+            self.written.push(written);
+        }
+    }
+
     /// No bound yet. `names` are the tokens that the key params can't clash with.
     pub fn new(names: &TokenStream) -> Self {
         Self {
@@ -784,22 +804,26 @@ pub fn with_lint_attrs(input: &syn::DeriveInput, items: TokenStream) -> TokenStr
     file.into_token_stream()
 }
 
-/// Parses the arguments of each attribute as `T`, so that invalid attributes are reported as
-/// compile errors before the macro generates any code.
+/// Retain the attribute's span as well as the parser's more specific error.
+pub fn parse_attr<T: Parse>(attr: &Attribute, attr_name: &str) -> syn::Result<T> {
+    attr.parse_args::<T>().map_err(|e| {
+        error::combine(
+            syn::Error::new(
+                attr.span(),
+                format!("Unable to parse {attr_name} attribute."),
+            ),
+            e,
+        )
+    })
+}
+
+/// Validate field attributes before generating code.
 pub fn validate_attrs<'a, T: Parse>(
     attrs: impl IntoIterator<Item = &'a Attribute>,
     attr_name: &str,
 ) -> syn::Result<()> {
     for attr in attrs {
-        attr.parse_args::<T>().map_err(|e| {
-            error::combine(
-                syn::Error::new(
-                    attr.span(),
-                    format!("Unable to parse {attr_name} attribute."),
-                ),
-                e,
-            )
-        })?;
+        parse_attr::<T>(attr, attr_name)?;
     }
     Ok(())
 }

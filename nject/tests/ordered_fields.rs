@@ -5,6 +5,25 @@
 use nject::{init, inject, injectable, module, provider};
 use std::sync::Arc;
 
+#[test]
+fn wide_tuple_from_an_earlier_field_has_no_fixed_stack_limit() {
+    macro_rules! check {
+        ($($t:ty),*) => {{
+            type Wide = ($($t,)* u32);
+            #[injectable]
+            #[provider]
+            struct App(#[provide(Wide, |x| ($(<$t>::default(),)* *x))] #[inject(42)] u32, Wide);
+            let app: App = init!();
+            assert_eq!(app.1.128, 42);
+        }};
+    }
+    macro_rules! double {
+        ([]; $($t:ty),*) => { check!($($t),*) };
+        ([$n:tt $($rest:tt)*]; $($t:ty),*) => { double!([$($rest)*]; $($t,)* $($t),*) };
+    }
+    double!([7 6 5 4 3 2 1]; u8);
+}
+
 struct ConnStr(&'static str);
 
 #[injectable]

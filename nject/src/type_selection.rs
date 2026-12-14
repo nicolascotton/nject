@@ -1,5 +1,6 @@
-//! Compile-time selection. The macros use balanced trees in impl bounds and constant bodies,
-//! never as public associated types: the leaves can name private dependencies and imports.
+//! Compile-time selection. The macros combine local lookup tables with balanced import trees.
+//! Iteration uses typed leaves. These appear in impl bounds and constant bodies, never as
+//! public associated types: the leaves can name private dependencies and imports.
 //! Only nject uses generic const arguments, and `gca!` calls take only type parameters (hiding
 //! lifetimes behind a context type `C`) so `rustdoc` can evaluate impls in downstream crates.
 //! The context carries the provider borrow (`&'prov ()`), never the provider type: a generic
@@ -11,6 +12,7 @@
 
 use crate::__private::{AsModule, RefInjectable};
 use crate::Provider;
+use crate::traversal::Traversal;
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
@@ -45,7 +47,7 @@ pub struct Node<L, R>(PhantomData<(L, R)>);
 pub struct Empty;
 
 /// Last source of type `T`. Context `C` is `&'prov ()` for a module's exports and a provider's
-/// sources, and `Modules` for finding an imported module.
+/// sources.
 #[doc(hidden)]
 pub trait ExportTree<T, C> {
     /// Last matching source number, or zero.
@@ -255,7 +257,7 @@ pub trait ProvideAt<'prov, T, Key> {
 
 /// The last matching export of a module, with its typed factory bounds.
 #[doc(hidden)]
-pub trait ModuleProvide<'prov, T, P> {
+pub trait ModuleProvide<'prov, T, P, S> {
     /// Constructs the selected module export.
     fn module_provide(&'prov self, provider: &'prov P) -> T;
 }
@@ -273,13 +275,13 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKey<T, C> for M {
     type Key = At<{ gca!(MODULE_LAST::<T, C, M>) }>;
 }
 
-impl<'prov, M, P, T> ModuleProvide<'prov, T, P> for M
+impl<'prov, M, P, T, S> ModuleProvide<'prov, T, P, S> for M
 where
-    M: ModuleKey<T, &'prov ()> + RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P>,
+    M: ModuleKey<T, &'prov ()> + RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P, S>,
 {
     #[inline]
     fn module_provide(&'prov self, provider: &'prov P) -> T {
-        <M as RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P>>::inject(
+        <M as RefInjectable<'prov, <M as ModuleKey<T, &'prov ()>>::Key, T, P, S>>::inject(
             self, provider,
         )
     }
@@ -296,60 +298,17 @@ pub struct Bool<const B: bool>;
 pub trait ImportAt<'prov, Key, T> {
     /// Constructs the export of type `T` at `index`, where `index` is less than the module's count.
     fn nth_export(&'prov self, index: usize) -> Option<T>;
+
+    #[inline]
+    fn fold_exports<B, const REV: bool>(
+        &'prov self,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        range.fold(init, f, |i| self.nth_export(i))
+    }
 }
-
-/// Lookup context for the imported modules themselves (to find a module imported twice).
-pub struct Modules;
-
-impl<T, M: AsModule, const N: usize> ExportTree<T, Modules> for ModuleLeaf<M, N> {
-    const LAST: usize = if same::<T, M::Module>() { N } else { 0 };
-}
-
-/// The modules of a tree are different types, whatever the paths, aliases or generic args naming
-/// them. Checked where the macros can't compare them by name.
-#[doc(hidden)]
-pub trait DistinctImports {}
-
-impl DistinctImports for Empty {}
-
-impl<M, const N: usize> DistinctImports for ModuleLeaf<M, N> {}
-
-impl<L: DistinctImports + ImportsDisjoint<R>, R: DistinctImports> DistinctImports for Node<L, R> {}
-
-/// No module of `Self` is imported in `O`.
-#[doc(hidden)]
-pub trait ImportsDisjoint<O> {}
-
-impl<O> ImportsDisjoint<O> for Empty {}
-
-impl<M: AsModule, const N: usize, O: Imports<M::Module>> ImportsDisjoint<O> for ModuleLeaf<M, N> where
-    O::Found: ImportedOnce<M::Module>
-{
-}
-
-impl<L: ImportsDisjoint<O>, R: ImportsDisjoint<O>, O> ImportsDisjoint<O> for Node<L, R> {}
-
-/// Whether a tree imports the module `X`. An associated type rather than a `gca!` in a bound: a
-/// blanket impl's bounds are evaluated by `rustdoc` for every type it documents.
-#[doc(hidden)]
-pub trait Imports<X> {
-    /// `Bool<true>` if a leaf imports `X`.
-    type Found;
-}
-
-impl<X, O: ExportTree<X, Modules>> Imports<X> for O {
-    type Found = Bool<{ gca!(ANY::<X, Modules, O>) }>;
-}
-
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "module `{M}` is imported more than once",
-    label = "`{M}` is imported more than once",
-    note = "a provider imports each module once, including in its scopes, whatever the paths, aliases or generic args naming it"
-)]
-pub trait ImportedOnce<M> {}
-
-impl<M> ImportedOnce<M> for Bool<false> {}
 
 /// In-order iteration over a provider's imports and `#[provide]`s. The provider borrow `'prov` is a
 /// param of the trait, rather than a context type like `&'prov P`: a `where` clause naming that
@@ -361,15 +320,34 @@ pub trait IterateTree<'prov, T, P> {
     const COUNT: usize;
     /// Constructs the value at `index`, where `index < COUNT`.
     fn nth(provider: &'prov P, index: usize) -> Option<T>;
+    #[inline]
+    fn fold<B, const REV: bool>(
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        range.fold(init, f, |i| Self::nth(provider, i))
+    }
 }
 
 /// In-order iteration over the exports of a module `M` (see `IterateTree`).
 #[doc(hidden)]
-pub trait IterateExports<'prov, T, M, P> {
+pub trait IterateExports<'prov, T, M, P, S> {
     /// Number of matching exports.
     const COUNT: usize;
     /// Constructs the export at `index`, where `index < COUNT`.
     fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
+    #[inline]
+    fn fold<B, const REV: bool>(
+        module: &'prov M,
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        range.fold(init, f, |i| Self::nth(module, provider, i))
+    }
 }
 
 impl<'prov, T, P> IterateTree<'prov, T, P> for Empty {
@@ -381,7 +359,7 @@ impl<'prov, T, P> IterateTree<'prov, T, P> for Empty {
     }
 }
 
-impl<'prov, T, M, P> IterateExports<'prov, T, M, P> for Empty {
+impl<'prov, T, M, P, S> IterateExports<'prov, T, M, P, S> for Empty {
     const COUNT: usize = 0;
 
     #[inline]
@@ -403,12 +381,36 @@ impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> Iter
             R::nth(provider, index - L::COUNT)
         }
     }
+
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        if range.start == range.end {
+            return init;
+        }
+        // Small runs unroll well without monomorphizing `fold` down to every leaf.
+        if L::COUNT + R::COUNT <= 8 {
+            return range.fold(init, f, |i| Self::nth(provider, i));
+        }
+        let (left, right) = range.split(L::COUNT);
+        if REV {
+            let acc = R::fold(provider, right, init, f);
+            L::fold(provider, left, acc, f)
+        } else {
+            let acc = L::fold(provider, left, init, f);
+            R::fold(provider, right, acc, f)
+        }
+    }
 }
 
-impl<'prov, T, M, P, L, R> IterateExports<'prov, T, M, P> for Node<L, R>
+impl<'prov, T, M, P, L, R, S> IterateExports<'prov, T, M, P, S> for Node<L, R>
 where
-    L: IterateExports<'prov, T, M, P>,
-    R: IterateExports<'prov, T, M, P>,
+    L: IterateExports<'prov, T, M, P, S>,
+    R: IterateExports<'prov, T, M, P, S>,
 {
     const COUNT: usize = L::COUNT + R::COUNT;
 
@@ -418,6 +420,30 @@ where
             L::nth(module, provider, index)
         } else {
             R::nth(module, provider, index - L::COUNT)
+        }
+    }
+
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        module: &'prov M,
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        if range.start == range.end {
+            return init;
+        }
+        if L::COUNT + R::COUNT <= 8 {
+            return range.fold(init, f, |i| Self::nth(module, provider, i));
+        }
+        let (left, right) = range.split(L::COUNT);
+        if REV {
+            let acc = R::fold(module, provider, right, init, f);
+            L::fold(module, provider, left, acc, f)
+        } else {
+            let acc = L::fold(module, provider, left, init, f);
+            R::fold(module, provider, right, acc, f)
         }
     }
 }
@@ -436,27 +462,29 @@ impl<T, C, F: OfBorrow<C>> LeafIs<T, C> for F {
     type Found = Bool<{ gca!(SAME_OF::<T, C, F>) }>;
 }
 
-impl<'prov, T, M, P, F: OfBorrow<&'prov ()>, const N: usize> IterateExports<'prov, T, M, P>
+impl<'prov, T, M, P, S, F: OfBorrow<&'prov ()>, const N: usize> IterateExports<'prov, T, M, P, S>
     for Leaf<F, N>
 where
-    <F as LeafIs<T, &'prov ()>>::Found: IterateIf<'prov, M, N, P, T>,
+    <F as LeafIs<T, &'prov ()>>::Found: IterateIf<'prov, M, N, P, T, S>,
 {
     const COUNT: usize = same::<T, F::Value>() as usize;
 
     #[inline]
     fn nth(module: &'prov M, provider: &'prov P, _: usize) -> Option<T> {
-        <<F as LeafIs<T, &'prov ()>>::Found as IterateIf<'prov, M, N, P, T>>::get(module, provider)
+        <<F as LeafIs<T, &'prov ()>>::Found as IterateIf<'prov, M, N, P, T, S>>::get(
+            module, provider,
+        )
     }
 }
 
 /// Only matching leaves require a factory for the requested output type and lifetimes.
 #[doc(hidden)]
-pub trait IterateIf<'prov, M, const N: usize, P, T> {
+pub trait IterateIf<'prov, M, const N: usize, P, T, S> {
     fn get(module: &'prov M, provider: &'prov P) -> Option<T>;
 }
 
-impl<'prov, M: RefInjectable<'prov, At<N>, T, P>, const N: usize, P, T> IterateIf<'prov, M, N, P, T>
-    for Bool<true>
+impl<'prov, M: RefInjectable<'prov, At<N>, T, P, S>, const N: usize, P, T, S>
+    IterateIf<'prov, M, N, P, T, S> for Bool<true>
 {
     #[inline]
     fn get(module: &'prov M, provider: &'prov P) -> Option<T> {
@@ -464,7 +492,7 @@ impl<'prov, M: RefInjectable<'prov, At<N>, T, P>, const N: usize, P, T> IterateI
     }
 }
 
-impl<'prov, M, const N: usize, P, T> IterateIf<'prov, M, N, P, T> for Bool<false> {
+impl<'prov, M, const N: usize, P, T, S> IterateIf<'prov, M, N, P, T, S> for Bool<false> {
     #[inline]
     fn get(_: &'prov M, _: &'prov P) -> Option<T> {
         None
@@ -508,23 +536,40 @@ impl<'prov, const N: usize, P, T> ProvideIf<'prov, N, P, T> for Bool<false> {
 
 /// A module's exports of `T`. Its private tree is used only in its generated impl.
 #[doc(hidden)]
-pub trait IterateModule<'prov, T, P> {
+pub trait IterateModule<'prov, T, P, S> {
     /// Number of matching exports.
     const COUNT: usize;
     /// Constructs the export at `index`, where `index < COUNT`.
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
+    fn fold<B, const REV: bool>(
+        &'prov self,
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 
 impl<'prov, T, P: ImportAt<'prov, At<N>, T>, M: AsModule<P>, const N: usize>
     IterateTree<'prov, T, P> for ModuleLeaf<M, N>
 where
-    M::Module: IterateModule<'prov, T, P>,
+    M::Module: IterateModule<'prov, T, P, crate::resolve::Number<N>>,
 {
     const COUNT: usize = M::Module::COUNT;
 
     #[inline]
     fn nth(provider: &'prov P, index: usize) -> Option<T> {
         provider.nth_export(index)
+    }
+
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        provider.fold_exports(range, init, f)
     }
 }
 
@@ -558,6 +603,12 @@ pub trait IterateSources<'prov, P, T> {
     const LEN: usize;
     /// Constructs the value at `index`.
     fn nth_value(provider: &'prov P, index: usize) -> Option<T>;
+    fn fold<B, const REV: bool>(
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 
 impl<'prov, P, T, E> IterateSources<'prov, P, T> for E
@@ -570,6 +621,16 @@ where
     #[inline]
     fn nth_value(provider: &'prov P, index: usize) -> Option<T> {
         E::nth(provider, index)
+    }
+
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        provider: &'prov P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        E::fold(provider, range, init, f)
     }
 }
 

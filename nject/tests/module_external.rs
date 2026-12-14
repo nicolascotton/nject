@@ -2,6 +2,16 @@ use nject::{init, injectable, provider};
 use nject_test_external::{Greeter, InternalDep};
 
 #[test]
+fn nested_modules_preserve_private_types_across_crates() {
+    use nject_test_external::services::{Bundle, Client, bundle};
+    #[provider]
+    struct Consumer(#[import] Bundle);
+    let app = Consumer(bundle());
+    assert_eq!(app.provide::<u16>(), 4);
+    assert_eq!(app.provide::<Client>().value(), 5);
+}
+
+#[test]
 fn a_borrowed_alias_to_an_external_module_can_be_imported_alongside_another_module() {
     use nject_test_external::api::{ConfigModule, InternalModule};
     type Shared<'a> = &'a InternalModule<String>;

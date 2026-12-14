@@ -43,7 +43,9 @@ fn uses_self(tokens: TokenStream) -> bool {
 /// is complete.
 pub(crate) fn struct_value_uses_self(value: &TypedFactory) -> bool {
     let (ty, inputs, body) = (&value.ty, &value.factory.inputs, &value.factory.body);
-    uses_self(quote! { #ty #(#inputs)* #body })
+    // Iteration requires a complete provider, just like a request through `self.iter()`.
+    inputs.iter().any(|i| crate::factory::all(i).is_some())
+        || uses_self(quote! { #ty #(#inputs)* #body })
 }
 
 /// The tokens of a value given to the fields of a struct, with `Self` replaced by the struct's type
@@ -308,8 +310,8 @@ pub(crate) fn gen_partial(
         // too (see `nject::__private::LongLeaf`). To a request as written, as the module exports
         // them (see `nject::__private::Written`). Not their `#[lazy]` exports: the module is a
         // local, about to be moved (see `nject::__private::ModuleProvideEager`).
-        let provide = quote! { ::nject::__private::ModuleProvideEagerShort<'prov, #requested, Self> };
-        let provide_long = quote! { ::nject::__private::ModuleProvideEager<'prov, #requested, Self> };
+        let provide = quote! { ::nject::__private::ModuleProvideEagerShort<'prov, #requested, Self, ::nject::__private::Number<#number>> };
+        let provide_long = quote! { ::nject::__private::ModuleProvideEager<'prov, #requested, Self, ::nject::__private::Number<#number>> };
         quote! {
             #[doc(hidden)]
             impl<'prov, #params, #requested> ::nject::__private::ProvideAtBorrow<'prov, #requested, ::nject::__private::At<#number>> for #self_ty
