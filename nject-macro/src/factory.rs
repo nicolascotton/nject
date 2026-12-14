@@ -31,6 +31,15 @@ pub(crate) fn all(input: &PatType) -> Option<TokenStream> {
     marker(&input.ty, "All").map(|t| borrow_fn(t.to_token_stream()))
 }
 
+/// An explicitly named lifetime can outlive the temporary provider of a field.
+/// Such collections must borrow the provider constructing the struct instead.
+pub(crate) fn borrows_outer(f: &TokenStream, params: &[&syn::GenericParam]) -> bool {
+    params.iter().any(|p| {
+        matches!(p, syn::GenericParam::Lifetime(l)
+        if crate::core::names_lifetime(f.clone(), &l.lifetime.ident.to_string()))
+    })
+}
+
 pub(crate) fn binding(input: &PatType) -> TokenStream {
     if marker(&input.ty, "All").is_some() {
         let PatType { attrs, pat, .. } = input;

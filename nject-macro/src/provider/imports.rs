@@ -77,6 +77,39 @@ fn gen_import_impls(
     let requested = fresh_ident(format_ident!("Njecty"), &names);
     let acc = fresh_ident(format_ident!("NjectAcc"), &names);
     let rev = fresh_ident(format_ident!("NJECT_REVERSE"), &names);
+    let requester = fresh_ident(format_ident!("NjectRequester"), &names);
+    let position = fresh_ident(format_ident!("NJECT_POSITION"), &names);
+    let local = fresh_ident(format_ident!("NJECT_LOCAL_ONLY"), &names);
+    let leaves = modules
+        .iter()
+        .enumerate()
+        .map(|(i, module)| {
+            let n = i + 1;
+            let ty = &module.ty;
+            quote!(::nject::__private::PriorImport<#ty,#n>)
+        })
+        .collect::<Vec<_>>();
+    let tree = crate::module::export_tree(&leaves);
+    let prefix = quote!(::nject::__private::Prefix<#tree,#position>);
+    let iterate = quote!(::nject::__private::IterateTree<'prov,#requested,#requester>);
+    let earlier = (!modules.is_empty()).then(|| quote! {
+        impl<'prov, #(#generic_params,)* #requested, #requester, const #position: usize> ::nject::__private::EarlierImports<'prov, #requested, #requester, #position> for #self_type
+            where #prefix: #iterate, #where_predicates {
+            const COUNT: usize = <#prefix as #iterate>::COUNT;
+            #[inline]
+            fn earlier_import(requester: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
+                <#prefix as #iterate>::nth(requester, index)
+            }
+        }
+        impl<'prov, #(#generic_params,)* #requested, const #position: usize, const #local: bool> ::nject::__private::Earlier<'prov, #requested, ::nject::__private::Number<#position>, #local> for #self_type
+            where Self: ::nject::__private::EarlierImports<'prov, #requested, Self, #position>, #where_predicates {
+            const COUNT: usize = <Self as ::nject::__private::EarlierImports<'prov, #requested, Self, #position>>::COUNT;
+            #[inline]
+            fn earlier(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <Self as ::nject::__private::EarlierImports<'prov, #requested, Self, #position>>::earlier_import(self, index)
+            }
+        }
+    });
     modules
         .iter()
         .enumerate()
@@ -85,7 +118,30 @@ fn gen_import_impls(
             // See the `ProvideAt` impls of the imports in `gen_sources` for `AsModule<&'prov ()>`.
             let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
             let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #self_type, ::nject::__private::Number<#number>> };
+            let via = quote! { ::nject::__private::IterateModule<'prov, #requested, #requester, ::nject::__private::Number<#number>> };
             quote! {
+                impl<'prov, #(#generic_params,)* #requested, #requester> ::nject::__private::ImportVia<'prov, ::nject::__private::At<#number>, #requested, #requester> for #self_type
+                    where #where_predicates #module: ::nject::__private::AsModule<&'prov ()>, #as_module::Module: #via,
+                {
+                    #[inline]
+                    fn nth_export_via(&'prov self, requester: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
+                        <#as_module::Module as #via>::nth(#as_module::as_module(&self.#path), requester, index)
+                    }
+                    #[inline(always)]
+                    fn fold_export_via<#acc,const #rev:bool>(&'prov self, requester:&'prov #requester, range: ::nject::__private::Traversal<#rev>, init:#acc, f:&mut impl ::core::ops::FnMut(#acc,#requested)->#acc)->#acc {
+                        <#as_module::Module as #via>::fold(#as_module::as_module(&self.#path), requester, range, init, f)
+                    }
+                }
+
+                impl<#(#generic_params,)* #requested> ::nject::__private::Mounted<::nject::__private::Number<#number>, #requested> for #self_type
+                    where #where_predicates #module: ::nject::__private::AsModule<#requested, Module = #requested>
+                {
+                    #[inline(always)]
+                    fn mounted(&self) -> &#requested {
+                        <#module as ::nject::__private::AsModule<#requested>>::as_module(&self.#path)
+                    }
+                }
+
                 impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ImportAt<'prov, ::nject::__private::At<#number>, #requested> for #self_type
                     where
                         #where_predicates
@@ -103,6 +159,7 @@ fn gen_import_impls(
                 }
             }
         })
+        .chain(earlier)
         .collect()
 }
 

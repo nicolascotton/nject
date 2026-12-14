@@ -10,6 +10,7 @@ use crate::core::{
     is_long_ref, request_bound, request_value, shorten_shared_ref, shorten_shared_ref_to_borrow,
     written_request,
 };
+use crate::factory;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Field, GenericParam, Ident, Lifetime, Type, Visibility};
@@ -43,9 +44,7 @@ fn uses_self(tokens: TokenStream) -> bool {
 /// is complete.
 pub(crate) fn struct_value_uses_self(value: &TypedFactory) -> bool {
     let (ty, inputs, body) = (&value.ty, &value.factory.inputs, &value.factory.body);
-    // Iteration requires a complete provider, just like a request through `self.iter()`.
-    inputs.iter().any(|i| crate::factory::all(i).is_some())
-        || uses_self(quote! { #ty #(#inputs)* #body })
+    uses_self(quote! { #ty #(#inputs)* #body })
 }
 
 /// The tokens of a value given to the fields of a struct, with `Self` replaced by the struct's type
@@ -312,7 +311,26 @@ pub(crate) fn gen_partial(
         // local, about to be moved (see `nject::__private::ModuleProvideEager`).
         let provide = quote! { ::nject::__private::ModuleProvideEagerShort<'prov, #requested, Self, ::nject::__private::Number<#number>> };
         let provide_long = quote! { ::nject::__private::ModuleProvideEager<'prov, #requested, Self, ::nject::__private::Number<#number>> };
+        let eager = quote!(::nject::__private::EagerValues<'prov, #requested, Self, ::nject::__private::Number<#number>>);
         quote! {
+            impl<'prov, #params, #requested> ::nject::__private::EagerVia<'prov, #requested, Self, #number> for #self_ty
+                where #where_predicates #module: ::nject::__private::AsModule<&'prov ()>, #as_module::Module: #eager {
+                const COUNT: usize = <#as_module::Module as #eager>::COUNT;
+                #[inline]
+                fn eager_via(&'prov self, requester: &'prov Self, index: usize) -> ::core::option::Option<#requested> {
+                    <#as_module::Module as #eager>::nth_eager(#as_module::as_module(self.slots.#slot.unwrap()), requester, index)
+                }
+            }
+
+            impl<#params, #requested> ::nject::__private::Mounted<::nject::__private::Number<#number>, #requested> for #self_ty
+                where #where_predicates #module: ::nject::__private::AsModule<#requested, Module = #requested>
+            {
+                #[inline(always)]
+                fn mounted(&self) -> &#requested {
+                    <#module as ::nject::__private::AsModule<#requested>>::as_module(self.slots.#slot.unwrap())
+                }
+            }
+
             #[doc(hidden)]
             impl<'prov, #params, #requested> ::nject::__private::ProvideAtBorrow<'prov, #requested, ::nject::__private::At<#number>> for #self_ty
                 where
@@ -350,26 +368,32 @@ pub(crate) fn gen_partial(
             let ty = elide_to_prov(&value.ty).to_token_stream();
             let (own, number) = (borrow_fn(ty.clone()), number(modules.len() + n));
             let inputs = &value.factory.inputs;
-            let requests = inputs
+            let mut bounds = RequestBounds::new(&names);
+            let mut collections = TokenStream::new();
+            let bindings = inputs.iter().map(factory::binding);
+            let values = inputs
                 .iter()
                 .map(|i| {
+                    if let Some(f) = factory::all(i) {
+                        let item = factory::item(&f, &quote!('prov));
+                        let key = quote!(<#own as ::nject::__private::LeafIs<#item, &'prov ()>>::Found);
+                        let collection = quote!(::nject::__private::Collection<'prov, #item, Self, Self, ::nject::__private::Number<#number>>);
+                        collections.extend(quote!(#key: #collection,));
+                        return quote!(<#key as #collection>::collection(self, self));
+                    }
                     let request = written_request(i.ty.to_token_stream());
-                    quote! { ::nject::__private::Previous<#request, #own, ::nject::__private::Number<#number>> }
+                    let request = quote! { ::nject::__private::Previous<#request, #own, ::nject::__private::Number<#number>> };
+                    bounds.add(&quote!(Self), &request, &quote!('prov));
+                    request_value(&request, &quote!(self), &quote!(Self))
                 })
                 .collect::<Vec<_>>();
-            let values = requests
-                .iter()
-                .map(|request| request_value(request, &quote! { self }, &quote! { Self }));
             let body = &value.factory.body;
             let body = quote! {
-                #(let #inputs = #values;)*
+                #(let #bindings = #values;)*
                 #body
             };
-            let mut bounds = RequestBounds::new(&names);
-            for request in &requests {
-                bounds.add(&quote! { Self }, request, &quote! { 'prov });
-            }
-            (ty, body, (bounds.params(), bounds.predicates()))
+            let predicates = bounds.predicates();
+            (ty, body, (bounds.params(), quote!(#predicates #collections)))
         })
         .collect::<Vec<_>>();
     let value_types = struct_value_types
@@ -486,6 +510,26 @@ pub(crate) fn gen_partial(
     let outer_key_of = quote! { ::nject::__private::KeyOf<#forward, &'prov ()> };
     let outer_key = quote! { <#outer as #outer_key_of>::K };
     let dep = quote! { ::nject::__private::Dep<#requested> };
+    let position = fresh_ident(format_ident!("NJECT_POSITION"), &names);
+    let import_leaves = modules.iter().enumerate().map(|(i, (s, _))| {
+        let n = number(i);
+        let from = s.index + 1;
+        quote!(::nject::__private::Staged<::nject::__private::EagerImport<#n>, #n, #from, #k>)
+    });
+    let value_leaves = value_types.iter().zip(&visible_from).enumerate().map(|(i, ((ty, ..), from))| {
+        let n = number(modules.len() + i);
+        let ty = borrow_fn(ty.clone());
+        quote!(::nject::__private::Staged<::nject::__private::FieldValue<#ty,#n>, #n, #from, #k>)
+    });
+    let tree = crate::module::export_tree(&import_leaves.chain(value_leaves).collect::<Vec<_>>());
+    let prefix = quote!(::nject::__private::Prefix<#tree, #position>);
+    let iterate = quote!(::nject::__private::IterateTree<'prov, #requested, Self>);
+    // Select before the caller, not before the end of the provider. Only the selected
+    // layer should need to satisfy the collection's factory bounds.
+    let preceding = quote!(::nject::__private::Preceding<#requested, #position>);
+    let source_key = quote!(::nject::__private::KeyOf<#preceding, &'prov ()>);
+    let stage = quote!(::nject::__private::StageValues<'prov, #requested, Self, #outer, #prefix>);
+    let complete = quote!(::nject::__private::Earlier<'prov, #requested, ::nject::__private::Number<{usize::MAX}>>);
     let provide_bound = request_bound(&quote! { Self }, &dep, &quote! { 'prov });
     let provide_value = request_value(&dep, &quote! { self }, &quote! { Self });
     let doc = format!(
@@ -519,8 +563,41 @@ pub(crate) fn gen_partial(
             const VALUES: &'static [(::core::any::TypeId, usize, usize, bool, bool)] = &[#(#values_list),*];
         }
 
+        impl<'prov, #params, #requested, const #position: usize> ::nject::__private::Earlier<'prov, #requested, ::nject::__private::Number<#position>, true> for #self_ty
+            where #prefix: #iterate, #where_predicates {
+            const COUNT: usize = <#prefix as #iterate>::COUNT;
+            #[inline]
+            fn earlier(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <#prefix as #iterate>::nth(self, index)
+            }
+        }
+        impl<'prov, #params, #requested, const #position: usize> ::nject::__private::Earlier<'prov, #requested, ::nject::__private::Number<#position>> for #self_ty
+            where Self: #source_key, <Self as #source_key>::K: #stage, #where_predicates {
+            const COUNT: usize = <<Self as #source_key>::K as #stage>::COUNT;
+            #[inline]
+            fn earlier(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <<Self as #source_key>::K as #stage>::nth(self, self.outer, index)
+            }
+        }
+        #[doc(hidden)]
+        impl<'prov, #params, #requested> ::nject::Iterable<'prov, #requested> for #self_ty
+            where Self: #complete, #where_predicates {
+            type Iter = ::nject::Iter<'prov, Self, #requested> where Self: 'prov;
+            const LEN: usize = <Self as #complete>::COUNT;
+            #[inline]
+            fn iter(&'prov self) -> Self::Iter { ::nject::Iter::new(self) }
+            #[inline]
+            fn nth_value(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                <Self as #complete>::earlier(self, index)
+            }
+        }
         #(#module_impls)*
         #(#value_impls)*
+
+        impl<#params> ::nject::__private::Phase for #self_ty where #where_predicates {
+            type Ready = ::nject::__private::Bool<false>;
+        }
+        impl<#params,#requested> ::nject::__private::Take<#requested> for #self_ty where #where_predicates {}
 
         #[doc(hidden)]
         impl<'prov, #params, #requested> ::nject::__private::InScope<'prov, #requested> for #self_ty

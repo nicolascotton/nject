@@ -12,4 +12,7 @@ struct Root {
     repo: Lazy<Repo>,
 }
 
-fn main() {}
+fn main() {
+    let root = Root { db: Lazy::uninit(), repo: Lazy::uninit() };
+    let _ = root.provide::<&Db>();
+}

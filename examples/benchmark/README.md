@@ -21,7 +21,7 @@ python3 examples/benchmark/scaling.py --case factories --counts 16 64 128
 The script builds a temporary release-mode consumer of the local library. It warms the
 dependencies, then reports the median downstream build time, executable size in bytes,
 and median time per complete forward sum, reverse sum, partial sum (after consuming
-both ends), and indexed access. Inputs come from a `black_box` array. The `factories`
+both ends), `for` loop, and indexed access. Inputs come from a `black_box` array. The `factories`
 case compiles a module of distinct outputs, with one dependency per factory. Use
 `--library /path/to/other/checkout/nject` to compare revisions on the same machine.
 

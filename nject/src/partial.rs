@@ -260,19 +260,19 @@ where
 
 /// Whether a type has a lifetime: a reference, or a lifetime arg, in it or in its type args, its
 /// elements or the types it points to. Function pointers and trait objects are not looked into.
-pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
+const HAS_LIFETIMES<T, const N: usize>: Option<bool> = {
     // Reflection is restricted to const blocks. Save a cursor per pending branch, rather
     // than a TypeId per sibling: wide tuples and chains of unary wrappers use one slot.
-    let mut stack = [(type_info::of::<T>(), 0); 128];
+    let mut stack = [(type_info::of::<T>(), 0); N];
     let mut len = 1;
     loop {
         if len == 0 {
-            break false;
+            break Some(false);
         }
         len -= 1;
         let (id, mut i) = stack[len];
         let (child, more) = match id.info() {
-            TypeKind::Reference => break true,
+            TypeKind::Reference => break Some(true),
             TypeKind::Tuple => {
                 let fields = id.fields(0);
                 if i == fields {
@@ -293,12 +293,15 @@ pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
                     continue;
                 }
                 let Generic::Type(t) = &generics[i] else {
-                    break true;
+                    break Some(true);
                 };
                 (t.ty, i + 1 < generics.len())
             }
         };
         if more {
+            if len + 1 == N {
+                break None;
+            }
             stack[len] = (id, i + 1);
             len += 1;
         }
@@ -306,6 +309,38 @@ pub(crate) const HAS_LIFETIMES<T: ?Sized>: bool = {
         len += 1;
     }
 };
+
+// Use a small buffer for ordinary types. Only instantiate the next size when a traversal
+// actually needs it. Branching at the type level avoids eager evaluation of a recursive const.
+const DOUBLE<const N: usize>: usize = N.saturating_mul(2);
+const DONE<T, const N: usize>: bool = HAS_LIFETIMES::<T, N>.is_some();
+struct Buffer<T, const N: usize, const DONE: bool>(PhantomData<fn() -> T>);
+type Attempt<T, const N: usize> = Buffer<T, N, { gca!(DONE::<T, N>) }>;
+trait Scan {
+    const FOUND: bool;
+}
+impl<T, const N: usize> Scan for Buffer<T, N, true> {
+    const FOUND: bool = HAS_LIFETIMES::<T, N>.unwrap();
+}
+impl<T, const N: usize> Scan for Buffer<T, N, false>
+where
+    Attempt<T, { gca!(DOUBLE::<N>) }>: Scan,
+{
+    const FOUND: bool = Attempt::<T, { gca!(DOUBLE::<N>) }>::FOUND;
+}
+
+// Keep the bound on a dedicated marker. A blanket impl on T would force rustdoc to
+// evaluate the generic constant for every type it documents, including unresolved types.
+pub(crate) struct Type<T>(PhantomData<fn() -> T>);
+pub(crate) trait Inspect {
+    const FOUND: bool;
+}
+impl<T> Inspect for Type<T>
+where
+    Attempt<T, 16>: Scan,
+{
+    const FOUND: bool = Attempt::<T, 16>::FOUND;
+}
 
 const PRECEDES<I: Index, K: Index>: bool = I::N < K::N;
 

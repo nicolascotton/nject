@@ -61,12 +61,16 @@ impl ToTokens for DeriveInput {
 impl DeriveInput {
     /// Bundle consumed struct helpers in one inert attribute. One helper per export/provide
     /// would spend one level of macro recursion per source before the derive runs.
-    pub fn pack_attrs(&mut self, bundle: &Ident, names: &[&str]) {
+    pub fn pack_attrs(&mut self, bundle: &Ident, names: &[&str], derive: TokenStream) {
         let (helpers, mut rest): (Vec<_>, _) = std::mem::take(&mut self.input.attrs)
             .into_iter()
             .partition(|a| names.iter().any(|name| a.path().is_ident(name)));
-        // Even an empty bundle identifies the other role of a struct that is both a provider
-        // and a module, regardless of the order of the attributes.
+        // Expand any remaining attribute macros before either derive runs. This way both
+        // roles see each other's bundle (even if empty), including renamed attributes.
+        rest.extend(
+            syn::parse::Parser::parse2(Attribute::parse_outer, derive)
+                .expect("generated derive attributes"),
+        );
         rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
         self.input.attrs = rest;
     }
@@ -217,20 +221,27 @@ impl Parse for TypedFactory {
         let ty: Type = input.parse()?;
         input.parse::<Token![,]>()?;
         let mut factory: Factory = input.parse()?;
-        for argument in &mut factory.inputs {
+        factory.resolve_previous(&ty);
+        Ok(Self { ty, factory })
+    }
+}
+
+impl Factory {
+    /// Both ordinary factories and lazy fields wrap the type made available to callers.
+    pub fn resolve_previous(&mut self, output: &Type) {
+        for argument in &mut self.inputs {
             if let Some(inner) = crate::factory::marker(&argument.ty, "Previous") {
                 // Let Rust verify aliases and associated types, rather than matching spellings.
-                let output = elide_to_prov(&ty);
+                let output = elide_to_prov(output);
                 let expected = elide_to_prov(inner);
-                let body = &factory.body;
-                factory.body = syn::parse_quote_spanned!(argument.ty.span()=> {
+                let body = &self.body;
+                self.body = syn::parse_quote_spanned!(argument.ty.span()=> {
                     let () = <#expected as ::nject::__private::PreviousOf<#output>>::CHECK;
                     #body
                 });
                 *argument.ty = inner.clone();
             }
         }
-        Ok(Self { ty, factory })
     }
 }
 
@@ -342,18 +353,39 @@ pub struct RequestBounds {
     names: TokenStream,
     keys: Vec<Ident>,
     predicates: Vec<TokenStream>,
-    /// The bounds, as written, to add each once.
+    /// The requests in key order, and the independent iteration bounds.
     written: Vec<String>,
+    iterations: Vec<String>,
 }
 
 impl RequestBounds {
     pub fn iterate(&mut self, provider: &TokenStream, f: &TokenStream, lifetime: &TokenStream) {
+        self.iteration(provider, f, lifetime, None);
+    }
+
+    pub fn iterate_higher_ranked(
+        &mut self,
+        provider: &TokenStream,
+        f: &TokenStream,
+        lifetime: &Lifetime,
+    ) {
+        self.iteration(provider, f, &lifetime.to_token_stream(), Some(lifetime));
+    }
+
+    fn iteration(
+        &mut self,
+        provider: &TokenStream,
+        f: &TokenStream,
+        lifetime: &TokenStream,
+        binder: Option<&Lifetime>,
+    ) {
         let ty = crate::factory::item(f, lifetime);
-        let bound = quote!(#provider: ::nject::Iterable<#lifetime, #ty>);
+        let binder = binder.map(|lifetime| quote! { for<#lifetime> });
+        let bound = quote!(#binder #provider: ::nject::Iterable<#lifetime, #ty>);
         let written = bound.to_string();
-        if !self.written.contains(&written) {
+        if !self.iterations.contains(&written) {
             self.predicates.push(quote!(#bound,));
-            self.written.push(written);
+            self.iterations.push(written);
         }
     }
 
@@ -364,12 +396,18 @@ impl RequestBounds {
             keys: Vec::new(),
             predicates: Vec::new(),
             written: Vec::new(),
+            iterations: Vec::new(),
         }
     }
 
     /// Requires `provider` to give `request` at the borrow `lifetime`.
-    pub fn add(&mut self, provider: &TokenStream, request: &TokenStream, lifetime: &TokenStream) {
-        self.push(provider, request, lifetime, None);
+    pub fn add(
+        &mut self,
+        provider: &TokenStream,
+        request: &TokenStream,
+        lifetime: &TokenStream,
+    ) -> Ident {
+        self.push(provider, request, lifetime, None)
     }
 
     /// `add`, for every borrow `lifetime` (`for<'l>`), which `provider` names.
@@ -378,13 +416,13 @@ impl RequestBounds {
         provider: &TokenStream,
         request: &TokenStream,
         lifetime: &Lifetime,
-    ) {
+    ) -> Ident {
         self.push(
             provider,
             request,
             &lifetime.to_token_stream(),
             Some(lifetime),
-        );
+        )
     }
 
     fn push(
@@ -393,10 +431,10 @@ impl RequestBounds {
         request: &TokenStream,
         lifetime: &TokenStream,
         binder: Option<&Lifetime>,
-    ) {
+    ) -> Ident {
         let written = quote! { #binder #provider #request #lifetime }.to_string();
-        if self.written.contains(&written) {
-            return;
+        if let Some(index) = self.written.iter().position(|s| *s == written) {
+            return self.keys[index].clone();
         }
         let key = fresh_ident(
             format_ident!("NjectRequestKey{}", self.keys.len()),
@@ -408,7 +446,8 @@ impl RequestBounds {
         self.predicates
             .push(quote! { #binder #key_bound, #binder #value_bound, });
         self.written.push(written);
-        self.keys.push(key);
+        self.keys.push(key.clone());
+        key
     }
 
     /// The key params, each followed by a comma.
@@ -437,6 +476,26 @@ pub fn inject_impl(
     predicates: TokenStream,
     body: TokenStream,
 ) -> TokenStream {
+    inject_with_assembly(
+        names,
+        generics,
+        provider,
+        self_ty,
+        predicates,
+        body,
+        TokenStream::new(),
+    )
+}
+
+pub fn inject_with_assembly(
+    names: &TokenStream,
+    generics: TokenStream,
+    provider: &TokenStream,
+    self_ty: &TokenStream,
+    predicates: TokenStream,
+    body: TokenStream,
+    assembly: TokenStream,
+) -> TokenStream {
     let request = fresh_ident(format_ident!("NjectRequest"), names);
     let number = fresh_ident(format_ident!("NjectNumber"), names);
     let borrow = fresh_ident(format_ident!("NjectBorrow"), names);
@@ -451,6 +510,7 @@ pub fn inject_impl(
             fn resolve(provider: &'prov #provider) -> Self {
                 #body
             }
+            #assembly
         }
     }
 }

@@ -2,6 +2,61 @@ use nject::{Iterable, init, injectable, module, provider};
 use std::vec;
 
 #[test]
+fn dense_groups_preserve_order_skips_and_empty_queries() {
+    macro_rules! group {
+        ($($v:literal),*) => {
+            #[module]
+            $(#[export(u32, $v)])*
+            struct Numbers;
+            #[provider]
+            $(#[provide(u32, $v)])*
+            struct Local;
+        };
+    }
+    group!(
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31
+    );
+    #[provider]
+    struct Root(#[import] Numbers);
+    let p = Root(Numbers);
+    assert_eq!(p.iter::<u32>().nth(26), Some(26));
+    assert_eq!(Local.iter::<u32>().nth_back(10), Some(21));
+    assert_eq!(
+        p.iter::<u32>().collect::<Vec<_>>(),
+        (0..32).collect::<Vec<_>>()
+    );
+    assert_eq!(Local.iter::<u16>().next(), None);
+    assert_eq!(p.iter::<u16>().next(), None);
+}
+
+#[test]
+fn missing_sources_are_empty_including_disabled_imports_and_factory_inputs() {
+    #[provider]
+    struct Empty;
+    #[module]
+    #[export(u16, 1)]
+    struct Numbers;
+    #[provider]
+    #[provide(usize, |xs: All<u16>| xs.count())]
+    struct Disabled(
+        #[cfg(any())]
+        #[import]
+        Numbers,
+        #[provide] u8,
+    );
+    #[provider]
+    struct Imported(#[import] Numbers);
+    assert_eq!(Empty.iter::<u8>().len(), 0);
+    assert_eq!(Disabled(0).iter::<u16>().next_back(), None);
+    assert_eq!(Disabled(0).provide::<usize>(), 0);
+    assert_eq!(Imported(Numbers).iter::<u8>().count(), 0);
+    #[injectable]
+    struct Optional(#[inject(|xs: All<u16>| xs.sum())] u16);
+    assert_eq!(Empty.provide::<Optional>().0, 0);
+}
+
+#[test]
 fn folds_cross_subtrees_in_both_directions_without_calling_skipped_factories() {
     use core::cell::Cell;
     #[module]

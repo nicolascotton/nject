@@ -264,70 +264,39 @@ pub(super) fn gen_scope_output(
         // The scope, and the temporary providers creating the fields of a struct it creates, give
         // it, with its lifetime shortened to the borrow: under a bound for every borrow, an elided
         // `&Scope` is `&'l Scope<'l>`. Only a scope whose fields are covariant in `'scope` (see
-        // `covariant_in`) is covariant in it: another only injects itself.
+        // `covariant_in`) can be shortened. Otherwise forward its exact type through
+        // the same InScope impls on views, nested contexts and temporary providers.
         let scope_lifetime_param = scope_generic_params.iter().copied()
             .filter(|p| matches!(p, GenericParam::Lifetime(l) if l.lifetime.ident == "scope"))
             .collect::<Vec<_>>();
         let covariant = scope_fields.iter().all(|f| covariant_in(&f.ty, &scope_lifetime_param));
         let in_scope = fresh_ident(format_ident!("NjectInScope"), &quote! { #scope_type #where_predicates });
-        let shortened = quote! { #scope_ident<'prov, #(#generic_keys),*> };
-        let self_injectable_covariant = inject_impl(
+        let (injected_scope, injection_params) = if covariant {
+            (quote!(#scope_ident<'prov, #(#generic_keys),*>), generic_params)
+        } else {
+            (scope_type.clone(), scope_generic_params.as_slice())
+        };
+        let outlives = (!covariant).then(|| quote!(#injected_scope: 'prov,));
+        let injection = inject_impl(
             &quote! { #scope_type #where_predicates #in_scope },
-            quote! { 'prov, #short, #(#generic_params,)* #in_scope },
+            quote! { 'prov, #short, #(#injection_params,)* #in_scope },
             &in_scope.to_token_stream(),
-            &quote! { &#short #shortened },
-            quote! { 'prov: #short, #in_scope: ::nject::__private::InScope<'prov, #shortened>, #where_predicates },
+            &quote! { &#short #injected_scope },
+            quote! { 'prov: #short, #outlives #in_scope: ::nject::__private::InScope<'prov, #injected_scope>, #where_predicates },
             quote! { provider.scope() },
         );
-        let self_injectable = match covariant {
-            true => quote! {
-                #[doc(hidden)]
-                impl<'prov, #(#scope_generic_params),*> ::nject::__private::InScope<'prov, #shortened> for #scope_type
-                    where #where_predicates
-                {
-                    #[inline]
-                    fn scope(&'prov self) -> &'prov #shortened {
-                        self
-                    }
-                }
-
-                #[doc(hidden)]
-                #self_injectable_covariant
-            },
-            false => {
-                let names = quote! { #scope_type #where_predicates };
-                let self_injectable = inject_impl(
-                    &names,
-                    quote! { 'prov, #short #(, #scope_generic_params)* },
-                    &scope_type,
-                    &quote! { &#short #scope_type },
-                    quote! { 'prov: #short, #where_predicates },
-                    quote! { provider },
-                );
-                // A body using `self` resolves with a view of the scope (see
-                // `nject::__private::View`), which derefs to it.
-                let view_injectable = entries_use_self(&provide_entries).then(|| {
-                    let own = fresh_ident(format_ident!("NjectOwn"), &names);
-                    let position = fresh_ident(format_ident!("NJECT_POSITION"), &names);
-                    let view_injectable = inject_impl(
-                        &names,
-                        quote! { 'prov, #short #(, #scope_generic_params)*, #own, const #position: usize },
-                        &quote! { ::nject::__private::View<#scope_type, #own, #position> },
-                        &quote! { &#short #scope_type },
-                        quote! { 'prov: #short, #where_predicates },
-                        quote! { provider },
-                    );
-                    quote! {
-                        #[doc(hidden)]
-                        #view_injectable
-                    }
-                });
-                quote! {
-                    #[doc(hidden)]
-                    #self_injectable
-                    #view_injectable
+        let self_injectable = quote! {
+            #[doc(hidden)]
+            impl<'prov, #(#scope_generic_params),*> ::nject::__private::InScope<'prov, #injected_scope> for #scope_type
+                where #where_predicates
+            {
+                #[inline]
+                fn scope(&'prov self) -> &'prov #injected_scope {
+                    self
                 }
             }
+            #[doc(hidden)]
+            #injection
         };
         let scope_methods = gen_methods(&scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates);
         // Its provider owns the modules it imports, the scope its own (see
@@ -436,13 +405,18 @@ pub(super) fn gen_scope_output(
             .filter_map(|(i, f)| {
                 let ty = &f.ty;
                 let arguments = factories[i].iter().flat_map(|f| &f.inputs);
-                for f in arguments.clone().filter_map(factory::all) {
-                    field_bounds.iterate(&quote!(Self), &f, &quote!('scope));
-                }
+                let collections = arguments.clone().filter_map(factory::all);
                 let inputs = arguments.filter(|a| factory::all(a).is_none()).map(|input| &input.ty);
                 match &partial {
                     Some(partial) if layered[i] => {
                         let partial_ty = partial.ty(&borrow.to_token_stream(), &quote! { 'scope }, &quote! { Self }, i);
+                        for f in collections {
+                            if factory::borrows_outer(&f, &scope_generic_params) {
+                                field_bounds.iterate(&quote!(Self), &f, &quote!('scope));
+                            } else {
+                                field_bounds.iterate_higher_ranked(&partial_ty, &f, &borrow);
+                            }
+                        }
                         let requests = match &factories[i] {
                             Some(_) => inputs.map(|ty| written_request(ty.to_token_stream())).collect(),
                             None => vec![written_request(ty.to_token_stream())],
@@ -453,6 +427,9 @@ pub(super) fn gen_scope_output(
                         None
                     }
                     _ if factories[i].is_some() => {
+                        for f in collections {
+                            field_bounds.iterate(&quote!(Self), &f, &quote!('scope));
+                        }
                         for ty in inputs {
                             field_bounds.add(&quote! { Self }, &input_request(ty.to_token_stream()), &quote! { 'scope });
                         }

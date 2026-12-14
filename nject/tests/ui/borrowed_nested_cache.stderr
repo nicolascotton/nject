@@ -1,0 +1,28 @@
+error[E0277]: module `Child` has a `#[lazy]` factory with provider inputs and needs a single owner
+ --> tests/ui/borrowed_nested_cache.rs:9:1
+  |
+9 | #[provider]
+  | ^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `nject::__private::BorrowableModule` is not implemented for `Child`
+ --> tests/ui/borrowed_nested_cache.rs:4:1
+  |
+4 | struct Child(#[lazy(|n: u32| n.to_string())] Lazy<String>);
+  | ^^^^^^^^^^^^
+  = note: import the module by value under one provider; borrowed modules and dual-role provider/modules can share only caches without provider inputs
+help: the trait `nject::__private::BorrowableModule<NjectProvider>` is implemented for `Parent`
+ --> tests/ui/borrowed_nested_cache.rs:6:1
+  |
+6 | #[module]
+  | ^^^^^^^^^
+note: required for `Parent` to implement `nject::__private::BorrowableModule`
+ --> tests/ui/borrowed_nested_cache.rs:6:1
+  |
+6 | #[module]
+  | ^^^^^^^^^ type parameter would need to implement `nject::__private::BorrowableModule`
+note: required by a bound in `_::borrow`
+ --> tests/ui/borrowed_nested_cache.rs:9:1
+  |
+9 | #[provider]
+  | ^^^^^^^^^^^ required by this bound in `borrow`
+  = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

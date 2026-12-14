@@ -163,6 +163,11 @@ fn gen_methods(
 ) -> proc_macro2::TokenStream {
     let requested = fresh_ident(format_ident!("Njecty"), &quote! { #(#generic_params)* });
     quote! {
+        impl<#(#generic_params),*> ::nject::__private::Phase for #ident<#(#generic_keys),*> where #where_predicates {
+            type Ready = ::nject::__private::Bool<true>;
+        }
+        impl<#(#generic_params,)* #requested> ::nject::__private::Take<#requested> for #ident<#(#generic_keys),*> where #where_predicates {}
+
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
@@ -345,5 +350,8 @@ fn owner(viewed: bool, limit: &Ident) -> (proc_macro2::TokenStream, proc_macro2:
 /// Whether a body of `entries` uses the provider itself, and so gets its view (see `view_self`).
 fn entries_use_self(entries: &[ProvideEntry]) -> bool {
     let view = Ident::new("__nject_self", Span::call_site());
-    entries.iter().any(|e| view_self(e.body.clone(), &view).1)
+    entries.iter().any(|e| {
+        e.inputs.iter().any(|arg| matches!(arg.kind, Kind::All(_)))
+            || view_self(e.body.clone(), &view).1
+    })
 }

@@ -1,0 +1,12 @@
+error[E0275]: overflow evaluating the requirement `ThroughInjectable: Provider<'_, u64>`
+  --> tests/ui/typed_body_indirect_cycle.rs:12:31
+   |
+12 |     let _ = ThroughInjectable.provide::<u64>();
+   |                               ^^^^^^^
+   |
+note: required by a bound in `ThroughInjectable::provide`
+  --> tests/ui/typed_body_indirect_cycle.rs:6:1
+   |
+ 6 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `ThroughInjectable::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

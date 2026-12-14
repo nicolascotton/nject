@@ -146,8 +146,6 @@ where
     const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
 }
 
-const ANY<T, C, E: ExportTree<T, C>>: bool = E::LAST != 0;
-
 /// The last source of a type numbered below a bound (see `LastBelow`).
 #[doc(hidden)]
 #[derive(Clone, Copy)]
@@ -573,30 +571,7 @@ where
     }
 }
 
-/// At least one `#[provide]` or imported module must give the requested type.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{P}` cannot iterate over `{T}`",
-    label = "`{T}` is not given by a `#[provide]` of `{P}` or exported by the modules it imports",
-    note = "iteration covers the types given by the `#[provide]` attributes of `{P}` and exported (`#[export]`) by the modules it imports"
-)]
-pub trait Exported<P, T> {}
-
-impl<P, T> Exported<P, T> for Bool<true> {}
-
-/// Lifetime-free projection testing whether a tree exports `T`.
-#[doc(hidden)]
-pub trait HasExport<T, C> {
-    /// `Bool<true>` if at least one leaf exports `T`.
-    type Found;
-}
-
-impl<T, C, E: ExportTree<T, C>> HasExport<T, C> for E {
-    type Found = Bool<{ gca!(ANY::<T, C, E>) }>;
-}
-
-/// Iteration over the provider's sources (its imports, then its `#[provide]`s), with a compile
-/// error when none gives the type.
+/// Iteration permits zero matches, but every matching factory must still be constructible.
 #[doc(hidden)]
 pub trait IterateSources<'prov, P, T> {
     /// Total number of matching sources.
@@ -613,8 +588,7 @@ pub trait IterateSources<'prov, P, T> {
 
 impl<'prov, P, T, E> IterateSources<'prov, P, T> for E
 where
-    E: HasExport<T, &'prov ()> + IterateTree<'prov, T, P>,
-    <E as HasExport<T, &'prov ()>>::Found: Exported<P, T>,
+    E: IterateTree<'prov, T, P>,
 {
     const LEN: usize = E::COUNT;
 

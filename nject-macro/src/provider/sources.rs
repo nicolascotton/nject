@@ -1,5 +1,5 @@
 //! Build the provider's lookup and iteration trees and implement their typed factories.
-use super::{LazyEntry, ProvideEntry, body::view_self, imports::ImportedModule, replace_self};
+use super::{LazyEntry, ProvideEntry, body, imports::ImportedModule, replace_self};
 use crate::core::{
     RequestBounds, borrow_fn, fresh_ident, is_long_ref, request_bound, request_value,
     shorten_shared_ref, shorten_shared_ref_to_borrow, uses_params,
@@ -55,6 +55,14 @@ pub(crate) fn gen_sources(
         );
         return quote! {
             #provider
+
+            #[doc(hidden)]
+            impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov,#requested> for #provider_type where #where_predicates {
+                type Iter = ::nject::Iter<'prov,Self,#requested> where Self:'prov;
+                const LEN: usize = 0;
+                #[inline]
+                fn iter(&'prov self) -> Self::Iter { ::nject::Iter::new(self) }
+            }
 
             #[doc(hidden)]
             impl<'prov, #(#provider_generics,)* #request> ::nject::__private::KeyOf<#request, &'prov ()> for #provider_type
@@ -114,29 +122,57 @@ pub(crate) fn gen_sources(
     let bodies = entries
         .iter()
         .zip(provide_numbers)
-        .map(|(ProvideEntry { ty, body, .. }, number)| {
-            let (body, uses_self) = view_self(body.clone(), &view);
-            let own = borrow_fn(ty.clone());
-            match uses_self {
-                true => (
-                    quote! {
-                        let #view = ::nject::__private::View::<Self, #own, #number>::of(self);
-                        #body
-                    },
-                    true,
-                ),
-                false => (body, false),
-            }
-        })
+        .map(
+            |(
+                ProvideEntry {
+                    ty, body, inputs, ..
+                },
+                number,
+            )| {
+                let mut calls = body::Calls::default();
+                let local = body::local_items(body.clone(), false);
+                let body = body::rewrite(body.clone(), &view, &mut calls);
+                if local && !calls.requests.is_empty() {
+                    calls.opaque = true;
+                    calls.requests.clear();
+                }
+                let own = borrow_fn(ty.clone());
+                let ty = quote!(::nject::__private::View<Self, #own, #number>);
+                let mut predicates = proc_macro2::TokenStream::new();
+                for (iterate, item) in &calls.requests {
+                    let tr = if *iterate {
+                        quote!(::nject::Iterable)
+                    } else {
+                        quote!(::nject::Provider)
+                    };
+                    predicates.extend(quote!(#ty: #tr<'prov,#item>,));
+                }
+                let viewed = calls.opaque || !calls.requests.is_empty();
+                let body = if viewed {
+                    quote!(let #view = <#ty>::of(self); #body)
+                } else {
+                    body
+                };
+                (
+                    body,
+                    viewed || inputs.iter().any(|a| matches!(a.kind, Kind::All(_))),
+                    calls.opaque,
+                    predicates,
+                )
+            },
+        )
         .collect::<Vec<_>>();
     // Then the provider gives its sources to its views too, resolving their factory inputs with
     // the view requesting them (see `nject::__private::ProvideVia`).
-    let viewed = bodies.iter().any(|(_, uses_self)| *uses_self);
+    let viewed = bodies.iter().any(|(_, uses_self, ..)| *uses_self);
+    // Rustc can check cycles among typed calls. Each opaque body starts a new section:
+    // an edge crossing it must go backwards, even through an injectable or a lazy field.
+    let mut last_opaque = None;
     let requester = fresh_ident(format_ident!("NjectRequester"), &names);
     let limit = fresh_ident(format_ident!("NJECT_LIMIT"), &names);
     let requester_value = Ident::new("__nject_requester", Span::mixed_site());
     let provide_impls = entries.iter().zip(provide_numbers).zip(&bodies).map(
-        |((ProvideEntry { ty, inputs, lazy, .. }, number), (body, uses_self))| {
+        |((ProvideEntry { ty, inputs, lazy, .. }, number), (body, uses_self, opaque, body_bounds))| {
             // An input asking for the type of its `#[provide]` gets the source before it (see
             // `nject::__private::Previous`).
             let own = borrow_fn(ty.clone());
@@ -173,7 +209,7 @@ pub(crate) fn gen_sources(
                     {
                         #[doc(hidden)]
                         #[inline]
-                        fn #method<'prov>(&'prov self, #(#params: #types),*) -> #result {
+                        fn #method<'prov>(&'prov self, #(#params: #types),*) -> #result where #body_bounds {
                             #(let #bindings = #params;)*
                             #body
                         }
@@ -191,13 +227,14 @@ pub(crate) fn gen_sources(
             } else {
                 (quote! { #requester }, quote! { #requester })
             };
-            // A body using the provider requires the view requesting it to come after it. An error
-            // points at its type.
-            let reach = uses_self.then(|| {
+            if *opaque {
+                last_opaque = Some(number);
+            }
+            let reach = last_opaque.filter(|_| *uses_self).map(|boundary| {
                 let span = parsed.as_ref().map_or_else(Span::call_site, Spanned::span);
                 quote_spanned! {span=>
-                    #via_ty: ::nject::__private::Reach<#number>,
-                    <#via_ty as ::nject::__private::Reach<#number>>::Before: ::nject::__private::WrittenBefore,
+                    #via_ty: ::nject::__private::Reach<#boundary>,
+                    <#via_ty as ::nject::__private::Reach<#boundary>>::Before: ::nject::__private::WrittenBefore,
                 }
             });
             // The impl giving the value, and the impl for the borrow for a long reference (see
@@ -215,11 +252,24 @@ pub(crate) fn gen_sources(
                     (true, None) => (requester_value.to_token_stream(), requester.to_token_stream()),
                     _ => (quote! { self }, quote! { Self }),
                 };
+                let all_ty = quote!(::nject::__private::View<Self,#own,#number>);
+                let all_value = quote!(<#all_ty>::of(self));
+                let mut bounds = RequestBounds::new(&names);
+                let mut collections = proc_macro2::TokenStream::new();
                 let values = requests
                     .iter()
                     .map(|request| match request {
-                        Kind::One(r) => request_value(r, &value, &value_ty),
-                        Kind::All(f) => factory::iter(f, &value, &value_ty),
+                        Kind::One(r) => {
+                            bounds.add(&value_ty, r, &quote!('prov));
+                            request_value(r, &value, &value_ty)
+                        }
+                        Kind::All(f) => {
+                            let item = factory::item(f, &quote!('prov));
+                            let key = quote!(<#own as ::nject::__private::LeafIs<#item, &'prov ()>>::Found);
+                            let sequence = quote!(::nject::__private::Collection<'prov, #item, #value_ty, #all_ty>);
+                            collections.extend(quote!(#key: #sequence,));
+                            quote!(<#key as #sequence>::collection(#value, #all_value))
+                        }
                     })
                     .collect::<Vec<_>>();
                 let body = if viewed {
@@ -235,14 +285,8 @@ pub(crate) fn gen_sources(
                     Some(LazyEntry::Field(path)) => crate::lazy::value(path, body),
                     _ => body,
                 };
-                let mut bounds = RequestBounds::new(&names);
-                for request in &requests {
-                    match request {
-                        Kind::One(r) => bounds.add(&value_ty, r, &quote!('prov)),
-                        Kind::All(f) => bounds.iterate(&value_ty, f, &quote!('prov)),
-                    }
-                }
                 let (key_params, bounds) = (bounds.params(), bounds.predicates());
+                let bounds = quote!(#bounds #collections);
                 let key = quote! { ::nject::__private::At<#number> };
                 let (generics, key, param, predicates) = match via {
                     true => {
@@ -295,7 +339,7 @@ pub(crate) fn gen_sources(
                         shorten_shared_ref_to_borrow(parsed, body.clone(), &short);
                     quote! {
                         impl<'prov, #output_param #generics> ::nject::__private::#provide_borrow<'prov, #output_ty, #key> for #provider_type
-                            where #outlives #where_predicates #bounds #predicates
+                            where #outlives #where_predicates #bounds #predicates #body_bounds
                         {
                             #[inline]
                             fn #provide_borrow_fn(&'prov self #param) -> #output_ty {
@@ -306,7 +350,7 @@ pub(crate) fn gen_sources(
                 });
                 quote! {
                     impl<'prov, #output_param #generics> ::nject::__private::#provide<'prov, #output_ty, #key> for #provider_type
-                        where #outlives #where_predicates #bounds #predicates
+                        where #outlives #where_predicates #bounds #predicates #body_bounds
                     {
                         #[inline]
                         fn #provide_fn(&'prov self #param) -> #output_ty {
@@ -331,7 +375,6 @@ pub(crate) fn gen_sources(
             let as_module = quote! { <#module as ::nject::__private::AsModule<&'prov ()>> };
             let provide = quote! { ::nject::__private::ModuleProvide<'prov, #requested, #requester, ::nject::__private::Number<#number>> };
             let provide_short = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, #requester, ::nject::__private::Number<#number>> };
-            let iterate = quote! { ::nject::__private::IterateModule<'prov, #requested, #requester, ::nject::__private::Number<#number>> };
             quote! {
                 impl<'prov, #(#provider_generics,)* #requested, #requester> ::nject::__private::ProvideVia<'prov, #requested, ::nject::__private::At<#number>, #requester> for #provider_type
                     where
@@ -357,17 +400,6 @@ pub(crate) fn gen_sources(
                     }
                 }
 
-                impl<'prov, #(#provider_generics,)* #requested, #requester> ::nject::__private::ImportVia<'prov, ::nject::__private::At<#number>, #requested, #requester> for #provider_type
-                    where
-                        #where_predicates
-                        #module: ::nject::__private::AsModule<&'prov ()>,
-                        #as_module::Module: #iterate,
-                {
-                    #[inline]
-                    fn nth_export_via(&'prov self, #requester_value: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
-                        <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), #requester_value, index)
-                    }
-                }
             }
         },
     );
@@ -431,11 +463,21 @@ pub(crate) fn gen_sources(
     };
     let acc = fresh_ident(format_ident!("NjectAcc"), &names);
     let rev = fresh_ident(format_ident!("NJECT_REVERSE"), &names);
+    let (nth_bounds, nth_body) = if modules.is_empty() {
+        source::dense_access(
+            &local,
+            &iterated,
+            &quote!(::nject::__private::IterateTree<'prov,#requested,Self>),
+            &quote!(self),
+        )
+    } else {
+        Default::default()
+    };
     let iterable = quote! {
         #[doc(hidden)]
         impl<'prov, #(#provider_generics,)* #requested> ::nject::Iterable<'prov, #requested> for #provider_type
             where
-                #iterated: ::nject::__private::IterateSources<'prov, Self, #requested>,
+                #iterated: ::nject::__private::IterateSources<'prov, Self, #requested>, #nth_bounds
                 #where_predicates
         {
             type Iter
@@ -452,6 +494,7 @@ pub(crate) fn gen_sources(
 
             #[inline]
             fn nth_value(&'prov self, index: usize) -> ::core::option::Option<#requested> {
+                #nth_body
                 <#iterated as ::nject::__private::IterateSources<'prov, Self, #requested>>::nth_value(self, index)
             }
             #[inline(always)]
@@ -476,6 +519,10 @@ pub(crate) fn gen_sources(
                 #[inline]
                 fn nth_via(#requester_value: &'prov #requester, index: usize) -> ::core::option::Option<#requested> {
                     <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::nth_value(#requester_value, index)
+                }
+                #[inline(always)]
+                fn fold_via<#acc, const #rev: bool>(#requester_value: &'prov #requester, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                    <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::fold(#requester_value, range, init, f)
                 }
             }
         }

@@ -67,8 +67,8 @@ fn prepare_derive(
     let attr_error = reject_args(attr, name, None);
     match syn::parse::<DeriveInput>(item) {
         Ok(mut input) => {
-            input.pack_attrs(&format_ident!("{bundle}"), names);
-            quote! { #derive #input #attr_error }.into()
+            input.pack_attrs(&format_ident!("{bundle}"), names, derive);
+            quote! { #input #attr_error }.into()
         }
         Err(e) => {
             let error = e.to_compile_error();
@@ -201,7 +201,7 @@ pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
         "provider",
         quote! { #[derive(::nject::__private::ProviderHelperAttr)] },
         "__nject_sources",
-        &["provide", "scope"],
+        &["provide", "scope", "lazy"],
     )
 }
 
@@ -255,7 +255,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         "module",
         quote! { #[derive(::nject::__private::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
         "__nject_exports",
-        &["export"],
+        &["export", "lazy"],
     )
 }
 
@@ -264,8 +264,8 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # Expression form
 ///
 /// `init!()` creates the provider from scratch: the modules it imports are created like any
-/// `#[injectable]` type. Module exports are only used once the provider exists, so an export can
-/// depend on the exports of other modules (ex: `|port: u16| ...` below).
+/// `#[injectable]` type. Later fields can use the eager exports of earlier imports. Once the
+/// provider exists, an export can depend on any of its imports (ex: `|port: u16| ...` below).
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};
@@ -322,15 +322,18 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// assert_eq!(provider.provide::<&Pool>().port, 5432);
 /// ```
 ///
-/// The listed modules are only used to create the modules after them and the value: the provider
-/// creates its own instance of each module it imports.
+/// Repeated list entries are separate instances. If all listed constructors take no inputs,
+/// `init!` can move matching modules into a result made of automatically injected owned
+/// imports and optional `#[lazy]` fields. This requires a full match and no overriding
+/// sources. Otherwise, normal injection resolves inputs at the destination, including its
+/// local overrides. Unused bindings drop in reverse list order.
 ///
 /// # Block form
 ///
-/// When a module keeps references to the exports of another module, the modules listed before it
-/// must outlive the provider. The block form declares them in the enclosing scope, with the
-/// provider. List the module with an elided or named lifetime (ex: `PortModule<'_>` or
-/// `PortModule<'a>`).
+/// The expression form can use borrowing modules to compute an owned result. When the result
+/// retains a reference to a listed module, use the block form to keep the bindings in the
+/// enclosing scope. List the module with an elided or named lifetime (ex: `PortModule<'_>`
+/// or `PortModule<'a>`).
 ///
 /// ```rust
 /// use nject::{init, injectable, module, provider};

@@ -57,6 +57,37 @@ impl Source {
     }
 }
 
+/// Give LLVM a flat switch for dense groups. It speeds up both `nth` and ordinary
+/// loops; cap the switch at the largest benchmarked scale to bound code growth.
+/// Spelling is only a heuristic: the typed count must prove that every leaf matches.
+pub(crate) fn dense_access(
+    sources: &[Source],
+    tree: &TokenStream,
+    iter: &TokenStream,
+    args: &TokenStream,
+) -> (TokenStream, TokenStream) {
+    let count = sources.len();
+    if !(32..=1024).contains(&count) {
+        return (quote!(), quote!());
+    }
+    let first = sources[0].ty.to_string();
+    if !sources.iter().all(|source| source.ty.to_string() == first) {
+        return (quote!(), quote!());
+    }
+    let leaves = sources.iter().map(Source::leaf).collect::<Vec<_>>();
+    let indices = 0..count;
+    let bounds = quote!(#(#leaves: #iter,)*);
+    let access = quote! {
+        if <#tree as #iter>::COUNT == #count {
+            return match index {
+                #(#indices => <#leaves as #iter>::nth(#args, 0),)*
+                _ => ::core::option::Option::None,
+            };
+        }
+    };
+    (bounds, access)
+}
+
 pub(crate) fn records(
     sources: &[Source],
     ty: &TokenStream,

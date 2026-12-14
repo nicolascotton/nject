@@ -5,3 +5,11 @@ error[E0277]: `Previous<u8>` must match the factory output `u32`
   |                             ^^ the trait `nject::__private::PreviousOf<u32>` is not implemented for `u8`
   |
   = note: use `u8` directly for an ordinary dependency, or `Previous<u32>` to wrap the preceding source
+
+error[E0277]: `Previous<u8>` must match the factory output `&'prov u32`
+  --> tests/ui/previous_wrong_type.rs:10:34
+   |
+10 | struct Cache(#[lazy(|x: Previous<u8>| u32::from(x))] nject::Lazy<u32>);
+   |                                  ^^ the trait `nject::__private::PreviousOf<&'prov u32>` is not implemented for `u8`
+   |
+   = note: use `u8` directly for an ordinary dependency, or `Previous<&'prov u32>` to wrap the preceding source

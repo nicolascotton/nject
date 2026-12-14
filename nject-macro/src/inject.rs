@@ -45,7 +45,10 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         quote! { #prov_lifetimes #input_bounds #where_predicates },
         creation_output,
     );
-    let impl_output = with_lint_attrs(&input, impl_output);
+    let standalone = (lifetime_keys.is_empty() && attributes.inputs.is_empty()).then(|| quote! {
+        impl<#(#generic_params),*> ::nject::__private::Standalone for #ident<#(#generic_keys),*> where #where_predicates {}
+    });
+    let impl_output = with_lint_attrs(&input, quote!(#standalone #impl_output));
     let output = quote! {
         #input
 

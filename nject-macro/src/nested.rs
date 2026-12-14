@@ -1,18 +1,21 @@
 //! Compose modules using the same import slots as providers. The local resolver sees all
 //! children, while the public tree only forwards imports marked `#[export]`.
 
-use crate::core::{DeriveInput, fresh_ident};
+use crate::core::DeriveInput;
 use crate::module::export_tree;
-use crate::provider::{gen_imports_for_import_attr, gen_sources};
+use crate::provider::gen_imports_for_import_attr;
 use proc_macro2::TokenStream;
-use quote::{ToTokens, format_ident, quote};
+use quote::quote;
 use syn::Ident;
 
 pub(crate) struct Children {
     pub count: usize,
     pub local: TokenStream,
+    pub eager_local: TokenStream,
     pub public: Option<TokenStream>,
+    pub eager: Option<TokenStream>,
     pub output: TokenStream,
+    pub borrow_bounds: TokenStream,
 }
 
 pub(crate) fn is_import(f: &syn::Field) -> bool {
@@ -32,8 +35,11 @@ pub(crate) fn children(
         return Ok(Children {
             count,
             local: quote!(::nject::__private::Empty),
+            eager_local: quote!(::nject::__private::Empty),
             public: None,
+            eager: None,
             output: quote!(),
+            borrow_bounds: quote!(),
         });
     }
     let ident = &input.ident;
@@ -43,75 +49,75 @@ pub(crate) fn children(
     let parent = quote!(#ident<#(#keys),*>);
     let (imports, children) =
         gen_imports_for_import_attr(ident, &params, &keys, &predicates, &fields, &indexes)?;
-    let resolver = (!input.attrs.iter().any(|a| a.path().is_ident("__nject_sources"))).then(|| {
-        let sources = gen_sources(ident, &params, &parent, &predicates, &children, &[]);
-        let limit = fresh_ident(format_ident!("NJECT_LIMIT"), &input.to_token_stream());
-        quote! {
-            #(#imports)*
-            #sources
-            impl<'prov, #(#params,)* #slot, const #limit: usize> ::nject::__private::OwnerOf<'prov, #slot, #limit> for #parent where #predicates {
-                type Owner = Self;
-                #[inline]
-                fn owner(&'prov self) -> &'prov Self { self }
-            }
-        }
-    });
+    let dual = input
+        .attrs
+        .iter()
+        .any(|a| a.path().is_ident("__nject_sources"));
+    let resolver = (!dual).then(|| quote!(#(#imports)*));
+    let context = quote!(::nject::__private::Context<#provider, Self, #slot>);
+    let mut borrow_bounds = TokenStream::new();
     let mut local = Vec::new();
+    let mut eager_local = Vec::new();
     let mut public = Vec::new();
+    let mut eager_leaves = Vec::new();
     let mut forwarding = Vec::new();
     for (i, child) in children.iter().enumerate() {
         let (ty, path) = (&child.ty, &child.path);
         let n = i + 1;
         let eager = n + count;
-        local.push(quote!(::nject::__private::ModuleLeaf<#ty, #n>));
+        let leaf = quote!(::nject::__private::ReExport<#ty, #n, #eager>);
+        local.push(leaf.clone());
+        let eager_leaf = quote!(::nject::__private::EagerChild<#ty, #n, #eager>);
+        eager_local.push(eager_leaf.clone());
+        borrow_bounds.extend(quote! {
+            #ty: ::nject::__private::AsModule<#provider>,
+            <#ty as ::nject::__private::AsModule<#provider>>::Module: ::nject::__private::BorrowableModule<#provider>,
+        });
+        let as_module = quote!(::nject::__private::AsModule<&'prov ()>);
+        let module = quote!(<#ty as #as_module>::Module);
         let exported = fields[indexes[i]]
             .attrs
             .iter()
             .any(|a| a.path().is_ident("export") && matches!(a.meta, syn::Meta::Path(_)));
         if exported {
-            public.push(quote!(::nject::__private::ReExport<#ty, #n, #eager>));
+            public.push(leaf);
+            eager_leaves.push(eager_leaf);
         }
-        for (short, during_init) in [(false, false), (true, false), (false, true), (true, true)] {
-            if !exported && (short || during_init) {
-                continue;
+        let eager_values = quote!(::nject::__private::EagerValues<'prov, #requested, #provider, ::nject::__private::Number<#n>>);
+        forwarding.push(quote! {
+            impl<'prov, #(#params,)* #provider, #requested> ::nject::__private::EagerVia<'prov, #requested, #provider, #n> for #parent
+                where #ty: #as_module, #module: #eager_values, #predicates {
+                const COUNT: usize = <#module as #eager_values>::COUNT;
+                #[inline]
+                fn eager_via(&'prov self, requester: &'prov #provider, index: usize) -> ::core::option::Option<#requested> {
+                    <#module as #eager_values>::nth_eager(<#ty as #as_module>::as_module(&self.#path), requester, index)
+                }
             }
+        });
+        for (short, during_init) in [(false, false), (true, false), (false, true), (true, true)] {
             let (tr, method) = if short {
                 (quote!(RefInjectableBorrow), quote!(inject_borrow))
             } else {
                 (quote!(RefInjectable), quote!(inject))
             };
             let key = if during_init { eager } else { n };
-            let (call, bounds) = if during_init {
-                let as_module = quote!(::nject::__private::AsModule<&'prov ()>);
-                let (tr, method) = if short {
-                    (
-                        quote!(ModuleProvideEagerShort),
-                        quote!(module_provide_eager_short),
-                    )
-                } else {
-                    (quote!(ModuleProvideEager), quote!(module_provide_eager))
-                };
-                let give = quote!(::nject::__private::#tr<'prov, #requested, Self, ::nject::__private::Number<#n>>);
-                let module = quote!(<#ty as #as_module>::Module);
-                (
-                    quote!(<#module as #give>::#method(<#ty as #as_module>::as_module(&self.#path), self)),
-                    quote!(#ty: #as_module, #module: #give,),
-                )
-            } else {
-                let (tr, method) = if short {
-                    (quote!(ProvideAtBorrow), quote!(provide_at_borrow))
-                } else {
-                    (quote!(ProvideAt), quote!(provide_at))
-                };
-                let give =
-                    quote!(::nject::__private::#tr<'prov, #requested, ::nject::__private::At<#n>>);
-                (quote!(<Self as #give>::#method(self)), quote!(Self: #give,))
+            let (give, call) = match (during_init, short) {
+                (false, false) => (quote!(ModuleProvide), quote!(module_provide)),
+                (false, true) => (quote!(ModuleProvideShort), quote!(module_provide_short)),
+                (true, false) => (quote!(ModuleProvideEager), quote!(module_provide_eager)),
+                (true, true) => (
+                    quote!(ModuleProvideEagerShort),
+                    quote!(module_provide_eager_short),
+                ),
             };
+            let give = quote!(::nject::__private::#give<'prov,#requested,#context,::nject::__private::Number<#n>>);
             forwarding.push(quote! {
                 impl<'prov, #(#params,)* #provider, #slot, #requested> ::nject::__private::#tr<'prov, ::nject::__private::At<#key>, #requested, #provider, #slot> for #parent
-                where #bounds #predicates {
+                where #slot:'prov, #ty:#as_module, #module:#give, #predicates {
                     #[inline]
-                    fn #method(&'prov self, _: &'prov #provider) -> #requested { #call }
+                    fn #method(&'prov self, provider: &'prov #provider) -> #requested {
+                        <#module as #give>::#call(<#ty as #as_module>::as_module(&self.#path),::nject::__private::Context::of(provider))
+                    }
                 }
             });
         }
@@ -119,7 +125,10 @@ pub(crate) fn children(
     Ok(Children {
         count,
         local: export_tree(&local),
+        eager_local: export_tree(&eager_local),
         public: (!public.is_empty()).then(|| export_tree(&public)),
+        eager: (!eager_leaves.is_empty()).then(|| export_tree(&eager_leaves)),
         output: quote!(#resolver #(#forwarding)*),
+        borrow_bounds,
     })
 }

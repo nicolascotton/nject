@@ -146,7 +146,7 @@ impl<T, C, M: ModuleExports<T, C>> ModuleKeyEager<T, C> for M {
 /// `ModuleProvide`, among the exports given while a struct is being created (see
 /// `ModuleExports::EAGER_LAST`): to a temporary provider and `init!`.
 #[doc(hidden)]
-pub trait ModuleProvideEager<'prov, T, P, S = crate::resolve::InModule<Self>>: Sized {
+pub trait ModuleProvideEager<'prov, T, P, S>: Sized {
     /// Constructs the selected module export.
     fn module_provide_eager(&'prov self, provider: &'prov P) -> T;
 }
@@ -167,7 +167,7 @@ where
 /// `ModuleProvideShort`, among the exports given while a struct is being created (see
 /// `ModuleProvideEager`).
 #[doc(hidden)]
-pub trait ModuleProvideEagerShort<'prov, T, P, S = crate::resolve::InModule<Self>>: Sized {
+pub trait ModuleProvideEagerShort<'prov, T, P, S>: Sized {
     /// Constructs the selected module export.
     fn module_provide_eager_short(&'prov self, provider: &'prov P) -> T;
 }

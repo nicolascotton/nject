@@ -1,8 +1,73 @@
 //! A `#[provide]` body using `self` resolves from its position: for the type it gives, it gets the
-//! sources written before it, and it reaches the `#[provide]`s using `self` written before it only.
+//! sources written before it. Typed calls can reach later factories within an ordered section.
 //! The rule follows its requests into the injectables and the factory inputs of the sources.
 
 use nject::{Iterable, injectable, module, provider};
+
+#[test]
+fn body_bounds_do_not_escape_cfg_or_local_macro_scopes() {
+    #[provider]
+    #[provide(u8, 12)]
+    #[provide(u16, {
+        #[cfg(any())]
+        let _ = self.provide::<FeatureOnly>();
+        #[cfg_attr(all(), cfg(any()))]
+        let _ = self.iter::<OtherDisabled>();
+        u16::from(self.provide::<u8>())
+    })]
+    #[provide(String, {
+        macro_rules! local_type { () => { u8 }; }
+        self.provide::<local_type!()>().to_string()
+    })]
+    struct Root;
+    assert_eq!(Root.provide::<u16>(), 12);
+    assert_eq!(Root.provide::<String>(), "12");
+}
+
+#[test]
+fn typed_forward_references_work_on_either_side_of_an_inferred_call() {
+    #[provider]
+    #[provide(u8, 5)]
+    #[provide(u16, self.provide::<u32>() as u16)]
+    #[provide(u32, u32::from(self.provide::<u8>()))]
+    #[provide(String, { let n: u16 = self.provide(); n.to_string() })]
+    #[provide(usize, self.iter::<u64>().sum::<u64>() as usize)]
+    #[provide(u64, self.provide::<String>().parse().unwrap())]
+    struct Root;
+    assert_eq!(Root.provide::<usize>(), 5);
+}
+
+#[test]
+fn body_local_types_and_partial_type_inference_stay_inside_the_body() {
+    #[provider]
+    #[provide(u32, 4)]
+    #[provide(String, {type Local = u32; self.provide::<Local>().to_string()})]
+    struct Root;
+    assert_eq!(Root.provide::<String>(), "4");
+}
+
+#[test]
+fn typed_body_requests_can_reach_later_bodies_without_eagerly_evaluating_them() {
+    #[provider]
+    #[provide(String, self.provide::<u32>().to_string())]
+    #[provide(u32, self.iter::<u16>().map(u32::from).sum())]
+    #[provide(u16, self.provide::<u8>() as u16)]
+    #[provide(u8, 42)]
+    #[provide(i32, if self.0 { self.provide::<i16>() as i32 } else { 12 })]
+    #[provide(i16, unreachable!())]
+    struct Root(bool);
+    assert_eq!(Root(false).provide::<String>(), "42");
+    assert_eq!(Root(false).provide::<i32>(), 12);
+}
+
+#[test]
+fn scope_only_body_is_available_in_the_scope() {
+    #[provider]
+    #[scope(#[arg] u32)]
+    #[provide(String, self.provide::<&u32>().to_string())]
+    struct Root;
+    assert_eq!(Root.scope(42).provide::<String>(), "42");
+}
 
 #[injectable]
 #[module]

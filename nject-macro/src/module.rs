@@ -80,17 +80,26 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // the `#[lazy]` exports (see `nject::__private::LazyLeaf`).
     let sources = types
         .iter()
-        .zip(lazy)
+        .zip(lazy.iter().copied())
         .enumerate()
         .map(|(i, (ty, lazy))| Source::new(ty.to_token_stream(), i + first, lazy))
         .collect::<Vec<_>>();
     let tree = export_tree(&sources.iter().map(Source::leaf).collect::<Vec<_>>());
+    let eager_tree = export_tree(
+        &sources
+            .iter()
+            .zip(&lazy)
+            .filter(|(_, lazy)| !**lazy)
+            .map(|(s, _)| s.leaf())
+            .collect::<Vec<_>>(),
+    );
     let table = if types.len() <= 1 {
         tree.clone()
     } else {
         quote!(::nject::__private::Table<Self>)
     };
     let local = &children.local;
+    let eager_local = &children.eager_local;
     let input_sources = quote!(::nject::__private::Local<#table, #local>);
     let module_ty = quote! { #ident<#(#generic_keys),*> };
     let provider = syn::Ident::new("__nject_provider", proc_macro2::Span::mixed_site());
@@ -101,6 +110,24 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         sources: &input_sources,
         provider: &provider,
     };
+    let composite = children.count != 0;
+    let context_bound = composite.then(|| quote!(#slot: 'prov,));
+    let collection_factories = struct_exports
+        .iter()
+        .map(|export| Some(&export.factory))
+        .chain(field_exports.iter().map(|(_, export)| match export {
+            FieldExport::Value(_) => None,
+            FieldExport::Lazy(lazy) => Some(&lazy.factory),
+        }))
+        .enumerate()
+        .filter_map(|(i, factory)| {
+            factory?
+                .inputs
+                .iter()
+                .any(|arg| factory::all(arg).is_some())
+                .then_some(i)
+        })
+        .collect::<Vec<_>>();
     let mut exports = struct_exports
         .iter()
         .zip(&types)
@@ -116,7 +143,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     #value
                 },
                 keys,
-                inputs: bounds,
+                inputs: quote!(#context_bound #bounds),
             }
         })
         .collect::<Vec<_>>();
@@ -210,12 +237,68 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     // Iteration needs every typed leaf. Single-value selection only needs the local table.
     let iterate = quote! { ::nject::__private::IterateExports<'prov, #requested, Self, #provider_param, #slot> };
+    let acc = fresh_ident(format_ident!("NjectAcc"), &tokens);
+    let rev = fresh_ident(format_ident!("NJECT_REVERSE"), &tokens);
+    let earlier_exports = collection_factories.into_iter().map(|i| {
+        let index = i + first;
+        let earlier = export_tree(&sources[..i].iter().map(Source::leaf).collect::<Vec<_>>());
+        let (prefix, bound) = if composite {
+            let children = quote!(::nject::__private::Active<#provider_param, #local, #eager_local>);
+            (quote!(::nject::__private::Node<#children, #earlier>), quote!(#provider_param: ::nject::__private::Phase,))
+        } else {
+            (earlier, quote!())
+        };
+        let prefix = quote!(::nject::__private::ExportPrefix<#prefix, #composite>);
+        quote! {
+            impl<'prov, #(#generic_params,)* #provider_param, #requested, #slot> ::nject::__private::EarlierExports<'prov, #requested, #provider_param, #slot, #index> for #module_ty
+                where #prefix: #iterate, #bound #where_predicates {
+                const COUNT: usize = <#prefix as #iterate>::COUNT;
+                #[inline]
+                fn earlier_export(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                    <#prefix as #iterate>::nth(self, provider, index)
+                }
+            }
+        }
+    });
+    let private_context = composite.then(|| {
+        let req = fresh_ident(format_ident!("NjectRequest"), &tokens);
+        let ready = fresh_ident(format_ident!("NjectReady"), &tokens);
+        let eager = quote!(::nject::__private::Node<#eager_local, #eager_tree>);
+        let all = quote!(::nject::__private::Active<#provider_param, ::nject::__private::Node<#local,#tree>, #eager>);
+        let lookup = quote!(<#ready as ::nject::__private::ChooseTree>::Tree<::nject::__private::Node<#local,#table>, #eager>);
+        let select = quote!(::nject::__private::SelectBounded<#req, &'prov (), #lookup>);
+        quote! {
+            impl<'prov,#(#generic_params,)* #req, #ready> ::nject::__private::Sources<#req,(#ready, &'prov ())> for #module_ty
+                where #ready: ::nject::__private::ChooseTree, #req: ::nject::__private::Request<&'prov ()>,
+                      <#req as ::nject::__private::Request<&'prov ()>>::Bound: #select, #where_predicates
+            {
+                const SELECTION: ::nject::__private::Selection = <<#req as ::nject::__private::Request<&'prov ()>>::Bound as #select>::SELECTION;
+            }
+            impl<'prov,#(#generic_params,)* #provider_param,#slot,#requested> ::nject::__private::LocalValues<'prov,#requested,#provider_param,#slot> for #module_ty
+                where #provider_param: ::nject::__private::Phase, #all: #iterate, #where_predicates
+            {
+                const COUNT: usize = <#all as #iterate>::COUNT;
+                #[inline]
+                fn nth_local(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                    <#all as #iterate>::nth(self, provider, index)
+                }
+                #[inline(always)]
+                fn fold_local<#acc, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                    <#all as #iterate>::fold(self, provider, range, init, f)
+                }
+            }
+        }
+    });
     // Forward public children in both representations, before the module's own exports.
     let with_forwarded = |local: TokenStream2| match &children.public {
         Some(public) => quote!(::nject::__private::Node<#public, #local>),
         None => local,
     };
     let (tree, table) = (with_forwarded(tree), with_forwarded(table));
+    let eager_tree = match &children.eager {
+        Some(public) => quote!(::nject::__private::Node<#public, #eager_tree>),
+        None => eager_tree,
+    };
     let nested = children.output;
     let export_bounds = children
         .public
@@ -236,11 +319,25 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         &where_predicates,
         None,
     );
-    let acc = fresh_ident(format_ident!("NjectAcc"), &tokens);
-    let rev = fresh_ident(format_ident!("NJECT_REVERSE"), &tokens);
+    let (nth_bounds, nth_body) = if children.public.is_none() {
+        source::dense_access(&sources, &tree, &iterate, &quote!(self, provider))
+    } else {
+        Default::default()
+    };
     let exports_tree_output = quote! {
         #nested
+        #private_context
+        #(#earlier_exports)*
         #records_impl
+        impl<'prov,#(#generic_params,)* #provider_param, #requested,#slot> ::nject::__private::EagerValues<'prov,#requested,#provider_param,#slot> for #module_ty
+            where #eager_tree: #iterate, #where_predicates
+        {
+            const COUNT: usize = <#eager_tree as #iterate>::COUNT;
+            #[inline]
+            fn nth_eager(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                <#eager_tree as #iterate>::nth(self, provider, index)
+            }
+        }
         impl<'prov, #(#generic_params,)* #requested> ::nject::__private::ModuleExports<#requested, &'prov ()> for #ident<#(#generic_keys),*>
             where #export_bounds #where_predicates
         {
@@ -251,12 +348,13 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
 
         impl<'prov, #(#generic_params,)* #provider_param, #requested, #slot> ::nject::__private::IterateModule<'prov, #requested, #provider_param, #slot> for #ident<#(#generic_keys),*>
-            where #tree: #iterate, #where_predicates
+            where #tree: #iterate, #nth_bounds #where_predicates
         {
             const COUNT: usize = <#tree as #iterate>::COUNT;
 
             #[inline]
             fn nth(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
+                #nth_body
                 <#tree as #iterate>::nth(self, provider, index)
             }
             #[inline(always)]
@@ -268,14 +366,22 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     };
 
     // Only a cache independent of the importing provider can be shared between providers.
+    let borrow_bounds = children.borrow_bounds;
+    // A dual-role struct can already initialize its descendants as a provider. Mounting
+    // it on another provider is safe only if none of their caches depends on the caller.
+    let single_owner = input
+        .attrs
+        .iter()
+        .any(|a| a.path().is_ident("__nject_sources"))
+        .then(|| quote!(Self: ::nject::__private::BorrowableModule<#provider_param>,));
     let borrowable = lazy_fields
         .iter()
         .flatten()
         .all(|l| l.factory.inputs.is_empty())
         .then(|| {
             quote! {
-                impl<#(#generic_params),*> ::nject::__private::BorrowableModule for #module_ty
-                    where #where_predicates {}
+                impl<#(#generic_params,)* #provider_param> ::nject::__private::BorrowableModule<#provider_param> for #module_ty
+                    where #borrow_bounds #where_predicates {}
             }
         });
     Ok(with_lint_attrs(
@@ -285,7 +391,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #exports_tree_output
             #borrowable
             impl<#(#generic_params,)* #provider_param> ::nject::__private::AsModule<#provider_param> for #ident<#(#generic_keys),*>
-                where #where_predicates {
+                where #single_owner #where_predicates {
                 type Module = Self;
                 #[inline]
                 fn as_module(&self) -> &Self { self }
@@ -336,20 +442,36 @@ impl ExportInputs<'_> {
         let index = proc_macro2::Literal::usize_unsuffixed(i + self.first);
         let sources = self.sources;
         let mut bounds = RequestBounds::new(tokens);
+        let composite = self.first != 1;
+        let (context, instance) = if composite {
+            let context = quote!(::nject::__private::Context<#provider_ty, Self, #slot>);
+            let instance = quote!(<#context>::of(#provider));
+            (context, instance)
+        } else {
+            (provider_ty.clone(), quote!(#provider))
+        };
         let (mut export_bounds, mut export_params) = (Vec::new(), Vec::new());
         let values = arguments.iter()
             .map(|arg| {
                 let request = match Kind::new(arg) {
                     Kind::One(r) => r,
                     Kind::All(f) => {
-                        bounds.iterate(provider_ty, &f, &quote!('prov));
-                        return factory::iter(&f, &quote!(#provider), provider_ty);
+                        let item = factory::item(&f, &quote!('prov));
+                        let key = quote!(<#own as ::nject::__private::LeafIs<#item, &'prov ()>>::Found);
+                        let sequence = quote!(::nject::__private::Sequence<'prov, #item, Self, #provider_ty, #slot, #context, #index>);
+                        export_bounds.push(quote!(#key: #sequence,));
+                        return quote!(<#key as #sequence>::sequence(self, #provider, #instance));
                     }
                 };
+                if composite {
+                    let req = quote!(::nject::__private::Previous<#request, #own, ::nject::__private::Number<#index>>);
+                    bounds.add(&context, &req, &quote!('prov));
+                    return request_value(&req, &instance, &context);
+                }
                 let request = quote! {
                     ::nject::__private::Previous<#request, #own, #slot>
                 };
-                if i == 0 && self.first == 1 {
+                if i == 0 {
                     bounds.add(provider_ty, &request, &quote! { 'prov });
                     return request_value(&request, &quote! { #provider }, provider_ty);
                 }

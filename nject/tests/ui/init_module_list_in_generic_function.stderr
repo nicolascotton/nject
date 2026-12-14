@@ -1,14 +1,30 @@
+error[E0284]: type annotations needed
+  --> tests/ui/init_module_list_in_generic_function.rs:11:5
+   |
+11 |     init!(M<T>)
+   |     ^^^^^^^^^^^ cannot infer type for tuple `(nject::__private::Bool<_>, nject::init_context::Entry<_, _>, nject::__private::Bool<_>, nject::__private::At<0>)`
+   |
+   = note: cannot satisfy `<nject::__private::WithModules<nject::init_context::Owned<M<T>, 1>> as nject::__private::KeyOf<nject::__private::Dep<u8>, &()>>::K == (nject::__private::Bool<_>, nject::init_context::Entry<_, _>, nject::__private::Bool<_>, nject::__private::At<0>)`
+   = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0283]: type annotations needed
   --> tests/ui/init_module_list_in_generic_function.rs:11:5
    |
 11 |     init!(M<T>)
-   |     ^^^^^^^^^^^ cannot infer type for tuple `(nject::__private::Bool<_>, nject::__private::At<_>, nject::__private::Bool<_>, nject::__private::At<0>)`
+   |     ^^^^^^^^^^^ cannot infer type for tuple `(nject::__private::Bool<_>, nject::init_context::Entry<_, _>, nject::__private::Bool<_>, nject::__private::At<0>)`
    |
-   = note: multiple `impl`s satisfying `u8: nject::__private::Resolve<'_, nject::__private::WithModules<&M<T>>, nject::__private::Dep<u8>, (nject::__private::Bool<_>, nject::__private::At<_>, nject::__private::Bool<_>, nject::__private::At<0>)>` found in the `nject` crate:
-           - impl<'p, T, P, R, N, A> nject::__private::Resolve<'p, P, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<false>, A)> for T
-             where the constant `N` has type `usize`, P: nject::__private::ProvideAt<'p, T, nject::__private::At<N>>;
-           - impl<'p, T, P, R, N, A> nject::__private::Resolve<'p, P, R, (nject::__private::Bool<true>, nject::__private::At<N>, nject::__private::Bool<true>, A)> for T
-             where the constant `N` has type `usize`, P: nject::__private::ProvideAtBorrow<'p, T, nject::__private::At<N>>;
-   = note: required for `nject::__private::WithModules<&M<T>>` to implement `Provider<'_, u8>`
-   = note: required for `nject::__private::WithModules<&M<T>>` to implement `nject::__private::InitProvider<'_, u8>`
+   = note: multiple `impl`s satisfying `u8: nject::__private::Resolve<'_, nject::__private::WithModules<nject::init_context::Owned<M<T>, 1>>, nject::__private::Dep<u8>, (nject::__private::Bool<_>, nject::init_context::Entry<_, _>, nject::__private::Bool<_>, nject::__private::At<0>)>` found in the `nject` crate:
+           - impl<'p, T, S, R, N> nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, false>, nject::__private::Bool<false>, nject::__private::At<0>)> for T
+             where the constant `N` has type `usize`, nject::__private::WithModules<S>: nject::__private::ProvideAt<'p, T, nject::__private::At<N>>, nject::__private::WithModules<S>: ?Sized;
+           - impl<'p, T, S, R, N> nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, false>, nject::__private::Bool<true>, nject::__private::At<0>)> for T
+             where the constant `N` has type `usize`, nject::__private::WithModules<S>: nject::__private::ProvideAtBorrow<'p, T, nject::__private::At<N>>, nject::__private::WithModules<S>: ?Sized;
+note: required by a bound in `nject::__private::WithModules::<S>::finish`
+  --> src/init_context.rs
+   |
+   | impl<S> WithModules<S> {
+...
+   |     pub fn finish<'p, T>(&'p mut self) -> T
+...
+   |         T: Resolve<'p, Self, Dep<T>, <Self as KeyOf<Dep<T>, &'p ()>>::K>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `WithModules::<S>::finish`
    = note: this error originates in the macro `init` (in Nightly builds, run with -Z macro-backtrace for more info)

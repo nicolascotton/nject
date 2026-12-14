@@ -2,11 +2,10 @@
 //! `View` at its position: requests resolve from it, rather than from the provider. Arbitrary code
 //! isn't a bound that rustc follows from the requests, so a body calling itself back would compile
 //! into unbounded recursion. From a view, a body gets, for the type it gives, the sources before
-//! it (as a factory input, see `crate::resolve::Previous`), and reaches the bodies using `self`
-//! written before it only (see `Reach`). Everything requested from a view is resolved with it as
-//! the provider: the injectables, and the factory inputs of the sources it selects (see
-//! `ProvideVia`). Each body entered lowers the position its requests resolve from, so a chain of
-//! bodies can't come back to one already running.
+//! it (as a factory input, see `crate::resolve::Previous`). Typed calls are checked as factory
+//! bounds, even when the other body is later. An opaque body forms an ordering boundary: calls
+//! between bodies using `self` can cross it only backwards (see `Reach`). The view follows
+//! requests through injectables and the factory inputs of the sources it selects (see `ProvideVia`).
 //!
 //! Code reaching the provider through its own type (its methods, through `Deref`) resolves from the
 //! provider: nject can't follow it.
@@ -15,13 +14,13 @@ use crate::lazy::OwnerOf;
 use crate::partial::InScope;
 use crate::resolve::{Dep, InView, KeyOf, Resolve, resolve};
 use crate::short::{LongLeaf, ProvideAtBorrow};
+use crate::traversal::Traversal;
 use crate::type_selection::{
-    Bool, Empty, ExportTree, ImportAt, IterateTree, Leaf, ModuleLeaf, Node, OfBorrow, ProvideAt,
-    ProvideIf, same,
+    Bool, Empty, ImportAt, IterateTree, Leaf, ModuleLeaf, Node, OfBorrow, ProvideAt, ProvideIf,
+    same,
 };
 use crate::{Iter, Iterable, Provider};
 use core::fmt;
-use core::iter::FusedIterator;
 use core::marker::{PhantomData, gca};
 use core::ops::Deref;
 
@@ -100,100 +99,11 @@ impl<'p, V> Requests<'p, V> {
 
     /// See the provider's `iter` method.
     #[inline(always)]
-    pub fn iter<T>(self) -> ViewIter<'p, V, T>
+    pub fn iter<T>(self) -> Iter<'p, V, T>
     where
         V: Iterable<'p, T>,
     {
-        ViewIter {
-            view: self.0,
-            nth: V::nth_value,
-            front: 0,
-            back: V::LEN,
-        }
-    }
-}
-
-/// `crate::Iter`, from a view (see `Requests::iter`). Its `Iterator` impl doesn't require the view
-/// to iterate over the type: a request failing to compile is then reported once, rather than again
-/// by the iterator's methods. It calls the view's `Iterable::nth_value`, known where it is created.
-#[doc(hidden)]
-#[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct ViewIter<'p, V, T> {
-    view: &'p V,
-    nth: fn(&'p V, usize) -> Option<T>,
-    front: usize,
-    back: usize,
-}
-
-impl<V, T> Iterator for ViewIter<'_, V, T> {
-    type Item = T;
-
-    #[inline]
-    fn next(&mut self) -> Option<T> {
-        if self.front == self.back {
-            return None;
-        }
-        self.front += 1;
-        (self.nth)(self.view, self.front - 1)
-    }
-
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.back - self.front;
-        (len, Some(len))
-    }
-
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<T> {
-        self.front += n.min(self.back - self.front);
-        self.next()
-    }
-
-    #[inline]
-    fn count(self) -> usize {
-        self.len()
-    }
-
-    #[inline]
-    fn last(mut self) -> Option<T> {
-        self.next_back()
-    }
-}
-
-impl<V, T> DoubleEndedIterator for ViewIter<'_, V, T> {
-    #[inline]
-    fn next_back(&mut self) -> Option<T> {
-        if self.front == self.back {
-            return None;
-        }
-        self.back -= 1;
-        (self.nth)(self.view, self.back)
-    }
-
-    #[inline]
-    fn nth_back(&mut self, n: usize) -> Option<T> {
-        self.back -= n.min(self.back - self.front);
-        self.next_back()
-    }
-}
-
-impl<V, T> ExactSizeIterator for ViewIter<'_, V, T> {}
-
-impl<V, T> FusedIterator for ViewIter<'_, V, T> {}
-
-// Not derived: the view and the values don't need to implement these traits.
-impl<V, T> Clone for ViewIter<'_, V, T> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self { ..*self }
-    }
-}
-
-impl<V, T> fmt::Debug for ViewIter<'_, V, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Iter")
-            .field("remaining", &(self.back - self.front))
-            .finish_non_exhaustive()
+        Iter::new(self.0)
     }
 }
 
@@ -230,7 +140,7 @@ impl<R, C, P: KeyOf<InView<R, F, N>, C>, F, const N: usize> KeyOf<R, C> for View
 
 /// The source `K` (`At<N>`) of a provider giving `T`, requested from `Q`, a view of it (see
 /// `View`): its factory inputs are resolved with `Q`, and a `#[provide]` whose body uses `self`
-/// requires `Q` to come after it (see `Reach`). Generated for the providers and scopes having such
+/// requires `Q` to come after its last opaque boundary (see `Reach`). Generated for providers having such
 /// a body.
 #[doc(hidden)]
 pub trait ProvideVia<'p, T, K, Q> {
@@ -247,6 +157,13 @@ pub trait ProvideViaBorrow<'p, T, K, Q> {
 #[doc(hidden)]
 pub trait ImportVia<'p, K, T, Q> {
     fn nth_export_via(&'p self, requester: &'p Q, index: usize) -> Option<T>;
+    fn fold_export_via<B, const REV: bool>(
+        &'p self,
+        requester: &'p Q,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 
 /// Iteration over the values of `T` given by the sources of a provider, from its view `Q` at the
@@ -255,6 +172,12 @@ pub trait ImportVia<'p, K, T, Q> {
 pub trait IterateVia<'p, T, Q, F, const N: usize> {
     const LEN: usize;
     fn nth_via(requester: &'p Q, index: usize) -> Option<T>;
+    fn fold_via<B, const REV: bool>(
+        requester: &'p Q,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 
 impl<'p, T, P: ProvideVia<'p, T, K, Self>, F, K, const N: usize> ProvideAt<'p, T, K>
@@ -282,6 +205,15 @@ impl<'p, T, P: ImportVia<'p, K, T, Self>, F, K, const N: usize> ImportAt<'p, K, 
     fn nth_export(&'p self, index: usize) -> Option<T> {
         self.provider.nth_export_via(self, index)
     }
+    #[inline(always)]
+    fn fold_exports<B, const REV: bool>(
+        &'p self,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        self.provider.fold_export_via(self, range, init, f)
+    }
 }
 
 impl<'p, T, P: IterateVia<'p, T, Self, F, N>, F, const N: usize> Iterable<'p, T> for View<P, F, N> {
@@ -300,6 +232,15 @@ impl<'p, T, P: IterateVia<'p, T, Self, F, N>, F, const N: usize> Iterable<'p, T>
     #[inline]
     fn nth_value(&'p self, index: usize) -> Option<T> {
         P::nth_via(self, index)
+    }
+    #[inline(always)]
+    fn fold_values<B, const REV: bool>(
+        &'p self,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        P::fold_via(self, range, init, f)
     }
 }
 
@@ -322,8 +263,8 @@ impl<'p, S, P: InScope<'p, S>, F, const N: usize> InScope<'p, S> for View<P, F, 
     }
 }
 
-/// Whether the requester (`Self`), a view at a `#[provide]` body, can reach the `#[provide]`
-/// number `M` using `self`: written before it, if `Before` implements `WrittenBefore`. The view
+/// Whether the requester (`Self`), a view at a `#[provide]` body, comes after the opaque
+/// boundary `M`: true if `Before` implements `WrittenBefore`. The view
 /// resolving `#[lazy]` factory inputs preserves this limit (see `crate::lazy::OwnerView`). An
 /// associated type rather than a bound of the impl: rustc then reports the unmet requirement
 /// itself.
@@ -341,9 +282,9 @@ impl<P, F, const N: usize, const M: usize> Reach<M> for View<P, F, N> {
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a `#[provide]` or `#[lazy]` body using `self` can only reach earlier bodies using `self`",
-    label = "this request reaches the same body or a later one using `self`",
-    note = "this also applies through factory inputs, including lazy values: break the cycle or write the requested body before the one making the request",
+    message = "a request between factory bodies cannot cross an opaque `self` request forwards",
+    label = "this request reaches or crosses an opaque factory at or after the caller",
+    note = "use typed factory inputs or explicit `self.provide::<T>()` calls, or put the requested body first",
     note = "for the type it gives, a `#[provide]` gets the sources written before it"
 )]
 pub trait WrittenBefore {}
@@ -355,11 +296,6 @@ impl WrittenBefore for Bool<true> {}
 /// before the `#[provide]`s.
 #[doc(hidden)]
 pub struct BelowOwn<E, F, const N: usize>(PhantomData<fn() -> (E, F)>);
-
-// Whether the tree gives `T` at all (see `crate::type_selection::Exported`).
-impl<T, C, E: ExportTree<T, C>, F, const N: usize> ExportTree<T, C> for BelowOwn<E, F, N> {
-    const LAST: usize = E::LAST;
-}
 
 impl<'p, T, P, F, const N: usize> IterateTree<'p, T, P> for BelowOwn<Empty, F, N> {
     const COUNT: usize = 0;
@@ -387,6 +323,17 @@ where
             <BelowOwn<R, F, N> as IterateTree<'p, T, P>>::nth(provider, index - left)
         }
     }
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        provider: &'p P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        <Node<BelowOwn<L, F, N>, BelowOwn<R, F, N>> as IterateTree<'p, T, P>>::fold(
+            provider, range, init, f,
+        )
+    }
 }
 
 impl<'p, T, P, M, F, const K: usize, const N: usize> IterateTree<'p, T, P>
@@ -399,6 +346,15 @@ where
     #[inline]
     fn nth(provider: &'p P, index: usize) -> Option<T> {
         <ModuleLeaf<M, K> as IterateTree<'p, T, P>>::nth(provider, index)
+    }
+    #[inline(always)]
+    fn fold<B, const REV: bool>(
+        provider: &'p P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        <ModuleLeaf<M, K> as IterateTree<'p, T, P>>::fold(provider, range, init, f)
     }
 }
 
