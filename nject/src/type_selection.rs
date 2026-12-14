@@ -57,6 +57,13 @@ pub trait ExportTree<T, C> {
     /// or zero: the last one that a request as written can get from a temporary provider, which
     /// only lends the others for its borrow (see `crate::resolve::Request::FIXED`).
     const FIXED_LAST: usize = Self::LAST;
+    /// `LAST`, among the sources given while a struct is being created, by its temporary provider
+    /// and `init!`: not a module's `#[lazy]` export (see `crate::lazy`).
+    const EAGER_LAST: usize = Self::LAST;
+    /// `BORROW`, for `EAGER_LAST`.
+    const EAGER_BORROW: bool = Self::BORROW;
+    /// `FIXED_LAST`, among the sources of `EAGER_LAST`.
+    const EAGER_FIXED_LAST: usize = Self::FIXED_LAST;
 }
 
 /// Whether a type written as a function of the provider borrow `F` (see `OfBorrow`) names the
@@ -88,6 +95,21 @@ impl<T, C, L: ExportTree<T, C>, R: ExportTree<T, C>> ExportTree<T, C> for Node<L
     } else {
         L::FIXED_LAST
     };
+    const EAGER_LAST: usize = if R::EAGER_LAST != 0 {
+        R::EAGER_LAST
+    } else {
+        L::EAGER_LAST
+    };
+    const EAGER_BORROW: bool = if R::EAGER_LAST != 0 {
+        R::EAGER_BORROW
+    } else {
+        L::EAGER_BORROW
+    };
+    const EAGER_FIXED_LAST: usize = if R::EAGER_FIXED_LAST != 0 {
+        R::EAGER_FIXED_LAST
+    } else {
+        L::EAGER_FIXED_LAST
+    };
 }
 
 /// Exports of a module, on its struct then its fields. Only the index, not the type of the export,
@@ -102,6 +124,13 @@ pub trait ModuleExports<T, C> {
     /// one that the fields of a struct can get from its temporary provider (see
     /// `ExportTree::FIXED_LAST`).
     const FIXED_LAST: usize = Self::LAST;
+    /// `LAST`, among the exports given while a struct is being created (see
+    /// `ExportTree::EAGER_LAST`).
+    const EAGER_LAST: usize = Self::LAST;
+    /// `BORROW`, for `EAGER_LAST`.
+    const EAGER_BORROW: bool = Self::BORROW;
+    /// `FIXED_LAST`, among the exports of `EAGER_LAST`.
+    const EAGER_FIXED_LAST: usize = Self::FIXED_LAST;
 }
 
 impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ModuleLeaf<M, N>

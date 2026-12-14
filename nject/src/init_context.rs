@@ -7,10 +7,8 @@ use crate::Provider;
 use crate::resolve::{
     Dep, InModule, KeyOf, ListedBefore, NoBound, Number, Own, Request, Resolve, resolve,
 };
-use crate::short::{ModuleProvideShort, ProvideAtBorrow};
-use crate::type_selection::{
-    At, Bool, ExportTree, ModuleExports, ModuleProvide, Node, OfBorrow, ProvideAt, same,
-};
+use crate::short::{ModuleProvideEager, ModuleProvideEagerShort, ProvideAtBorrow};
+use crate::type_selection::{At, Bool, ExportTree, ModuleExports, Node, OfBorrow, ProvideAt, same};
 use core::marker::{PhantomData, gca};
 
 /// Intermediate provider of `init!`, creating each listed module, then the value, from the exports
@@ -86,7 +84,7 @@ pub struct ModulesBefore<C, X>(PhantomData<fn() -> (C, X)>);
 impl<'prov, T, M: ModuleExports<T, &'prov ()>, X> ExportTree<T, ModulesBefore<&'prov (), X>>
     for &M
 {
-    const LAST: usize = if same::<M, X>() { 0 } else { M::LAST };
+    const LAST: usize = if same::<M, X>() { 0 } else { M::EAGER_LAST };
 }
 
 impl<'prov, T, L, R, X> ExportTree<T, ModulesBefore<&'prov (), X>> for (L, R)
@@ -128,8 +126,9 @@ where
 
 const RIGHT<T, C: PickRight<T, L, R>, L, R>: bool = C::RIGHT;
 
+// A module's `#[lazy]` exports are given once the provider created is complete (see `crate::lazy`).
 impl<'prov, T, M: ModuleExports<T, &'prov ()>> ExportTree<T, &'prov ()> for &M {
-    const LAST: usize = M::LAST;
+    const LAST: usize = M::EAGER_LAST;
 }
 
 impl<T, M> ExportTree<T, ByModule> for &M {
@@ -151,10 +150,10 @@ pub trait Lookup<T, C> {
     fn get(&self) -> &Self::Module;
     fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        Self::Module: ModuleProvide<'p, V, P>;
+        Self::Module: ModuleProvideEager<'p, V, P>;
     fn module_provide_short<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        Self::Module: ModuleProvideShort<'p, V, P>;
+        Self::Module: ModuleProvideEagerShort<'p, V, P>;
 }
 
 impl<T, C, M> Lookup<T, C> for &M {
@@ -166,16 +165,16 @@ impl<T, C, M> Lookup<T, C> for &M {
     #[inline]
     fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        M: ModuleProvide<'p, V, P>,
+        M: ModuleProvideEager<'p, V, P>,
     {
-        M::module_provide(self, provider)
+        M::module_provide_eager(self, provider)
     }
     #[inline]
     fn module_provide_short<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        M: ModuleProvideShort<'p, V, P>,
+        M: ModuleProvideEagerShort<'p, V, P>,
     {
-        M::module_provide_short(self, provider)
+        M::module_provide_eager_short(self, provider)
     }
 }
 
@@ -184,10 +183,10 @@ pub trait Branch<T, C, L, R> {
     fn get(pair: &(L, R)) -> &Self::Module;
     fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvide<'p, V, P>;
+        Self::Module: ModuleProvideEager<'p, V, P>;
     fn module_provide_short<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvideShort<'p, V, P>;
+        Self::Module: ModuleProvideEagerShort<'p, V, P>;
 }
 
 impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
@@ -199,14 +198,14 @@ impl<T, C, L, R: Lookup<T, C>> Branch<T, C, L, R> for Bool<true> {
     #[inline]
     fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvide<'p, V, P>,
+        Self::Module: ModuleProvideEager<'p, V, P>,
     {
         pair.1.module_provide(provider)
     }
     #[inline]
     fn module_provide_short<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvideShort<'p, V, P>,
+        Self::Module: ModuleProvideEagerShort<'p, V, P>,
     {
         pair.1.module_provide_short(provider)
     }
@@ -221,14 +220,14 @@ impl<T, C, L: Lookup<T, C>, R> Branch<T, C, L, R> for Bool<false> {
     #[inline]
     fn module_provide<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvide<'p, V, P>,
+        Self::Module: ModuleProvideEager<'p, V, P>,
     {
         pair.0.module_provide(provider)
     }
     #[inline]
     fn module_provide_short<'p, V, P>(pair: &'p (L, R), provider: &'p P) -> V
     where
-        Self::Module: ModuleProvideShort<'p, V, P>,
+        Self::Module: ModuleProvideEagerShort<'p, V, P>,
     {
         pair.0.module_provide_short(provider)
     }
@@ -248,14 +247,14 @@ where
     #[inline]
     fn module_provide<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        Self::Module: ModuleProvide<'p, V, P>,
+        Self::Module: ModuleProvideEager<'p, V, P>,
     {
         <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::module_provide(self, provider)
     }
     #[inline]
     fn module_provide_short<'p, V, P>(&'p self, provider: &'p P) -> V
     where
-        Self::Module: ModuleProvideShort<'p, V, P>,
+        Self::Module: ModuleProvideEagerShort<'p, V, P>,
     {
         <Bool<{ gca!(RIGHT::<T, C, L, R>) }> as Branch<T, C, L, R>>::module_provide_short(
             self, provider,
@@ -417,7 +416,7 @@ where
 
 impl<'p, T, S: Lookup<T, &'p ()>> ProvideAt<'p, T, At<2>> for WithModules<S>
 where
-    S::Module: ModuleProvide<'p, T, Self>,
+    S::Module: ModuleProvideEager<'p, T, Self>,
 {
     #[inline]
     fn provide_at(&'p self) -> T {
@@ -427,7 +426,7 @@ where
 
 impl<'p, T, S: Lookup<T, &'p ()>> ProvideAtBorrow<'p, T, At<2>> for WithModules<S>
 where
-    S::Module: ModuleProvideShort<'p, T, Self>,
+    S::Module: ModuleProvideEagerShort<'p, T, Self>,
 {
     #[inline]
     fn provide_at_borrow(&'p self) -> T {
@@ -438,7 +437,7 @@ where
 impl<'p, T, S, X> crate::resolve::ProvideListedBefore<'p, T, X> for WithModules<S>
 where
     S: Lookup<T, ModulesBefore<&'p (), X>>,
-    S::Module: ModuleProvide<'p, T, Self>,
+    S::Module: ModuleProvideEager<'p, T, Self>,
 {
     #[inline]
     fn provide_listed_before(&'p self) -> T {
@@ -449,7 +448,7 @@ where
 impl<'p, T, S, X> crate::resolve::ProvideListedBeforeBorrow<'p, T, X> for WithModules<S>
 where
     S: Lookup<T, ModulesBefore<&'p (), X>>,
-    S::Module: ModuleProvideShort<'p, T, Self>,
+    S::Module: ModuleProvideEagerShort<'p, T, Self>,
 {
     #[inline]
     fn provide_listed_before_borrow(&'p self) -> T {

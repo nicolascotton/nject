@@ -1,0 +1,5 @@
+error: an `#[arg]` scope field is given to the scope method: it can't be `#[lazy]`
+ --> tests/ui/lazy_combined_with_arg.rs:7:9
+  |
+7 | #[scope(#[arg] #[lazy(|| Db)] Lazy<Db>)]
+  |         ^^^^^^

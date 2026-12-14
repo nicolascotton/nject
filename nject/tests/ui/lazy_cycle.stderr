@@ -1,0 +1,12 @@
+error[E0275]: overflow evaluating the requirement `Provider: nject::Provider<'_, &Pool>`
+  --> tests/ui/lazy_cycle.rs:17:22
+   |
+17 |     let _ = provider.provide::<&Pool>();
+   |                      ^^^^^^^
+   |
+note: required by a bound in `Provider::provide`
+  --> tests/ui/lazy_cycle.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Provider::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

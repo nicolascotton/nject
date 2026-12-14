@@ -122,6 +122,69 @@ where
     }
 }
 
+const MODULE_EAGER_LAST<T, C, M: ModuleExports<T, C>>: usize = M::EAGER_LAST;
+const MODULE_EAGER_BORROW<T, C, M: ModuleExports<T, C>>: bool = M::EAGER_BORROW;
+
+/// The keys of the last export of `T` of a module given while a struct is being created (see
+/// `ModuleExports::EAGER_LAST`), for `RefShort`.
+#[doc(hidden)]
+pub trait ModuleKeyEager<T, C> {
+    /// `(At<N>, Bool<long>)`: for the borrow if it's a long reference.
+    type Short;
+    /// `(At<N>, Bool<false>)`: as the module exports it.
+    type Written;
+}
+
+impl<T, C, M: ModuleExports<T, C>> ModuleKeyEager<T, C> for M {
+    type Short = (
+        At<{ gca!(MODULE_EAGER_LAST::<T, C, M>) }>,
+        Bool<{ gca!(MODULE_EAGER_BORROW::<T, C, M>) }>,
+    );
+    type Written = (At<{ gca!(MODULE_EAGER_LAST::<T, C, M>) }>, Bool<false>);
+}
+
+/// `ModuleProvide`, among the exports given while a struct is being created (see
+/// `ModuleExports::EAGER_LAST`): to a temporary provider and `init!`.
+#[doc(hidden)]
+pub trait ModuleProvideEager<'prov, T, P> {
+    /// Constructs the selected module export.
+    fn module_provide_eager(&'prov self, provider: &'prov P) -> T;
+}
+
+impl<'prov, M, P, T> ModuleProvideEager<'prov, T, P> for M
+where
+    M: ModuleKeyEager<T, &'prov ()>
+        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P>,
+{
+    #[inline]
+    fn module_provide_eager(&'prov self, provider: &'prov P) -> T {
+        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Written, T, P>>::ref_short(
+            self, provider,
+        )
+    }
+}
+
+/// `ModuleProvideShort`, among the exports given while a struct is being created (see
+/// `ModuleProvideEager`).
+#[doc(hidden)]
+pub trait ModuleProvideEagerShort<'prov, T, P> {
+    /// Constructs the selected module export.
+    fn module_provide_eager_short(&'prov self, provider: &'prov P) -> T;
+}
+
+impl<'prov, M, P, T> ModuleProvideEagerShort<'prov, T, P> for M
+where
+    M: ModuleKeyEager<T, &'prov ()>
+        + RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P>,
+{
+    #[inline]
+    fn module_provide_eager_short(&'prov self, provider: &'prov P) -> T {
+        <M as RefShort<'prov, <M as ModuleKeyEager<T, &'prov ()>>::Short, T, P>>::ref_short(
+            self, provider,
+        )
+    }
+}
+
 /// The export of `ModuleKeyShort`: `RefInjectable`, or `RefInjectableBorrow` for a long reference.
 #[doc(hidden)]
 pub trait RefShort<'prov, Key, T, P> {
@@ -147,16 +210,21 @@ impl<'prov, M: RefInjectableBorrow<'prov, At<N>, T, P>, T, P, const N: usize>
 }
 
 /// An imported module in the tree of a temporary provider's own imports: selected as a
-/// `ModuleLeaf`, with its long exports for the borrow.
+/// `ModuleLeaf`, with its long exports for the borrow, among the exports given while its struct is
+/// being created (see `ModuleExports::EAGER_LAST`).
 pub struct ShortModuleLeaf<M, const N: usize>(PhantomData<fn() -> M>);
 
 impl<'prov, T, M: AsModule, const N: usize> ExportTree<T, &'prov ()> for ShortModuleLeaf<M, N>
 where
     M::Module: ModuleExports<T, &'prov ()>,
 {
-    const LAST: usize = if M::Module::LAST != 0 { N } else { 0 };
+    const LAST: usize = if M::Module::EAGER_LAST != 0 { N } else { 0 };
     const BORROW: bool = true;
-    const FIXED_LAST: usize = if M::Module::FIXED_LAST != 0 { N } else { 0 };
+    const FIXED_LAST: usize = if M::Module::EAGER_FIXED_LAST != 0 {
+        N
+    } else {
+        0
+    };
 }
 
 const impl<'prov, T, M: AsModule, const N: usize> LastBelow<T, &'prov ()> for ShortModuleLeaf<M, N>
@@ -164,11 +232,15 @@ where
     M::Module: ModuleExports<T, &'prov ()>,
 {
     fn last_below(bound: usize) -> Last {
-        match N < bound && M::Module::LAST != 0 {
+        match N < bound && M::Module::EAGER_LAST != 0 {
             true => Last {
                 number: N,
                 borrow: true,
-                fixed: if M::Module::FIXED_LAST != 0 { N } else { 0 },
+                fixed: if M::Module::EAGER_FIXED_LAST != 0 {
+                    N
+                } else {
+                    0
+                },
             },
             false => Last::NONE,
         }

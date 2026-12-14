@@ -306,9 +306,10 @@ pub(crate) fn gen_partial(
         let as_module = as_module(module);
         // To the dependencies, for the borrow of the temporary provider: the modules' long exports
         // too (see `nject::__private::LongLeaf`). To a request as written, as the module exports
-        // them (see `nject::__private::Written`).
-        let provide = quote! { ::nject::__private::ModuleProvideShort<'prov, #requested, Self> };
-        let provide_long = quote! { ::nject::__private::ModuleProvide<'prov, #requested, Self> };
+        // them (see `nject::__private::Written`). Not their `#[lazy]` exports: the module is a
+        // local, about to be moved (see `nject::__private::ModuleProvideEager`).
+        let provide = quote! { ::nject::__private::ModuleProvideEagerShort<'prov, #requested, Self> };
+        let provide_long = quote! { ::nject::__private::ModuleProvideEager<'prov, #requested, Self> };
         quote! {
             #[doc(hidden)]
             impl<'prov, #params, #requested> ::nject::__private::ProvideAtBorrow<'prov, #requested, ::nject::__private::At<#number>> for #self_ty
@@ -319,7 +320,7 @@ pub(crate) fn gen_partial(
             {
                 #[inline]
                 fn provide_at_borrow(&'prov self) -> #requested {
-                    <#as_module::Module as #provide>::module_provide_short(#as_module::as_module(self.slots.#slot.unwrap()), self)
+                    <#as_module::Module as #provide>::module_provide_eager_short(#as_module::as_module(self.slots.#slot.unwrap()), self)
                 }
             }
 
@@ -332,7 +333,7 @@ pub(crate) fn gen_partial(
             {
                 #[inline]
                 fn provide_at(&'prov self) -> #requested {
-                    <#as_module::Module as #provide_long>::module_provide(#as_module::as_module(self.slots.#slot.unwrap()), self)
+                    <#as_module::Module as #provide_long>::module_provide_eager(#as_module::as_module(self.slots.#slot.unwrap()), self)
                 }
             }
         }

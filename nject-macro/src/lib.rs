@@ -5,6 +5,7 @@ mod core;
 mod init;
 mod inject;
 mod injectable;
+mod lazy;
 mod module;
 mod partial;
 mod provider;
@@ -82,7 +83,7 @@ pub fn injectable_helper_attr(item: TokenStream) -> TokenStream {
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ModuleHelperAttr, attributes(export, __nject_exports))]
+#[proc_macro_derive(ModuleHelperAttr, attributes(export, lazy, __nject_exports))]
 pub fn module_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
         item,
@@ -96,7 +97,7 @@ pub fn module_helper_attr(item: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro_derive(
     ProviderHelperAttr,
-    attributes(import, provide, scope, __nject_sources)
+    attributes(import, provide, lazy, scope, __nject_sources)
 )]
 pub fn provider_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
@@ -109,7 +110,7 @@ pub fn provider_helper_attr(item: TokenStream) -> TokenStream {
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ScopeHelperAttr, attributes(arg))]
+#[proc_macro_derive(ScopeHelperAttr, attributes(arg, lazy))]
 pub fn scope_helper_attr(_item: TokenStream) -> TokenStream {
     TokenStream::new()
 }

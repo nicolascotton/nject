@@ -1,0 +1,5 @@
+error: a `#[lazy]` field gives `&T` already: it can't have `#[export]`
+ --> tests/ui/lazy_combined_with_export.rs:8:5
+  |
+8 |     #[export]
+  |     ^^^^^^^^^

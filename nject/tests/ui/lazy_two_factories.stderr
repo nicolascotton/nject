@@ -1,0 +1,5 @@
+error: a field can have only one `#[lazy]`: it caches one value
+ --> tests/ui/lazy_two_factories.rs:8:5
+  |
+8 |     #[lazy(|| Db)]
+  |     ^^^^^^^^^^^^^^

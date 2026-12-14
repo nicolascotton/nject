@@ -3,6 +3,7 @@
 
 use crate::Provider;
 pub use crate::init_context::WithModules;
+pub use crate::lazy::{ImportsModule, ImportsModuleKey, LazyLeaf, OwnerOf, OwnerView, ScopeOwner};
 pub use crate::partial::{
     Before, Fields, InScope, Index, Precedes, SelectBefore, SelectFieldsBounded, Values, value_id,
 };
@@ -14,8 +15,8 @@ pub use crate::resolve::{
     Written, resolve, with_input, with_written,
 };
 pub use crate::short::{
-    LongLeaf, ModuleKeyShort, ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort,
-    ShortModuleLeaf,
+    LongLeaf, ModuleKeyEager, ModuleKeyShort, ModuleProvideEager, ModuleProvideEagerShort,
+    ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort, ShortModuleLeaf,
 };
 pub use crate::type_selection::{
     At, Bool, DistinctImports, Empty, ExportTree, Exported, HasExport, ImportAt, ImportedOnce,

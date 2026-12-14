@@ -1,0 +1,5 @@
+error: a `#[lazy]` field gives `&T` already: it can't have `#[provide]`
+ --> tests/ui/lazy_combined_with_provide.rs:7:5
+  |
+7 |     #[provide]
+  |     ^^^^^^^^^^
