@@ -1,6 +1,241 @@
 use nject::{init, injectable, module, provider};
 
 #[test]
+fn a_zero_input_constructor_can_still_be_overridden_by_a_borrowing_export() {
+    #[module]
+    #[injectable]
+    #[export(Name<'prov>, Name(&self.0))]
+    #[export(Generic<&'prov str>, Generic(&self.0))]
+    struct Config(#[inject(String::from("configured"))] String);
+    #[module]
+    #[injectable]
+    #[export(&str, self.0)]
+    struct Name<'a>(#[inject("default")] &'a str);
+    init! { let name: &str = Config, Name<'_>; }
+    assert_eq!(name, "configured");
+    #[module]
+    #[injectable]
+    struct Generic<T: Default>(
+        #[export]
+        #[inject(Default::default())]
+        T,
+    );
+    type Alias<'a> = Generic<&'a str>;
+    init! { let hidden: &&str = Config, Alias; }
+    assert_eq!(*hidden, "configured");
+}
+
+#[test]
+fn reuse_preserves_the_destination_provider_and_import_order() {
+    #[injectable]
+    #[module]
+    #[export(u32, 11)]
+    struct First;
+    #[injectable]
+    #[module]
+    #[export(u32, 22)]
+    struct Second;
+    #[injectable]
+    #[module]
+    struct Cache(u32);
+    #[injectable]
+    #[provider]
+    #[provide(u32, 42)]
+    struct App(#[import] Cache);
+    #[injectable]
+    #[provider]
+    struct Ordered(#[import] First, #[import] Cache, #[import] Second);
+    #[injectable]
+    #[provider]
+    struct FromList(#[import] Cache);
+    let app: App = init!(First, Cache);
+    let ordered: Ordered = init!(First, Second, Cache);
+    let from_list: FromList = init!(First, Cache, Second);
+    assert_eq!(app.0.0, 42);
+    assert_eq!(ordered.1.0, 11);
+    assert_eq!(from_list.0.0, 22);
+}
+
+#[test]
+fn listed_modules_drop_in_reverse_order_including_during_unwinding() {
+    use std::cell::RefCell;
+    thread_local!(static LOG: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) });
+    #[injectable]
+    #[module]
+    struct Guard<const N: u8>;
+    impl<const N: u8> Drop for Guard<N> {
+        fn drop(&mut self) {
+            LOG.with_borrow_mut(|log| log.push(N));
+        }
+    }
+    #[injectable]
+    struct Done;
+    fn fail() -> Failed {
+        panic!("construction failed")
+    }
+    #[nject::inject(fail())]
+    struct Failed;
+    let _: Done = init!(Guard<1>, Guard<2>, Guard<3>);
+    assert_eq!(LOG.take(), [3, 2, 1]);
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _: Failed = init!(Guard<1>, Guard<2>, Guard<3>);
+        })
+        .is_err()
+    );
+    assert_eq!(LOG.take(), [3, 2, 1]);
+}
+
+#[test]
+fn concrete_generic_import_is_reused_alongside_a_lazy_field() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    #[injectable]
+    #[module]
+    struct Module<T>(
+        #[inject(CALLS.fetch_add(1, Ordering::SeqCst))] usize,
+        #[inject(core::marker::PhantomData)] core::marker::PhantomData<T>,
+    );
+    #[injectable]
+    #[provider]
+    struct App(#[import] Module<String>, #[lazy(|| 7)] nject::Lazy<u8>);
+    let app: App = init!(Module<String>);
+    assert_eq!(app.0.0, 0);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert!(!app.1.is_initialized());
+}
+
+#[test]
+fn reusing_listed_imports_preserves_explicit_overrides_and_lazy_fields() {
+    #[injectable]
+    #[module]
+    struct Settings(#[inject(1)] u16);
+    #[injectable]
+    #[module]
+    #[export(Settings, Settings(42))]
+    struct Override;
+    #[injectable]
+    #[provider]
+    struct App(#[import] Settings, #[lazy(|| 9)] nject::Lazy<u8>);
+    let app: App = init!(Settings, Override);
+    assert_eq!(app.0.0, 42);
+    assert!(!app.1.is_initialized());
+
+    #[injectable]
+    #[provider]
+    #[provide(Settings, Settings(7))]
+    struct Local(#[import] Settings);
+    let local: Local = init!(Settings);
+    assert_eq!(local.0.0, 7);
+}
+
+#[test]
+fn a_partial_match_leaves_all_listed_exports_available_for_construction() {
+    #[injectable]
+    #[module]
+    struct Config(#[inject(9)] u32);
+    #[injectable]
+    #[module]
+    struct Other(#[inject(|config: &Config| config.0)] u32);
+    #[injectable]
+    #[provider]
+    struct App(#[import] Config, #[import] Other, #[import] Config);
+    let app: App = init!(Config);
+    assert_eq!(app.1.0, 9);
+}
+
+#[test]
+fn a_lifetime_hidden_by_an_alias_still_keeps_the_earlier_module_alive() {
+    #[injectable]
+    #[module]
+    struct Config(
+        #[inject(String::from("host"))]
+        #[export]
+        String,
+    );
+    #[injectable]
+    #[module]
+    #[export(&str, self.0.as_str())]
+    struct Client<'a>(&'a String);
+    type Alias<'a> = Client<'a>;
+    init! { let host: &str = Config, Alias; }
+    assert_eq!(host, "host");
+    #[injectable]
+    struct Length(#[inject(|name: &str| name.len())] usize);
+    let len: Length = init!(Config, Alias);
+    assert_eq!(len.0, 4);
+    let len: Length = init!(Config, Client<'_>);
+    assert_eq!(len.0, 4);
+}
+
+#[test]
+fn collection_inputs_in_init_see_the_eager_exports_of_each_occurrence() {
+    #[injectable]
+    #[module]
+    #[export(&u32, &1)]
+    struct Module(#[lazy(|| panic!("not ready"))] nject::Lazy<u32>);
+    #[injectable]
+    struct Values(#[inject(|all: All<&u32>| all.copied().collect())] Vec<u32>);
+    let empty: Values = init!();
+    assert!(empty.0.is_empty());
+    let result: Values = init!(Module, Module);
+    assert_eq!(result.0, [1, 1]);
+    init! {let borrowed: Values = Module,Module;}
+    assert_eq!(borrowed.0, [1, 1]);
+}
+
+#[test]
+fn listed_owned_imports_are_moved_once_including_repeated_instances() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    #[injectable]
+    #[module]
+    struct Module(
+        #[inject(CALLS.fetch_add(1,Ordering::SeqCst))]
+        #[export]
+        usize,
+    );
+    type Alias = Module;
+    #[injectable]
+    #[provider]
+    struct App(#[import] Module, #[import] Alias);
+    let app: App = init!(Module, Alias);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+    assert_eq!(app.iter::<&usize>().copied().collect::<Vec<_>>(), [0, 1]);
+    init! { let other: App = Module, Alias; }
+    assert_eq!(other.iter::<&usize>().copied().collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 4);
+    #[injectable]
+    #[module]
+    struct Extra;
+    let with_extras: App = init!(Extra, Extra, Extra, Module, Extra, Alias);
+    assert_eq!(
+        with_extras.iter::<&usize>().copied().collect::<Vec<_>>(),
+        [4, 5]
+    );
+    let incomplete: App = init!(Extra, Extra, Extra, Module);
+    assert_eq!(
+        incomplete.iter::<&usize>().copied().collect::<Vec<_>>(),
+        [7, 8]
+    );
+}
+
+#[test]
+fn repeated_listed_modules_apply_decorators_by_position() {
+    #[injectable]
+    #[module]
+    #[export(u32, 10)]
+    struct Base;
+    #[injectable]
+    #[module]
+    #[export(u32, |n:Previous<u32>| n+1)]
+    struct Increment;
+    type Alias = Increment;
+    let n: u32 = init!(Base, Increment, Alias, Increment);
+    assert_eq!(n, 13);
+}
+
+#[test]
 fn init_steps_give_the_export_of_the_last_listed_module() {
     #[injectable]
     #[module]

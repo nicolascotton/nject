@@ -60,8 +60,52 @@ pub(super) fn view_self(
     tokens: proc_macro2::TokenStream,
     view: &Ident,
 ) -> (proc_macro2::TokenStream, bool) {
+    let mut calls = Calls::default();
+    let body = rewrite(tokens, view, &mut calls);
+    (body, calls.opaque || !calls.requests.is_empty())
+}
+
+/// Direct, explicitly typed calls can be expressed as trait bounds on the factory. This
+/// lets rustc follow them across declaration order and check cycles only when requested.
+#[derive(Default)]
+pub(super) struct Calls {
+    pub requests: Vec<(bool, proc_macro2::TokenStream)>,
+    pub opaque: bool,
+}
+
+// Names local to a factory, macro-expanded types and conditionally compiled requests
+// must stay in the body: a generated where clause would change their scope or cfg.
+pub(super) fn local_items(tokens: proc_macro2::TokenStream, placeholders: bool) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(i) => {
+            (placeholders && i == "_")
+                || i == "type"
+                || i == "use"
+                || i == "struct"
+                || i == "enum"
+                || i == "mod"
+                || i == "const"
+                || i == "trait"
+                || i == "macro_rules"
+                || i == "macro"
+        }
+        TokenTree::Punct(p) => placeholders && p.as_char() == '!',
+        TokenTree::Group(g) => {
+            (g.delimiter() == Delimiter::Bracket
+                && matches!(g.stream().into_iter().next(), Some(TokenTree::Ident(i)) if i == "cfg" || i == "cfg_attr"))
+                || local_items(g.stream(), placeholders)
+        }
+        _ => false,
+    })
+}
+
+pub(super) fn rewrite(
+    tokens: proc_macro2::TokenStream,
+    view: &Ident,
+    calls: &mut Calls,
+) -> proc_macro2::TokenStream {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
-    let (mut output, mut replaced) = (proc_macro2::TokenStream::new(), false);
+    let mut output = proc_macro2::TokenStream::new();
     let mut index = 0;
     while index < tokens.len() {
         let token = &tokens[index];
@@ -73,31 +117,30 @@ pub(super) fn view_self(
                 continue;
             }
             TokenTree::Ident(i) if i == "self" => {
-                if let Some((call, len)) = view_method_call(&tokens[index + 1..], view) {
+                if let Some((call, len)) = view_method_call(&tokens[index + 1..], view, calls) {
                     output.extend(call);
-                    (index, replaced) = (index + 1 + len, true);
+                    index += 1 + len;
                     continue;
                 }
                 if !is_field_access(&tokens[index + 1..]) && !is_path(&tokens[index + 1..]) {
                     // With the span of `self`: errors then point at the expression using it.
                     output.extend([TokenTree::Ident(Ident::new(&view.to_string(), i.span()))]);
-                    replaced = true;
+                    calls.opaque = true;
                 } else {
                     output.extend([token.clone()]);
                 }
             }
             TokenTree::Group(g) => {
-                let (stream, inner) = view_self(g.stream(), view);
+                let stream = rewrite(g.stream(), view, calls);
                 let mut group = Group::new(g.delimiter(), stream);
                 group.set_span(g.span());
                 output.extend([TokenTree::Group(group)]);
-                replaced |= inner;
             }
             _ => output.extend([token.clone()]),
         }
         index += 1;
     }
-    (output, replaced)
+    output
 }
 
 /// The call of a method of the view on `self` (`self.provide::<T>()`, `self.iter::<T>()`, see
@@ -106,7 +149,11 @@ pub(super) fn view_self(
 /// tokens it replaces. On the view, which derefs to the provider, a request failing to compile
 /// would get rustc's suggestion to call the provider's own method instead, which compiles, skips
 /// the checks of the view, and can call the body back at runtime.
-fn view_method_call(next: &[TokenTree], view: &Ident) -> Option<(proc_macro2::TokenStream, usize)> {
+fn view_method_call(
+    next: &[TokenTree],
+    view: &Ident,
+    calls: &mut Calls,
+) -> Option<(proc_macro2::TokenStream, usize)> {
     let method = match next {
         [TokenTree::Punct(dot), TokenTree::Ident(method), ..]
             if dot.as_char() == '.' && (method == "provide" || method == "iter") =>
@@ -155,6 +202,19 @@ fn view_method_call(next: &[TokenTree], view: &Ident) -> Option<(proc_macro2::To
         .iter()
         .cloned()
         .collect::<proc_macro2::TokenStream>();
+    let explicit = syn::parse2::<syn::AngleBracketedGenericArguments>(turbofish.clone()).ok();
+    if let Some(args) = explicit
+        && let Some(syn::GenericArgument::Type(ty)) = args.args.first()
+        && !local_items(ty.to_token_stream(), true)
+    {
+        let f = crate::core::borrow_fn(ty.to_token_stream());
+        calls.requests.push((
+            method == "iter",
+            crate::factory::item(&f, &quote::quote!('prov)),
+        ));
+    } else {
+        calls.opaque = true;
+    }
     // With the span of the method: errors then point at the request.
     let span = method.span();
     let view = Ident::new(&view.to_string(), span);

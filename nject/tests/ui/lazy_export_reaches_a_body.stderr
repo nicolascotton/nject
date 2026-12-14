@@ -1,42 +1,12 @@
-error[E0277]: a `#[provide]` or `#[lazy]` body using `self` can only reach earlier bodies using `self`
-  --> tests/ui/lazy_export_reaches_a_body.rs:16:31
+error[E0275]: overflow evaluating the requirement `Provider: nject::Provider<'_, Config>`
+  --> tests/ui/lazy_export_reaches_a_body.rs:24:22
    |
-16 | #[provide(Config, Config(self.provide::<&Db>().0 + 1))]
-   |                               ^^^^^^^ this request reaches the same body or a later one using `self`
+24 |     let _ = provider.provide::<Config>();
+   |                      ^^^^^^^
    |
-   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
-   = note: this also applies through factory inputs, including lazy values: break the cycle or write the requested body before the one making the request
-   = note: for the type it gives, a `#[provide]` gets the sources written before it
-help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
-  --> src/view.rs
-   |
-   | impl WrittenBefore for Bool<true> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required for `Provider` to implement `nject::__private::ProvideVia<'_, Config, nject::__private::At<2>, nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>>`
+note: required by a bound in `Provider::provide`
   --> tests/ui/lazy_export_reaches_a_body.rs:15:1
    |
 15 | #[provider]
-   | ^^^^^^^^^^^
-16 | #[provide(Config, Config(self.provide::<&Db>().0 + 1))]
-   |           ------ unsatisfied trait bound
-   = note: required for `nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>` to implement `nject::__private::ProvideAt<'_, Config, nject::__private::At<2>>`
-   = note: required for `Config` to implement `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'b> fn(&'b ()) -> nject::__private::Nothing, 2>, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> Config>, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db, nject::__private::Number<1>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-note: required for `DbModule` to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
-  --> tests/ui/lazy_export_reaches_a_body.rs:7:1
-   |
- 7 | #[module]
-   | ^^^^^^^^^ type parameter would need to implement `nject::__private::RefInjectable<'_, nject::__private::At<1>, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
-   = note: required for `DbModule` to implement `nject::__private::ModuleProvide<'_, &Db, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Number<1>>`
-   = note: 3 redundant requirements hidden
-   = note: required for `&Db` to implement `nject::__private::Resolve<'_, nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>, nject::__private::Dep<&Db>, (nject::__private::Bool<true>, nject::__private::At<1>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-   = note: required for `nject::__private::View<Provider, for<'nject_prov> fn(&'nject_prov ()) -> Config, 2>` to implement `nject::Provider<'_, &Db>`
-note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
-  --> src/view.rs
-   |
-   | impl<'p, V> Requests<'p, V> {
-...
-   |     pub fn provide<T>(self) -> T
-   |     where
-   |         V: Provider<'p, T>,
-   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
-   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   | ^^^^^^^^^^^ required by this bound in `Provider::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

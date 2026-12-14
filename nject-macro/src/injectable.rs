@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, Factory, FieldFactoryExpr, RequestBounds, TypedFactory, borrow_fn, error,
-    field_request, fresh_ident, inject_impl, input_request, names_lifetime, rename_lifetime,
-    request_value, uses_params, with_lint_attrs, written_request,
+    field_request, fresh_ident, inject_with_assembly, input_request, names_lifetime,
+    rename_lifetime, request_value, uses_params, with_lint_attrs, written_request,
 };
 use crate::partial::{PartialInput, SourceField, gen_partial, struct_value_uses_self};
 use proc_macro2::{Span, TokenStream};
@@ -91,15 +91,22 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let provider_ty = provider_param.to_token_stream();
     let (prov, provider) = (quote! { 'prov }, quote! { provider });
     let mut bounds = RequestBounds::new(&names);
+    let mut field_keys = vec![None; fields.len()];
     for (i, (field, attr)) in fields.iter().zip(&attributes).enumerate() {
-        if let Some(factory) = attr {
-            for f in factory.inputs.iter().filter_map(crate::factory::all) {
-                bounds.iterate(&provider_ty, &f, &prov);
-            }
-        }
+        let collections = attr
+            .iter()
+            .flat_map(|a| &a.inputs)
+            .filter_map(crate::factory::all);
         match (&partial, layered[i]) {
             (Some(partial), true) => {
                 let partial_ty = partial.ty(&borrow.to_token_stream(), &prov, &provider_ty, i);
+                for f in collections {
+                    if crate::factory::borrows_outer(&f, &generic_params) {
+                        bounds.iterate(&provider_ty, &f, &prov);
+                    } else {
+                        bounds.iterate_higher_ranked(&partial_ty, &f, &borrow);
+                    }
+                }
                 // The field itself doesn't name the borrow of the temporary provider: it is given
                 // as written, and so are its factory inputs not naming it (see
                 // `nject::__private::Written`).
@@ -113,10 +120,13 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         .collect(),
                 };
                 for request in &requests {
-                    bounds.add_higher_ranked(&partial_ty, request, &borrow);
+                    field_keys[i] = Some(bounds.add_higher_ranked(&partial_ty, request, &borrow));
                 }
             }
             _ => {
+                for f in collections {
+                    bounds.iterate(&provider_ty, &f, &prov);
+                }
                 let requests = match attr {
                     None => vec![field_request(field.ty.to_token_stream())],
                     Some(attr) => attr
@@ -127,7 +137,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         .collect(),
                 };
                 for request in &requests {
-                    bounds.add(&provider_ty, request, &prov);
+                    field_keys[i] = Some(bounds.add(&provider_ty, request, &prov));
                 }
             }
         }
@@ -197,17 +207,61 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         }
     };
     let partial_output = partial.as_ref().map(|p| &p.output);
-    let inject_impl = inject_impl(
+    // Preflight every import before taking any. In particular, keep an explicit factory
+    // selected by either the outer provider or the struct's own temporary provider.
+    let is_import = |i: usize| {
+        attributes[i].is_none()
+            && crate::nested::is_import(fields[i])
+            && !matches!(fields[i].ty, syn::Type::Reference(_))
+    };
+    let can_assemble = (0..fields.len()).any(is_import)
+        && (0..fields.len()).all(|i| is_import(i) || crate::lazy::is_lazy(fields[i]));
+    let mut take_bounds = TokenStream::new();
+    let assembly = can_assemble.then(|| {
+        let (types, keys_of_imports): (Vec<_>, Vec<_>) = (0..fields.len())
+            .filter(|&i| is_import(i))
+            .map(|i| (&fields[i].ty, field_keys[i].as_ref().expect("an import has a request key")))
+            .unzip();
+        take_bounds = quote! {
+            #(#provider_ty: ::nject::__private::Take<#types>, #keys_of_imports: ::nject::__private::OuterKey,)*
+        };
+        let values = fields.iter().enumerate().map(|(i, field)| {
+            if !is_import(i) {
+                return value(i, false);
+            }
+            let ty = &field.ty;
+            quote!(<#provider_ty as ::nject::__private::Take<#ty>>::take(provider)?)
+        });
+        let value = construct(ident, &keys, false, values);
+        quote! {
+            #[inline(always)]
+            fn assemble(provider: &mut #provider_ty) -> ::core::option::Option<Self> {
+                if !const { ::nject::__private::can_assemble([
+                    #(::nject::__private::import::<#types, #provider_ty, #keys_of_imports>(),)*
+                ]) } {
+                    return ::core::option::Option::None;
+                }
+                ::core::option::Option::Some(#value)
+            }
+        }
+    });
+    let inject_impl = inject_with_assembly(
         &names,
         quote! { 'prov, #(#generic_params,)* #key_params #provider_param },
         &provider_ty,
         &quote! { #ident<#(#generic_keys),*> },
-        quote! { #prov_lifetimes #bounds #where_predicates },
+        quote! { #prov_lifetimes #bounds #take_bounds #where_predicates },
         creation_output,
+        quote!(#assembly),
     );
+    // A named constructor lifetime is tied to the creating provider even when
+    // all of the expressions happen to return static data.
+    let standalone = (lifetime_keys.is_empty() && attributes.iter().all(|attr| attr.as_ref().is_some_and(|f| f.inputs.is_empty()))).then(|| quote! {
+        impl<#(#generic_params),*> ::nject::__private::Standalone for #ident<#(#generic_keys),*> where #where_predicates {}
+    });
     let impl_output = quote! {
         #partial_output
-
+        #standalone
         #inject_impl
     };
     Ok(with_lint_attrs(input, impl_output))
@@ -304,12 +358,11 @@ pub(crate) fn factory_body(
         .fold(quote! { #body }, |rest, input| {
             let PatType { attrs, pat, ty, .. } = input;
             if let Some(f) = crate::factory::all(input) {
-                let (provider, ty) = if temporary {
-                    (quote!(::nject::__private::Partial::outer(provider)), quote!(<#provider_ty as ::nject::__private::Partial<'_>>::Outer))
+                let values = if temporary && crate::factory::borrows_outer(&f, params) {
+                    crate::factory::iter(&f, &quote!(::nject::__private::Partial::outer(provider)), &quote!(<#provider_ty as ::nject::__private::Partial<'_>>::Outer))
                 } else {
-                    (quote!(provider), provider_ty.clone())
+                    crate::factory::iter(&f, &quote!(provider), provider_ty)
                 };
-                let values = crate::factory::iter(&f, &provider, &ty);
                 return quote!({ #(#attrs)* let #pat = #values; #rest });
             }
             // The inputs of a field created by a temporary provider are requested as written.

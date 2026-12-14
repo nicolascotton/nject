@@ -1,20 +1,28 @@
-//! The items that the generated code names, or that compile errors show (ex: `Bool`, `Exported`).
+//! The items that the generated code names, or that compile errors show.
 //! They are not part of the public API: they can change in any release.
 
 use crate::Provider;
-pub use crate::init_context::WithModules;
+pub use crate::init_context::{
+    Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,
+    import,
+};
 pub use crate::lazy::{LazyLeaf, OwnerOf, OwnerView};
 pub use crate::lookup::{Record, Records, Table};
-pub use crate::nested::{Local, ReExport};
+pub use crate::nested::{
+    Active, ChooseTree, Context, EagerChild, EagerVia, Local, LocalValues, Mounted, Phase, ReExport,
+};
 pub use crate::partial::{
     Before, Fields, InScope, Index, Precedes, SelectBefore, SelectFieldsBounded, Values, value_id,
 };
 pub use crate::resolve::{
     Action, Bound, Dep, ExportBefore, ExportInput, ExportKey, FieldKeyFrom, FieldSources, Forward,
-    InModule, InView, Inject, Input, KeyFrom, KeyOf, ListedBefore, Merge, NoBound, NoRequest,
-    Nothing, Number, OuterKey, Own, Partial, Previous, ProvideListedBefore,
-    ProvideListedBeforeBorrow, Request, Resolve, SelectBounded, Selection, Sources, ViewBound,
+    InView, Inject, Input, KeyFrom, KeyOf, Merge, NoBound, NoRequest, Nothing, Number, OuterKey,
+    Own, Partial, Previous, Request, Resolve, SelectBounded, Selection, Sources, ViewBound,
     Written, resolve, with_input, with_written,
+};
+pub use crate::sequence::{
+    Collection, EagerImport, Earlier, EarlierExports, EarlierImports, ExportPrefix, FieldValue,
+    Preceding, Prefix, PriorImport, Sequence, StageValues, Staged,
 };
 pub use crate::short::{
     LongLeaf, ModuleKeyEager, ModuleKeyShort, ModuleProvideEager, ModuleProvideEagerShort,
@@ -22,13 +30,13 @@ pub use crate::short::{
 };
 pub use crate::traversal::Traversal;
 pub use crate::type_selection::{
-    At, Bool, Empty, ExportTree, Exported, HasExport, ImportAt, IterateExports, IterateModule,
-    IterateSources, IterateTree, Last, LastBelow, Leaf, LeafIs, ModuleExports, ModuleKey,
-    ModuleLeaf, ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
+    At, Bool, Empty, ExportTree, ImportAt, IterateExports, IterateModule, IterateSources,
+    IterateTree, Last, LastBelow, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
+    ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
 };
 pub use crate::view::{
     BelowOwn, ImportVia, IterateVia, IteratedBelow, ProvideVia, ProvideViaBorrow, Reach, Requests,
-    View, ViewIter, WrittenBefore,
+    View, WrittenBefore,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{
@@ -100,10 +108,10 @@ pub trait AsModule<P = ()> {
 /// module type so aliases and generic imports have the same rules as explicit references.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "module `{Self}` has a `#[lazy]` factory with provider inputs and must be imported by value",
-    note = "a borrowed module can be shared by providers with different inputs; move the module into the provider or use a factory without inputs"
+    message = "module `{Self}` has a `#[lazy]` factory with provider inputs and needs a single owner",
+    note = "import the module by value under one provider; borrowed modules and dual-role provider/modules can share only caches without provider inputs"
 )]
-pub trait BorrowableModule {}
+pub trait BorrowableModule<C = ()> {}
 
 impl<P, M: AsModule<P>> AsModule<P> for &M
 where

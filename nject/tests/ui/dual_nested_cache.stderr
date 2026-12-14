@@ -1,0 +1,65 @@
+error[E0277]: module `Child` has a `#[lazy]` factory with provider inputs and needs a single owner
+  --> tests/ui/dual_nested_cache.rs:16:8
+   |
+16 | struct Root(#[import] Parent);
+   |        ^^^^ unsatisfied trait bound
+   |
+help: the trait `nject::__private::BorrowableModule` is not implemented for `Child`
+  --> tests/ui/dual_nested_cache.rs:4:1
+   |
+ 4 | struct Child(#[lazy(|n: u32| n.to_string())] Lazy<String>);
+   | ^^^^^^^^^^^^
+   = note: import the module by value under one provider; borrowed modules and dual-role provider/modules can share only caches without provider inputs
+help: the following other types implement trait `nject::__private::BorrowableModule<C>`
+  --> tests/ui/dual_nested_cache.rs:6:1
+   |
+ 6 | #[module]
+   | ^^^^^^^^^ `Middle`
+...
+10 | #[module]
+   | ^^^^^^^^^ `Parent`
+note: required for `Middle` to implement `nject::__private::BorrowableModule`
+  --> tests/ui/dual_nested_cache.rs:6:1
+   |
+ 6 | #[module]
+   | ^^^^^^^^^ type parameter would need to implement `nject::__private::BorrowableModule`
+   = note: 1 redundant requirement hidden
+   = note: required for `Parent` to implement `nject::__private::BorrowableModule`
+note: required for `Parent` to implement `nject::__private::AsModule`
+  --> tests/ui/dual_nested_cache.rs:10:1
+   |
+10 | #[module]
+   | ^^^^^^^^^ type parameter would need to implement `nject::__private::AsModule`
+note: required by a bound in `_::check`
+  --> tests/ui/dual_nested_cache.rs:14:1
+   |
+14 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `check`
+   = note: this error originates in the derive macro `::nject::__private::ModuleHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Root` cannot provide `&String`
+  --> tests/ui/dual_nested_cache.rs:21:27
+   |
+21 |     let _ = app.provide::<&String>();
+   |                           ^^^^^^^ `&String` is not provided by `Root`
+   |
+help: the trait `Provider<'_, &String>` is not implemented for `Root`
+  --> tests/ui/dual_nested_cache.rs:16:1
+   |
+16 | struct Root(#[import] Parent);
+   | ^^^^^^^^^^^
+   = note: `Root` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Provider<'_, Njecty>` is conditionally implemented for `Root`
+  --> tests/ui/dual_nested_cache.rs:14:1
+   |
+14 | #[provider]
+   | ^^^^^^^^^^^
+   | |
+   | unsatisfied requirement introduced here: `Root: nject::__private::KeyOf<nject::__private::Dep<_>, &()>`
+   | unsatisfied requirement introduced here: `<nject::__private::Dep<_> as nject::__private::Request<&()>>::Value: nject::__private::Resolve<'_, Root, nject::__private::Dep<_>, <Root as nject::__private::KeyOf<nject::__private::Dep<_>, &()>>::K>`
+note: required by a bound in `Root::provide`
+  --> tests/ui/dual_nested_cache.rs:14:1
+   |
+14 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Root::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

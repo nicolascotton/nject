@@ -1,4 +1,4 @@
-error[E0277]: module `Module` has a `#[lazy]` factory with provider inputs and must be imported by value
+error[E0277]: module `Module` has a `#[lazy]` factory with provider inputs and needs a single owner
  --> tests/ui/lazy_borrowed_module.rs:7:1
   |
 7 | #[provider]
@@ -9,7 +9,7 @@ help: the trait `nject::__private::BorrowableModule` is not implemented for `Mod
   |
 4 | struct Module(#[lazy(|id: &u32| id.to_string())] Lazy<String>);
   | ^^^^^^^^^^^^^
-  = note: a borrowed module can be shared by providers with different inputs; move the module into the provider or use a factory without inputs
+  = note: import the module by value under one provider; borrowed modules and dual-role provider/modules can share only caches without provider inputs
 note: required by a bound in `_::borrow`
  --> tests/ui/lazy_borrowed_module.rs:7:1
   |
@@ -17,7 +17,7 @@ note: required by a bound in `_::borrow`
   | ^^^^^^^^^^^ required by this bound in `borrow`
   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: module `Module` has a `#[lazy]` factory with provider inputs and must be imported by value
+error[E0277]: module `Module` has a `#[lazy]` factory with provider inputs and needs a single owner
   --> tests/ui/lazy_borrowed_module.rs:10:1
    |
 10 | #[provider]
@@ -28,7 +28,7 @@ help: the trait `nject::__private::BorrowableModule` is not implemented for `Mod
    |
  4 | struct Module(#[lazy(|id: &u32| id.to_string())] Lazy<String>);
    | ^^^^^^^^^^^^^
-   = note: a borrowed module can be shared by providers with different inputs; move the module into the provider or use a factory without inputs
+   = note: import the module by value under one provider; borrowed modules and dual-role provider/modules can share only caches without provider inputs
 note: required by a bound in `_::borrow`
   --> tests/ui/lazy_borrowed_module.rs:10:1
    |

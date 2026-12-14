@@ -1,0 +1,26 @@
+error[E0277]: `Root<Parent<Child>>` cannot provide `&String`
+  --> tests/ui/dual_generic_cache.rs:18:17
+   |
+18 |     let _ = app.provide::<&String>();
+   |                 ^^^^^^^ `&String` is not provided by `Root<Parent<Child>>`
+   |
+help: the trait `Provider<'_, &String>` is not implemented for `Root<Parent<Child>>`
+  --> tests/ui/dual_generic_cache.rs:13:1
+   |
+13 | struct Root<M>(#[import] M);
+   | ^^^^^^^^^^^^^^
+   = note: `Root<Parent<Child>>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Provider<'_, Njecty>` is conditionally implemented for `Root<M>`
+  --> tests/ui/dual_generic_cache.rs:11:1
+   |
+11 | #[provider]
+   | ^^^^^^^^^^^
+   | |
+   | unsatisfied requirement introduced here: `Root<_>: nject::__private::KeyOf<nject::__private::Dep<_>, &()>`
+   | unsatisfied requirement introduced here: `<nject::__private::Dep<_> as nject::__private::Request<&()>>::Value: nject::__private::Resolve<'_, Root<_>, nject::__private::Dep<_>, <Root<_> as nject::__private::KeyOf<nject::__private::Dep<_>, &()>>::K>`
+note: required by a bound in `Root::<M>::provide`
+  --> tests/ui/dual_generic_cache.rs:11:1
+   |
+11 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Root::<M>::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -14,7 +14,7 @@ def fixture(count, case):
         body = f"""
     let p = App(Values(black_box(std::array::from_fn(|i| i as u64))));
     let loops = 1_000_000 / {count};
-    for mode in ["sum", "reverse", "partial", "nth"] {{
+    for mode in ["sum", "reverse", "partial", "loop", "nth"] {{
         let mut times = [0.; 7];
         for sample in &mut times {{
             let start = std::time::Instant::now();
@@ -24,6 +24,7 @@ def fixture(count, case):
                     "sum" => it.sum::<u64>(),
                     "reverse" => it.rev().sum(),
                     "partial" => {{ it.next(); it.next_back(); it.sum() }},
+                    "loop" => {{ let mut sum = 0; for value in it {{ sum += value; }} sum }},
                     _ => it.nth(black_box({count}/2)).unwrap(),
                 }});
             }}

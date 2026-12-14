@@ -73,8 +73,8 @@ pub(crate) fn ensure_on_fields(attrs: &[Attribute]) -> syn::Result<()> {
     }
 }
 
-/// The `#[lazy]` fields of a provider, a module or a scope, indexed by field position. The
-/// second derive on a dual-role struct sees the first one's bundle, even when it was empty.
+/// The `#[lazy]` fields of a provider, a module or a scope, indexed by field position.
+/// Each derive on a dual-role struct sees the other role's bundle, even when empty.
 pub(crate) fn lazy_fields(
     fields: &[&Field],
     attrs: &[Attribute],
@@ -124,7 +124,7 @@ pub(crate) fn lazy_fields(
             };
             return Err(syn::Error::new(other.span(), reason));
         }
-        let factory = match &attr.meta {
+        let mut factory = match &attr.meta {
             syn::Meta::Path(_) => {
                 syn::parse_quote!(|__nject_lazy_value: #inner| __nject_lazy_value)
             }
@@ -137,6 +137,19 @@ pub(crate) fn lazy_fields(
         };
         // Errors about the value point at the field's type.
         let reference = syn::parse_quote_spanned!(field.ty.span()=> &#inner);
+        if matches!(attr.meta, syn::Meta::Path(_)) {
+            // A bare lazy field asks for T verbatim. A delimiter-free group keeps a
+            // user type named All from being parsed as explicit factory syntax.
+            if crate::factory::marker(inner, "All").is_some() {
+                *factory.inputs[0].ty = Type::Group(syn::TypeGroup {
+                    attrs: Vec::new(),
+                    group_token: Default::default(),
+                    elem: Box::new(inner.clone()),
+                });
+            }
+        } else {
+            factory.resolve_previous(&reference);
+        }
         lazy_fields.push(Some(LazyField {
             index,
             ty: elide_to_prov(&reference),

@@ -1,0 +1,29 @@
+error[E0277]: `Parent` cannot provide `_`
+  --> tests/ui/private_parent.rs:12:36
+   |
+12 |     let _: u32 = Provider::provide(&parent);
+   |                  ----------------- ^^^^^^^ `_` is not provided by `Parent`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+help: the trait `Provider<'_, _>` is not implemented for `Parent`
+  --> tests/ui/private_parent.rs:8:1
+   |
+ 8 | struct Parent(#[import] Child);
+   | ^^^^^^^^^^^^^
+   = note: `Parent` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+
+error[E0277]: `Parent` cannot iterate over `_`
+  --> tests/ui/private_parent.rs:13:38
+   |
+13 |     let _: Vec<u32> = Iterable::iter(&parent).collect();
+   |                       -------------- ^^^^^^^ `_` is not given by a `#[provide]` of `Parent` or exported by the modules it imports, or one of its sources misses a dependency
+   |                       |
+   |                       required by a bound introduced by this call
+   |
+help: the trait `Iterable<'_, _>` is not implemented for `Parent`
+  --> tests/ui/private_parent.rs:8:1
+   |
+ 8 | struct Parent(#[import] Child);
+   | ^^^^^^^^^^^^^
+   = note: iteration covers the types given by the `#[provide]` attributes of `Parent` and exported (`#[export]`) by the modules it imports, created with their dependencies

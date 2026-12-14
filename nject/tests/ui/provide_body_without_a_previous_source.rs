@@ -7,4 +7,7 @@ use nject::provider;
 #[provide(u64, self.iter::<u64>().count() as u64 + u64::from(self.provide::<u8>()))]
 struct Provider;
 
-fn main() {}
+fn main() {
+    let _ = Provider.provide::<u32>();
+    let _ = Provider.provide::<u64>();
+}

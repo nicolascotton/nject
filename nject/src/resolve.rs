@@ -13,7 +13,7 @@
 //! sources don't use, which generic code couldn't evaluate.
 
 use crate::__private::RefInjectable;
-use crate::partial::HAS_LIFETIMES;
+use crate::partial::{Inspect, Type};
 use crate::short::ProvideAtBorrow;
 use crate::type_selection::{
     At, Bool, ExportTree, LastBelow, OfBorrow, ProvideAt, names_borrow, same,
@@ -37,7 +37,7 @@ pub struct Written<F>(PhantomData<fn() -> F>);
 pub struct Forward<R>(PhantomData<fn() -> R>);
 
 /// A factory input `R` of a source giving the type `F` (a function of the borrow, see `OfBorrow`),
-/// at the position `P` among the sources of the provider (`Number`, or `InModule` for `init!`):
+/// at the position `P` among the sources of the provider (`Number`):
 /// asking for the type it gives, it gets the previous source of that type, the last one
 /// before that position (see `Bound`). A decorator then wraps the source it replaces, rather than
 /// itself.
@@ -45,9 +45,6 @@ pub struct Previous<R, F, P>(PhantomData<fn() -> R>, PhantomData<fn() -> (F, P)>
 
 /// The position of a `#[provide]`, or of a temporary provider's value: its number (see `At`).
 pub struct Number<const N: usize>;
-
-/// The position of a module listed in `init!`, whose list has no numbered import slots.
-pub struct InModule<M>(PhantomData<fn() -> M>);
 
 /// The bound of a request without a position: it gets the last source of its type.
 pub struct NoBound;
@@ -75,9 +72,6 @@ pub trait Request<C> {
     const FIXED: bool;
     /// Gets a long reference for the borrow (see `crate::short`): the type names the borrow.
     const BORROW: bool;
-    /// The type has lifetimes (see `crate::partial::HAS_LIFETIMES`): a temporary provider leaves
-    /// such a value to the provider creating its struct, for a request as written.
-    const LIFETIMES: bool;
 }
 
 impl<T, C> Request<C> for Dep<T> {
@@ -85,7 +79,6 @@ impl<T, C> Request<C> for Dep<T> {
     type Bound = NoBound;
     const FIXED: bool = false;
     const BORROW: bool = false;
-    const LIFETIMES: bool = HAS_LIFETIMES::<T>;
 }
 
 impl<F: OfBorrow<C>, C> Request<C> for Input<F> {
@@ -95,7 +88,6 @@ impl<F: OfBorrow<C>, C> Request<C> for Input<F> {
     // A reference for the borrow can't outlive it: a long reference is given for the borrow, which
     // a bound for every borrow (`for<'p>`) accepts.
     const BORROW: bool = names_borrow::<F, C>();
-    const LIFETIMES: bool = HAS_LIFETIMES::<F::Value>;
 }
 
 impl<F: OfBorrow<C>, C> Request<C> for Written<F> {
@@ -103,7 +95,6 @@ impl<F: OfBorrow<C>, C> Request<C> for Written<F> {
     type Bound = NoBound;
     const FIXED: bool = !names_borrow::<F, C>();
     const BORROW: bool = names_borrow::<F, C>();
-    const LIFETIMES: bool = HAS_LIFETIMES::<F::Value>;
 }
 
 // The position of a `Previous` request is among the sources of the temporary provider: the
@@ -113,7 +104,6 @@ impl<R: Request<C>, C> Request<C> for Forward<R> {
     type Bound = NoBound;
     const FIXED: bool = false;
     const BORROW: bool = true;
-    const LIFETIMES: bool = R::LIFETIMES;
 }
 
 impl<R: Request<C>, F, P, C> Request<C> for Previous<R, F, P> {
@@ -121,7 +111,6 @@ impl<R: Request<C>, F, P, C> Request<C> for Previous<R, F, P> {
     type Bound = Own<F, P>;
     const FIXED: bool = R::FIXED;
     const BORROW: bool = R::BORROW;
-    const LIFETIMES: bool = R::LIFETIMES;
 }
 
 impl<R: Request<C>, F, C, const N: usize> Request<C> for InView<R, F, N> {
@@ -129,7 +118,6 @@ impl<R: Request<C>, F, C, const N: usize> Request<C> for InView<R, F, N> {
     type Bound = ViewBound<R::Bound, F, N>;
     const FIXED: bool = R::FIXED;
     const BORROW: bool = R::BORROW;
-    const LIFETIMES: bool = R::LIFETIMES;
 }
 
 /// The bound of the sources of a request (see `Request::Bound`) of type `V`, at the borrow of `C`,
@@ -315,7 +303,6 @@ impl<C> Request<C> for NoRequest {
     type Bound = NoBound;
     const FIXED: bool = false;
     const BORROW: bool = false;
-    const LIFETIMES: bool = false;
 }
 
 impl<'p, P, N, B> Resolve<'p, P, NoRequest, (Bool<false>, N, B, At<0>)> for Nothing {
@@ -375,6 +362,13 @@ pub trait KeyOf<R, C> {
 pub trait Resolve<'p, P, R, K>: Sized {
     /// Gives the value.
     fn resolve(provider: &'p P) -> Self;
+
+    /// Only the last step of `init!` has exclusive access. Try to assemble an owned
+    /// result before borrowing the list; ordinary resolution never transfers ownership.
+    #[inline(always)]
+    fn assemble(_: &mut P) -> Option<Self> {
+        None
+    }
 }
 
 /// The key of a request to a provider without a source for it (see `KeyOf`): the injectable
@@ -398,42 +392,6 @@ where
     #[inline(always)]
     fn resolve(provider: &'p P) -> T {
         provider.provide_at_borrow()
-    }
-}
-
-/// The key element of the export of a module listed in `init!` before the module `X` (see
-/// `crate::init_context::ModulesBefore`): the listed modules aren't numbered.
-pub struct ListedBefore<X>(PhantomData<fn() -> X>);
-
-/// The last export of `T` of the modules listed in `init!` before the module `X`.
-#[doc(hidden)]
-pub trait ProvideListedBefore<'p, T, X> {
-    fn provide_listed_before(&'p self) -> T;
-}
-
-/// `ProvideListedBefore`, with a long reference for the borrow (see `crate::short`).
-#[doc(hidden)]
-pub trait ProvideListedBeforeBorrow<'p, T, X> {
-    fn provide_listed_before_borrow(&'p self) -> T;
-}
-
-impl<'p, T, P, R, X, A> Resolve<'p, P, R, (Bool<true>, ListedBefore<X>, Bool<false>, A)> for T
-where
-    P: ProvideListedBefore<'p, T, X>,
-{
-    #[inline(always)]
-    fn resolve(provider: &'p P) -> T {
-        provider.provide_listed_before()
-    }
-}
-
-impl<'p, T, P, R, X, A> Resolve<'p, P, R, (Bool<true>, ListedBefore<X>, Bool<true>, A)> for T
-where
-    P: ProvideListedBeforeBorrow<'p, T, X>,
-{
-    #[inline(always)]
-    fn resolve(provider: &'p P) -> T {
-        provider.provide_listed_before_borrow()
     }
 }
 
@@ -495,7 +453,7 @@ const FIELD_FOUND<R, C, K, S: FieldSources<R, C, K>>: bool = S::SELECTION.number
 const FIELD_NUMBER<R, C, K, S: FieldSources<R, C, K>>: usize = S::SELECTION.number;
 const FIELD_BORROWED<R, C, K, S: FieldSources<R, C, K>>: bool = S::SELECTION.borrow;
 const FIXED_OF<R: Request<C>, C>: bool = R::FIXED;
-const OUTER_INJECTS<R: Request<C>, C>: bool = R::FIXED && R::LIFETIMES;
+const OUTER_INJECTS<R: Request<C>, C>: bool = R::FIXED && Type::<R::Value>::FOUND where Type<R::Value>: Inspect;
 
 /// The key of the selection of a temporary provider among its own sources, with what it does
 /// without one (see `Merge`): `(Bool<found>, At<N>, Bool<borrow>, Bool<fixed>,
@@ -505,7 +463,10 @@ pub trait FieldKeyFrom<R, C, K> {
     type K;
 }
 
-impl<R: Request<C>, C, K, S: FieldSources<R, C, K>> FieldKeyFrom<R, C, K> for S {
+impl<R: Request<C>, C, K, S: FieldSources<R, C, K>> FieldKeyFrom<R, C, K> for S
+where
+    Type<R::Value>: Inspect,
+{
     type K = (
         Bool<{ gca!(FIELD_FOUND::<R, C, K, S>) }>,
         At<{ gca!(FIELD_NUMBER::<R, C, K, S>) }>,
@@ -519,7 +480,7 @@ impl<R: Request<C>, C, K, S: FieldSources<R, C, K>> FieldKeyFrom<R, C, K> for S 
 /// of the provider creating its struct. `action` is `1` to forward the request to that provider for
 /// the borrow of the temporary provider (`Forward`), `2` to ask it as written at its own borrow
 /// (for a request not naming the borrow, see `Request::FIXED`), `3` to inject the value with it (a
-/// type with lifetimes, see `Request::LIFETIMES`), and `0` to inject the value with the temporary
+/// type with lifetimes, see `crate::partial::Inspect`), and `0` to inject the value with the temporary
 /// provider, so that its dependencies get the sources of the fields created before.
 #[doc(hidden)]
 pub trait Merge<O> {
@@ -547,6 +508,8 @@ where
 #[doc(hidden)]
 pub trait OuterKey {
     type Gives;
+    /// A direct or forwarded source takes precedence over a listed module in `init!`.
+    const GIVES: bool = same::<Self::Gives, Bool<true>>();
 }
 
 impl<N, B, A> OuterKey for (Bool<true>, N, B, A) {

@@ -1,27 +1,5 @@
 use nject::{injectable, provider};
 
-// Each body reaches the other: one of them reaches a body written after it.
-#[provider]
-#[provide(u64, self.provide::<String>().len() as u64)]
-#[provide(String, self.provide::<u64>().to_string())]
-struct Direct;
-
-#[injectable]
-struct Len(#[inject(|s: String| s.len())] usize);
-
-// Through the factory input of an injectable.
-#[provider]
-#[provide(u64, self.provide::<Len>().0 as u64)]
-#[provide(String, self.provide::<u64>().to_string())]
-struct ThroughInjectable;
-
-// Through iteration, even without a cycle: the body of `String` could reach the body of `u64`.
-#[provider]
-#[provide(u64, self.iter::<String>().count() as u64)]
-#[provide(String, self.provide::<u8>().to_string())]
-#[provide(u8, 1)]
-struct ThroughIteration;
-
 pub struct Config(u32);
 
 #[injectable]
@@ -52,4 +30,6 @@ impl<'a> ThroughBorrow<'a> {
     }
 }
 
-fn main() {}
+fn main() {
+    let _ = ThroughBorrow(&Config(1)).provide::<u32>();
+}

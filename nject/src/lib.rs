@@ -24,6 +24,7 @@ mod lookup;
 mod nested;
 mod partial;
 mod resolve;
+mod sequence;
 mod short;
 mod traversal;
 mod type_selection;
@@ -153,9 +154,8 @@ where
 /// assert_eq!(sum(&provider), 6);
 /// assert_eq!(sum_in_thread(&provider), 6);
 /// ```
-// A provider without sources has no impl. With sources, a missing source is reported by
-// `Exported`, but rustc can report a missing dependency of an export with this message: when the
-// export is one of several sources, it stops at the provider's `ProvideAt` for the dependency.
+/// With no matching sources the iterator is empty. A matching factory with a missing
+/// dependency still fails to compile.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
     label = "`{T}` is not given by a `#[provide]` of `{Self}` or exported by the modules it imports, or one of its sources misses a dependency",

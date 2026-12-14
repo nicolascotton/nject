@@ -1,37 +1,12 @@
-error[E0277]: a `#[provide]` or `#[lazy]` body using `self` can only reach earlier bodies using `self`
-  --> tests/ui/lazy_self_cycle.rs:9:23
+error[E0275]: overflow evaluating the requirement `Root: Provider<'_, &Db>`
+  --> tests/ui/lazy_self_cycle.rs:17:18
    |
- 9 |     #[lazy(|| Db(self.provide::<&Repo>().0))]
-   |                       ^^^^^^^ this request reaches the same body or a later one using `self`
+17 |     let _ = root.provide::<&Db>();
+   |                  ^^^^^^^
    |
-   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
-   = note: this also applies through factory inputs, including lazy values: break the cycle or write the requested body before the one making the request
-   = note: for the type it gives, a `#[provide]` gets the sources written before it
-help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
-  --> src/view.rs
-   |
-   | impl WrittenBefore for Bool<true> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required for `Root` to implement `nject::__private::ProvideVia<'_, &Db, nject::__private::At<1>, nject::__private::View<Root, for<'b> fn(&'b ()) -> nject::__private::Nothing, 1>>`
+note: required by a bound in `Root::provide`
   --> tests/ui/lazy_self_cycle.rs:7:1
    |
  7 | #[provider]
-   | ^^^^^^^^^^^
-...
-10 |     db: Lazy<Db>,
-   |         -------- unsatisfied trait bound
-   = note: required for `nject::__private::View<Root, for<'b> fn(&'b ()) -> nject::__private::Nothing, 1>` to implement `nject::__private::ProvideAt<'_, &Db, nject::__private::At<1>>`
-   = note: required for `&Db` to implement `nject::__private::Resolve<'_, nject::__private::View<Root, for<'b> fn(&'b ()) -> nject::__private::Nothing, 1>, nject::__private::Previous<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db>, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Repo, nject::__private::Number<2>>, (nject::__private::Bool<true>, nject::__private::At<1>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-   = note: 3 redundant requirements hidden
-   = note: required for `&Repo` to implement `nject::__private::Resolve<'_, nject::__private::View<Root, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db, 1>, nject::__private::Dep<&Repo>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-   = note: required for `nject::__private::View<Root, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Db, 1>` to implement `Provider<'_, &Repo>`
-note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
-  --> src/view.rs
-   |
-   | impl<'p, V> Requests<'p, V> {
-...
-   |     pub fn provide<T>(self) -> T
-   |     where
-   |         V: Provider<'p, T>,
-   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
+   | ^^^^^^^^^^^ required by this bound in `Root::provide`
    = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

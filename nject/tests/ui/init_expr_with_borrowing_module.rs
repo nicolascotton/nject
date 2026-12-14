@@ -20,5 +20,6 @@ struct PortModule<'a>(&'a Config);
 struct Provider<'a>(#[import] PortModule<'a>);
 
 fn main() {
-    let _provider: Provider = init!(ConfigModule, PortModule<'a>);
+    let provider: Provider = init!(ConfigModule, PortModule<'_>);
+    let _ = provider.provide::<u16>();
 }

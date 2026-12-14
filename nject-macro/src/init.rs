@@ -10,7 +10,7 @@ use syn::{
 };
 
 /// Two forms:
-/// - Expression: `init!(M1, M2, M3)` or `init!()` -> block expression (owned modules only)
+/// - Expression: `init!(M1, M2, M3)` or `init!()` -> block expression (no escaping borrows)
 /// - Block:
 ///   ```ignore
 ///   init! {
@@ -94,7 +94,7 @@ impl Parse for LetDecl {
     }
 }
 
-/// Turn the block form's free lifetime names into inference placeholders at the caller. Keep
+/// Turn free lifetime names into inference placeholders at the caller. Keep
 /// `'static` and `for<...>` binders intact. Return the original free names for diagnostics.
 fn module_type(ty: &Type) -> (Type, Vec<Lifetime>) {
     let mut collector = LifetimeCollector {
@@ -176,31 +176,59 @@ impl VisitMut for LifetimeCollector {
 
 /// Generates the let-bindings of the intermediate providers, each creating the next module from
 /// the exports of the modules before it. The last one holds all the modules, to create the value.
-/// Returns them with a reference to the last provider.
+/// Returns the bindings and the expression that finishes construction.
 fn gen_chain(
     modules: &[Type],
     name_prefix: &str,
-    block: bool,
 ) -> syn::Result<(Vec<TokenStream2>, TokenStream2)> {
     let mut let_bindings = Vec::new();
     let mut last_ref = quote! { &::nject::__private::WithModules::EMPTY };
     let mut previous_fields = Vec::new();
-
-    for (i, written) in modules.iter().enumerate() {
-        let (ty, lifetimes) = module_type(written);
-        validate_module_lifetimes(written, &lifetimes, block, i > 0)?;
-        let module = format_ident!("__nject_{}_m{}", name_prefix, i, span = Span::mixed_site());
-        let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i, span = Span::mixed_site());
-        previous_fields.push(quote!(::nject::__private::AsModule::<()>::as_module(&#module)));
-        let tree = pair_tree(&previous_fields);
-        let_bindings.push(quote! {
-            let #module: #ty = ::nject::__private::InitProvider::init(#last_ref);
-            let #var_ident = ::nject::__private::WithModules::new(#tree);
-        });
-        last_ref = quote! { &#var_ident };
+    let mut final_fields = Vec::new();
+    let types = modules.iter().map(module_type).collect::<Vec<_>>();
+    // Write the list type once. Every binding uses the same ownership decision.
+    let marker = format_ident!("__nject_{}_list", name_prefix, span = Span::mixed_site());
+    if !types.is_empty() {
+        let list = crate::module::export_tree(
+            &types.iter().map(|(ty, _)| quote!(#ty)).collect::<Vec<_>>(),
+        );
+        let_bindings.push(quote!(let #marker = ::core::marker::PhantomData::<#list>;));
     }
 
-    Ok((let_bindings, last_ref))
+    for (i, (ty, lifetimes)) in types.iter().enumerate() {
+        validate_module_lifetimes(&modules[i], lifetimes, i > 0)?;
+        let module = format_ident!("__nject_{}_m{}", name_prefix, i, span = Span::mixed_site());
+        let var_ident = format_ident!("__nject_{}_s{}", name_prefix, i, span = Span::mixed_site());
+        let number = i + 1;
+        final_fields.push(quote!(#module.finish_binding()));
+        let_bindings.push(quote! {
+            let #module = ::nject::__private::Binding::<#ty, _, #number>::new(
+                ::nject::__private::InitProvider::init(#last_ref), #marker
+            );
+        });
+        if number < modules.len() {
+            previous_fields.push(quote!(::nject::__private::Listed::<_, #number>(::nject::__private::AsModule::<()>::as_module(&#module.0))));
+            let tree = pair_tree(&previous_fields);
+            let_bindings
+                .push(quote!(let #var_ident = ::nject::__private::WithModules::new(#tree);));
+            last_ref = quote! { &#var_ident };
+        }
+    }
+
+    if !modules.is_empty() {
+        let owned = format_ident!("__nject_{}_owned", name_prefix, span = Span::mixed_site());
+        let tree = pair_tree(&final_fields);
+        let_bindings.push(quote! {let mut #owned = {
+            use ::nject::__private::FinishBinding as _;
+            ::nject::__private::WithModules::new(#tree)
+        };});
+        Ok((let_bindings, quote!(#owned.finish())))
+    } else {
+        Ok((
+            let_bindings,
+            quote!(::nject::__private::InitProvider::init(#last_ref)),
+        ))
+    }
 }
 
 /// Bottom-up balanced pair tree of the modules, in the shape of `nject::__private::WithModules`.
@@ -213,7 +241,7 @@ fn pair_tree(fields: &[TokenStream2]) -> TokenStream2 {
         nodes = nodes
             .chunks(2)
             .map(|chunk| match chunk {
-                [a, b] => quote!((#a, #b)),
+                [a, b] => quote!(::nject::__private::Pair::new(#a, #b)),
                 [last] => last.clone(),
                 _ => unreachable!(),
             })
@@ -245,7 +273,6 @@ pub(crate) fn handle_init(item: TokenStream) -> syn::Result<TokenStream> {
 fn validate_module_lifetimes(
     module: &Type,
     lifetimes: &[Lifetime],
-    block: bool,
     has_previous: bool,
 ) -> syn::Result<()> {
     for lifetime in lifetimes {
@@ -253,12 +280,6 @@ fn validate_module_lifetimes(
             return Err(syn::Error::new_spanned(
                 module,
                 "`init!` cannot create a module with a `'static` lifetime: it borrows the exports of the modules listed before it, which `init!` keeps in local variables. Use a named or elided lifetime with the block form: `init! { let provider: Provider<'_> = FirstModule, SecondModule<'_>; }`",
-            ));
-        }
-        if !block && lifetime.ident != "static" {
-            return Err(syn::Error::new_spanned(
-                module,
-                "a module with lifetimes keeps references to the exports of the modules listed before it, which `init!(...)` drops when it returns: use the block form, which keeps them alive: `init! { let provider: Provider = FirstModule, SecondModule<'_>; }`",
             ));
         }
     }
@@ -280,12 +301,12 @@ fn has_static_module_arg(module: &Type) -> bool {
 
 /// Expression form: `init!(M1, M2)` or `init!()` -> block expression
 fn handle_init_expr(modules: &[Type]) -> syn::Result<TokenStream> {
-    let (let_bindings, last_ref) = gen_chain(modules, "expr", false)?;
+    let (let_bindings, finish) = gen_chain(modules, "expr")?;
 
     let output = quote! {
         {
             #(#let_bindings)*
-            ::nject::__private::InitProvider::init(#last_ref)
+            #finish
         }
     };
 
@@ -309,10 +330,10 @@ fn handle_init_block(declarations: &[LetDecl]) -> syn::Result<TokenStream> {
         };
 
         let ident = &decl.ident;
-        let (let_bindings, last_ref) = gen_chain(&decl.modules, &ident.unraw().to_string(), true)?;
+        let (let_bindings, finish) = gen_chain(&decl.modules, &ident.unraw().to_string())?;
         all_tokens.push(quote! {
             #(#let_bindings)*
-            let #mutability #ident #ty_annotation = ::nject::__private::InitProvider::init(#last_ref);
+            let #mutability #ident #ty_annotation = #finish;
         });
     }
 
