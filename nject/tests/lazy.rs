@@ -1,5 +1,5 @@
 use nject::{Lazy, init, injectable, module, provider};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, PartialEq)]
 struct Db(i32);
@@ -234,12 +234,10 @@ fn lazy_scope_fields_should_be_created_on_the_first_provide_from_the_scope() {
 fn a_panicking_lazy_factory_should_leave_the_value_uncreated_for_the_next_provide() {
     // Given
     static CALLS: AtomicUsize = AtomicUsize::new(0);
-    static FAIL: AtomicBool = AtomicBool::new(true);
     #[provider]
     struct Provider {
         #[lazy(|| {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-            if FAIL.swap(false, Ordering::SeqCst) {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
                 panic!("factory failed");
             }
             Db(2)
@@ -248,76 +246,14 @@ fn a_panicking_lazy_factory_should_leave_the_value_uncreated_for_the_next_provid
     }
     let provider = Provider { db: Lazy::uninit() };
     // When
-    let failed = std::panic::catch_unwind(|| {
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = provider.provide::<&Db>();
-    });
+    }));
+    assert!(!provider.db.is_initialized());
     let db: &Db = provider.provide();
     // Then
     assert!(failed.is_err());
     assert_eq!(db, &Db(2));
-    assert_eq!(CALLS.load(Ordering::SeqCst), 2);
-}
-
-#[test]
-fn concurrent_first_provides_should_create_the_lazy_value_once() {
-    // Given
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    #[injectable]
-    #[provider]
-    struct Provider {
-        #[lazy(|| {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            Db(11)
-        })]
-        db: Lazy<Db>,
-    }
-    let provider: Provider = init!();
-    // When
-    let values = std::thread::scope(|scope| {
-        let threads = (0..8)
-            .map(|_| scope.spawn(|| provider.provide::<&Db>() as *const Db as usize))
-            .collect::<Vec<_>>();
-        threads
-            .into_iter()
-            .map(|thread| thread.join().unwrap())
-            .collect::<Vec<_>>()
-    });
-    // Then
-    assert!(values.iter().all(|value| *value == values[0]));
-    assert_eq!(provider.provide::<&Db>(), &Db(11));
-    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn concurrent_calls_should_retry_after_a_panicking_initializer() {
-    // Given
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    static FAIL: AtomicBool = AtomicBool::new(true);
-    let lazy: Lazy<i32> = Lazy::uninit();
-    // When
-    let results = std::thread::scope(|scope| {
-        let threads = (0..4)
-            .map(|_| {
-                scope.spawn(|| {
-                    *lazy.get_or_init(|| {
-                        CALLS.fetch_add(1, Ordering::SeqCst);
-                        if FAIL.swap(false, Ordering::SeqCst) {
-                            panic!("factory failed");
-                        }
-                        42
-                    })
-                })
-            })
-            .collect::<Vec<_>>();
-        threads
-            .into_iter()
-            .map(|thread| thread.join().ok())
-            .collect::<Vec<_>>()
-    });
-    // Then
-    assert_eq!(results.iter().filter(|r| r.is_none()).count(), 1);
-    assert_eq!(results.iter().filter(|r| **r == Some(42)).count(), 3);
     assert_eq!(CALLS.load(Ordering::SeqCst), 2);
 }
 
@@ -696,4 +632,125 @@ fn lazy_factories_should_request_with_self_what_bodies_using_self_give() {
     let db: &Db = provider.provide();
     // Then
     assert_eq!(db, &Db(2));
+}
+
+#[test]
+fn scopes_should_forward_generic_borrowed_and_self_typed_root_caches() {
+    struct Handler<'a>(&'a Config);
+    struct Service<P>(std::marker::PhantomData<P>);
+
+    #[provider]
+    #[scope(#[arg] u8)]
+    struct Root<'a, T: Default> {
+        config: &'a Config,
+        #[lazy(T::default())]
+        value: Lazy<T>,
+        #[lazy(Handler(self.config))]
+        handler: Lazy<Handler<'a>>,
+        #[lazy(Service(std::marker::PhantomData))]
+        service: Lazy<Service<Self>>,
+    }
+
+    let config = Config(1);
+    let root = Root::<usize> {
+        config: &config,
+        value: Lazy::uninit(),
+        handler: Lazy::uninit(),
+        service: Lazy::uninit(),
+    };
+    let scope = root.scope(0);
+    assert!(std::ptr::eq(
+        scope.provide::<&usize>(),
+        root.provide::<&usize>()
+    ));
+    assert!(std::ptr::eq(scope.provide::<&Handler>().0, &config));
+    let service: &Service<Root<usize>> = scope.iter().next().unwrap();
+    assert!(std::ptr::eq(
+        service,
+        root.provide::<&Service<Root<usize>>>()
+    ));
+}
+
+#[test]
+fn direct_and_view_requests_should_use_the_same_factory_static() {
+    #[injectable]
+    #[provider]
+    #[provide(i32, self.provide::<&Db>().0)]
+    struct Root {
+        #[lazy(|| {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            Db(NEXT.fetch_add(1, Ordering::SeqCst) as i32)
+        })]
+        db: Lazy<Db>,
+    }
+
+    let (first, second): (Root, Root) = (init!(), init!());
+    assert_eq!(first.provide::<&Db>(), &Db(0));
+    assert_eq!(second.provide::<i32>(), 1);
+    assert_eq!(second.provide::<&Db>(), &Db(1));
+}
+
+#[test]
+fn lazy_inputs_can_reach_earlier_bodies_using_self_through_providers_and_modules() {
+    #[injectable]
+    #[module]
+    struct RepoModule(#[lazy(|db: &Db| Repo(db.0 + 1))] Lazy<Repo>);
+
+    #[injectable]
+    #[provider]
+    #[provide(u8, 2)]
+    #[provide(Config, Config(i32::from(self.provide::<u8>())))]
+    struct Root {
+        #[import]
+        module: RepoModule,
+        #[lazy(|config: Config| Db(config.0 + i32::from(self.provide::<u8>())))]
+        db: Lazy<Db>,
+        #[lazy(|db: &Db| db.0 as u32)]
+        id: Lazy<u32>,
+        #[lazy(|| self.provide::<&Repo>().0 + *self.provide::<&u32>() as i32)]
+        sum: Lazy<i32>,
+    }
+
+    let root: Root = init!();
+    assert_eq!(root.provide::<&i32>(), &9);
+    let other: Root = init!();
+    assert_eq!(other.provide::<&u32>(), &4);
+    assert_eq!(other.provide::<&Repo>(), &Repo(5));
+}
+
+#[test]
+fn module_factory_bindings_and_import_names_should_not_shadow_generated_names() {
+    #[module]
+    struct NjectModule<T>(
+        #[export] T,
+        #[lazy(|provider: &Config, port: i32| Db(provider.0 + port))] Lazy<Db>,
+    );
+    #[module]
+    struct Other;
+    #[provider]
+    #[provide(i32, 3)]
+    #[scope(#[arg] #[import] Other)]
+    struct Root<T>(#[import] NjectModule<T>);
+
+    let root = Root(NjectModule(Config(2), Lazy::uninit()));
+    assert_eq!(root.scope(Other).provide::<&Db>(), &Db(5));
+}
+
+#[test]
+fn modules_with_self_contained_lazy_factories_can_be_borrowed() {
+    #[module]
+    struct Shared(Config, #[lazy(|| Db(self.0.0))] Lazy<Db>);
+    type Borrowed<'a> = &'a Shared;
+    #[provider]
+    struct Root<'a>(#[import] &'a Shared);
+    #[provider]
+    #[scope(#[arg] #[import] Borrowed<'scope>)]
+    struct Other;
+
+    let module = Shared(Config(9), Lazy::uninit());
+    let root = Root(&module);
+    let scope = Other.scope(&module);
+    let db = scope.provide::<&Db>();
+    assert_eq!(db, &Db(9));
+    assert!(std::ptr::eq(db, root.provide::<&Db>()));
 }

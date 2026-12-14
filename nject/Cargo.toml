@@ -22,10 +22,8 @@ nject-test-external.workspace = true
 trybuild.workspace = true
 
 [features]
-default = ["macro", "std"]
+default = ["macro"]
 macro = ["dep:nject-macro"]
-# Threads waiting for another to create a `Lazy` value block, rather than spin.
-std = []
 
 [lints]
 workspace = true

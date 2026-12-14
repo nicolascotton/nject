@@ -33,6 +33,8 @@ enable them. Add the following to your `Cargo.toml`:
 [dependencies]
 nject = "1.0.0-alpha.1"
 ```
+`nject` supports `no_std` with the default features.
+
 ## Why `nject`?
 - **Zero cost**: Using this library is equivalent to manually injecting your dependencies as shown in the [benchmarks](https://github.com/nicolascotton/nject/tree/main/examples/benchmark).
 - **Compile time only**: If configured incorrectly, `nject` will fail at compile time.
@@ -763,7 +765,9 @@ fn main() {
 ```
 #### Limitations
 1. The fields created with a provider, a scope or a module, and the modules `init!` creates, don't get its lazy values: they only exist once it is complete. A field requesting `&T` gets it from the provider creating the struct if that provider gives one, and a field requesting `T` gets a new value.
-1. A lazy value's factory inputs never come from a `#[provide]` body using `self`, which could request the value back: give that input another way, or request it with `self` in the factory, where the rule of bodies using `self` applies.
+1. Import a module by value if any of its lazy factories takes inputs (including bare `#[lazy]`). A borrowed module shares its cache across providers, so its lazy factories must take no inputs. They can read the module's own fields (ex: `#[lazy(|| Pool::new(&self.config))]`). A struct with lazy fields can't be both a provider and a module.
+1. `Lazy<T>` uses `core::cell::OnceCell<T>` for single-threaded initialization. A provider containing a `Lazy<T>` isn't `Sync`, so you can't share a reference to it across threads.
+1. On providers and scopes, `#[lazy]` and `#[provide]` bodies follow the same ordering rule: requests through `self` can only reach earlier bodies that use `self`, even through lazy factory inputs. Factory inputs can depend on other lazy values in either order when no such request is involved. Cycles through the provider's own methods can still cause a panic or stack overflow.
 ### Inject providers for post-creation value injection
 ```rust
 use nject::{injectable, provider};

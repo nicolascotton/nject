@@ -12,9 +12,6 @@
 )]
 #![allow(incomplete_features)]
 
-#[cfg(feature = "std")]
-extern crate std;
-
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
 /// For internal purposes only. Not part of the public API: its items can change in any release.
