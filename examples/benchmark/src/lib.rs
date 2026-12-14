@@ -55,6 +55,8 @@ extern crate test;
 #[cfg(test)]
 pub mod baseline;
 #[cfg(test)]
+mod lazy;
+#[cfg(test)]
 pub mod module;
 #[cfg(test)]
 pub mod provide;

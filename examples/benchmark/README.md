@@ -5,6 +5,26 @@ To run the benchmarks, use the following command on `nightly`:
 cargo bench
 ```
 baseline = The performance we want to achieve.
+
+## Scaling and lazy resolution
+
+Run `cargo bench -p perf --lib -- lazy::` to compare first and cached resolutions with
+an equivalent handwritten `OnceCell` provider and measure scope creation.
+
+From the workspace root, run:
+
+```sh
+python3 examples/benchmark/scaling.py
+python3 examples/benchmark/scaling.py --case factories --counts 16 64 128
+```
+
+The script builds a temporary release-mode consumer of the local library. It warms the
+dependencies, then reports the median downstream build time, executable size in bytes,
+and median time per complete forward sum, reverse sum, partial sum (after consuming
+both ends), and indexed access. Inputs come from a `black_box` array. The `factories`
+case compiles a module of distinct outputs, with one dependency per factory. Use
+`--library /path/to/other/checkout/nject` to compare revisions on the same machine.
+
 ## Output
 ```
 // BASELINE
