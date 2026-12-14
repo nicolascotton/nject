@@ -25,21 +25,12 @@ impl LazyField {
             .iter()
             .map(|input| (input.to_token_stream(), input.ty.to_token_stream()))
     }
+}
 
-    /// The value it gives, with its field at `path` (ex: `self.db`) and its inputs' `values`: the
-    /// value cached in the field, created with the factory on the first call. The inputs are only
-    /// resolved then, in the closure. A method of `nject::Lazy` rather than of the field, so that
-    /// a field of another type named `Lazy` is reported as one.
-    pub fn value(&self, path: &TokenStream, values: &[TokenStream]) -> TokenStream {
-        let bindings = self.factory.inputs.iter();
-        let body = &self.factory.body;
-        quote! {
-            ::nject::Lazy::get_or_init(&#path, move || {
-                #(let #bindings = #values;)*
-                #body
-            })
-        }
-    }
+/// Cache the factory result in the field at `path` (ex: `self.db`). `init` includes the input
+/// requests, so even those only run on first use. Use UFCS to check the field is nject's `Lazy`.
+pub(crate) fn value(path: &TokenStream, init: TokenStream) -> TokenStream {
+    quote! { ::nject::Lazy::get_or_init(&#path, move || { #init }) }
 }
 
 /// The `T` of a `Lazy<T>` field type, as written: the type argument of a path ending in `Lazy`. The
@@ -92,14 +83,28 @@ pub(crate) fn ensure_on_fields(attrs: &[Attribute]) -> syn::Result<()> {
     }
 }
 
-/// The `#[lazy]` fields of a provider, a module or a scope, validated.
-pub(crate) fn lazy_fields(fields: &[&Field]) -> syn::Result<Vec<LazyField>> {
-    let mut lazy_fields = Vec::new();
+/// The `#[lazy]` fields of a provider, a module or a scope, indexed by field position. The
+/// second derive on a dual-role struct sees the first one's bundle, even when it was empty.
+pub(crate) fn lazy_fields(
+    fields: &[&Field],
+    attrs: &[Attribute],
+) -> syn::Result<Vec<Option<LazyField>>> {
+    let dual_role = attrs
+        .iter()
+        .any(|a| a.path().is_ident("__nject_sources") || a.path().is_ident("__nject_exports"));
+    let mut lazy_fields = Vec::with_capacity(fields.len());
     for (index, field) in fields.iter().enumerate() {
         let mut attrs = lazy_attrs(field);
         let Some(attr) = attrs.next() else {
+            lazy_fields.push(None);
             continue;
         };
+        if dual_role {
+            return Err(syn::Error::new(
+                attr.span(),
+                "a struct with `#[lazy]` fields can't be both a provider and a module: each cache needs one owner",
+            ));
+        }
         if let Some(second) = attrs.next() {
             return Err(syn::Error::new(
                 second.span(),
@@ -142,11 +147,11 @@ pub(crate) fn lazy_fields(fields: &[&Field]) -> syn::Result<Vec<LazyField>> {
         };
         // Errors about the value point at the field's type.
         let reference = syn::parse_quote_spanned!(field.ty.span()=> &#inner);
-        lazy_fields.push(LazyField {
+        lazy_fields.push(Some(LazyField {
             index,
             ty: elide_to_prov(&reference),
             factory,
-        });
+        }));
     }
     Ok(lazy_fields)
 }

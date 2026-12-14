@@ -80,7 +80,19 @@ pub trait AsModule<P = ()> {
     fn as_module(&self) -> &Self::Module;
 }
 
-impl<P, M: AsModule<P>> AsModule<P> for &M {
+/// A module whose caches don't take inputs from the importing provider. Check the resolved
+/// module type so aliases and generic imports have the same rules as explicit references.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "module `{Self}` has a `#[lazy]` factory with provider inputs and must be imported by value",
+    note = "a borrowed module can be shared by providers with different inputs; move the module into the provider or use a factory without inputs"
+)]
+pub trait BorrowableModule {}
+
+impl<P, M: AsModule<P>> AsModule<P> for &M
+where
+    M::Module: BorrowableModule,
+{
     type Module = M::Module;
     #[inline]
     fn as_module(&self) -> &Self::Module {
@@ -88,7 +100,10 @@ impl<P, M: AsModule<P>> AsModule<P> for &M {
     }
 }
 
-impl<P, M: AsModule<P>> AsModule<P> for &mut M {
+impl<P, M: AsModule<P>> AsModule<P> for &mut M
+where
+    M::Module: BorrowableModule,
+{
     type Module = M::Module;
     #[inline]
     fn as_module(&self) -> &Self::Module {

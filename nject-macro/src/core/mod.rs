@@ -66,9 +66,9 @@ impl DeriveInput {
         let (helpers, mut rest): (Vec<_>, _) = std::mem::take(&mut self.input.attrs)
             .into_iter()
             .partition(|a| names.iter().any(|name| a.path().is_ident(name)));
-        if !helpers.is_empty() {
-            rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
-        }
+        // Even an empty bundle identifies the other role of a struct that is both a provider
+        // and a module, regardless of the order of the attributes.
+        rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
         self.input.attrs = rest;
     }
 

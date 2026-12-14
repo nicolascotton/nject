@@ -1,0 +1,26 @@
+error[E0277]: `Root<&Module>` cannot provide `&u32`
+  --> tests/ui/lazy_borrowed_module_alias.rs:15:18
+   |
+15 |     let _ = root.provide::<&u32>();
+   |                  ^^^^^^^ `&u32` is not provided by `Root<&Module>`
+   |
+help: the trait `Provider<'_, &u32>` is not implemented for `Root<&Module>`
+  --> tests/ui/lazy_borrowed_module_alias.rs:10:1
+   |
+10 | struct Root<M>(#[import] M);
+   | ^^^^^^^^^^^^^^
+   = note: `Root<&Module>` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Provider<'_, Njecty>` is conditionally implemented for `Root<M>`
+  --> tests/ui/lazy_borrowed_module_alias.rs:8:1
+   |
+ 8 | #[provider]
+   | ^^^^^^^^^^^
+   | |
+   | unsatisfied requirement introduced here: `Root<_>: nject::__private::KeyOf<nject::__private::Dep<_>, &()>`
+   | unsatisfied requirement introduced here: `<nject::__private::Dep<_> as nject::__private::Request<&()>>::Value: nject::__private::Resolve<'_, Root<_>, nject::__private::Dep<_>, <Root<_> as nject::__private::KeyOf<nject::__private::Dep<_>, &()>>::K>`
+note: required by a bound in `Root::<M>::provide`
+  --> tests/ui/lazy_borrowed_module_alias.rs:8:1
+   |
+ 8 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Root::<M>::provide`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

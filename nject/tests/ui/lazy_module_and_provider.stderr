@@ -1,0 +1,11 @@
+error: a struct with `#[lazy]` fields can't be both a provider and a module: each cache needs one owner
+ --> tests/ui/lazy_module_and_provider.rs:5:13
+  |
+5 | struct Both(#[lazy] Lazy<u32>);
+  |             ^^^^^^^
+
+error: a struct with `#[lazy]` fields can't be both a provider and a module: each cache needs one owner
+ --> tests/ui/lazy_module_and_provider.rs:9:17
+  |
+9 | struct Reversed(#[lazy] Lazy<u32>);
+  |                 ^^^^^^^
