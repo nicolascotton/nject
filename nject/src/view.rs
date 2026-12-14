@@ -11,6 +11,7 @@
 //! Code reaching the provider through its own type (its methods, through `Deref`) resolves from the
 //! provider: nject can't follow it.
 
+use crate::lazy::OwnerOf;
 use crate::partial::InScope;
 use crate::resolve::{Dep, InView, KeyOf, Resolve, resolve};
 use crate::short::{LongLeaf, ProvideAtBorrow};
@@ -302,6 +303,17 @@ impl<'p, T, P: IterateVia<'p, T, Self, F, N>, F, const N: usize> Iterable<'p, T>
     }
 }
 
+// A module's `#[lazy]` exports resolve their factory inputs with the provider owning it, rather
+// than the view requesting them: their value is shared.
+impl<'p, M, P: OwnerOf<'p, M>, F, const N: usize> OwnerOf<'p, M> for View<P, F, N> {
+    type Owner = P::Owner;
+
+    #[inline(always)]
+    fn owner(&'p self) -> &'p P::Owner {
+        self.provider.owner()
+    }
+}
+
 // A scope's body requesting the scope.
 impl<'p, S, P: InScope<'p, S>, F, const N: usize> InScope<'p, S> for View<P, F, N> {
     #[inline]
@@ -311,7 +323,8 @@ impl<'p, S, P: InScope<'p, S>, F, const N: usize> InScope<'p, S> for View<P, F, 
 }
 
 /// Whether the requester (`Self`), a view at a `#[provide]` body, can reach the `#[provide]`
-/// number `M` using `self`: written before it, if `Before` implements `WrittenBefore`. An
+/// number `M` using `self`: written before it, if `Before` implements `WrittenBefore`. The view
+/// resolving the factory inputs of `#[lazy]` values reaches none (see `crate::lazy::OwnerView`). An
 /// associated type rather than a bound of the impl: rustc then reports the unmet requirement
 /// itself.
 #[doc(hidden)]
@@ -328,9 +341,10 @@ impl<P, F, const N: usize, const M: usize> Reach<M> for View<P, F, N> {
 
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it",
+    message = "a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it, and a `#[lazy]` value's factory inputs can't reach any",
     label = "this request reaches a `#[provide]` using `self` written after the one making it",
     note = "in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it",
+    note = "the factory inputs of a `#[lazy]` value never reach a `#[provide]` using `self`: give the input another way, or request it with `self` in the factory",
     note = "for the type it gives, a `#[provide]` gets the sources written before it"
 )]
 pub trait WrittenBefore {}

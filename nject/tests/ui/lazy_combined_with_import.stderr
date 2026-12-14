@@ -1,0 +1,5 @@
+error: a `#[lazy]` field gives `&T`: it isn't a module to `#[import]`
+ --> tests/ui/lazy_combined_with_import.rs:7:5
+  |
+7 |     #[import]
+  |     ^^^^^^^^^

@@ -1,4 +1,4 @@
-error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it, and a `#[lazy]` value's factory inputs can't reach any
  --> tests/ui/provide_body_reaches_a_later_body.rs:5:21
   |
 5 | #[provide(u64, self.provide::<String>().len() as u64)]
@@ -6,6 +6,7 @@ error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using 
   |
   = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
   = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+  = note: the factory inputs of a `#[lazy]` value never reach a `#[provide]` using `self`: give the input another way, or request it with `self` in the factory
   = note: for the type it gives, a `#[provide]` gets the sources written before it
 help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
  --> src/view.rs
@@ -34,7 +35,7 @@ note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
   |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it, and a `#[lazy]` value's factory inputs can't reach any
   --> tests/ui/provide_body_reaches_a_later_body.rs:14:21
    |
 14 | #[provide(u64, self.provide::<Len>().0 as u64)]
@@ -42,6 +43,7 @@ error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using 
    |
    = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
    = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: the factory inputs of a `#[lazy]` value never reach a `#[provide]` using `self`: give the input another way, or request it with `self` in the factory
    = note: for the type it gives, a `#[provide]` gets the sources written before it
 help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
   --> src/view.rs
@@ -72,7 +74,7 @@ note: required by a bound in `nject::__private::Requests::<'p, V>::provide`
    |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::provide`
    = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it, and a `#[lazy]` value's factory inputs can't reach any
   --> tests/ui/provide_body_reaches_a_later_body.rs:20:21
    |
 20 | #[provide(u64, self.iter::<String>().count() as u64)]
@@ -80,6 +82,7 @@ error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using 
    |
    = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
    = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: the factory inputs of a `#[lazy]` value never reach a `#[provide]` using `self`: give the input another way, or request it with `self` in the factory
    = note: for the type it gives, a `#[provide]` gets the sources written before it
 help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
   --> src/view.rs
@@ -117,7 +120,7 @@ note: required by a bound in `nject::__private::Requests::<'p, V>::iter`
    |            ^^^^^^^^^^^^^^^ required by this bound in `Requests::<'p, V>::iter`
    = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it
+error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using `self` written after it, and a `#[lazy]` value's factory inputs can't reach any
   --> tests/ui/provide_body_reaches_a_later_body.rs:45:21
    |
 45 | #[provide(u32, self.provide::<Holder>().value.0 + 1)]
@@ -125,6 +128,7 @@ error[E0277]: a `#[provide]` body using `self` can't reach a `#[provide]` using 
    |
    = help: the trait `nject::__private::WrittenBefore` is not implemented for `nject::__private::Bool<false>`
    = note: in a `#[provide]` body, `self` reaches the `#[provide]`s using `self` written before it, directly or through what it requests, so that a body can't call itself back: write the one it requests before it
+   = note: the factory inputs of a `#[lazy]` value never reach a `#[provide]` using `self`: give the input another way, or request it with `self` in the factory
    = note: for the type it gives, a `#[provide]` gets the sources written before it
 help: the trait `nject::__private::WrittenBefore` is implemented for `nject::__private::Bool<true>`
   --> src/view.rs

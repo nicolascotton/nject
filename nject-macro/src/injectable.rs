@@ -21,6 +21,11 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let attributes = fields
         .iter()
         .map(|f| {
+            // A provider's or a module's `#[lazy]` field starts empty: its value is created on
+            // first use, by the complete struct.
+            if crate::lazy::is_lazy(f) {
+                return Ok(Some(crate::lazy::uninit()));
+            }
             let mut last = None;
             for attr in f.attrs.iter().filter(|a| a.path().is_ident("inject")) {
                 let parsed = attr.parse_args::<Factory>().map_err(|e| {

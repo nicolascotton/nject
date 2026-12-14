@@ -1,0 +1,7 @@
+error: cannot find attribute `lazy` in this scope
+ --> tests/ui/lazy_on_injectable_field.rs:7:7
+  |
+7 |     #[lazy(|| Db)]
+  |       ^^^^
+  |
+  = note: `lazy` is an attribute that can be used by the derive macros `ModuleHelperAttr`, `ProviderHelperAttr` and `ScopeHelperAttr`, you might be missing a `derive` attribute

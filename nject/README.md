@@ -715,6 +715,55 @@ fn main() {
 #### Limitations
 1. The body of a `#[provide]` is compiled for the provider and for each of its scopes: it can't request with `self` a type that only a scope gives (ex: `self.provide::<&RequestId>()`), even if the value is only requested on that scope. Declare it as a factory input instead (ex: `#[provide(String, |id: &RequestId| format!("request {}", id.0))]`): only the scopes giving it then give the value.
 1. A field of a struct created from the fields before it (see [Create fields from the fields before them](#create-fields-from-the-fields-before-them)) only gets the scope (ex: `&'prov RootScope<'prov>`) when the scope's fields name `'scope` only as the lifetime of references (ex: `#[arg] &'scope Config`, also in tuples, arrays and slices), or when the field's type has a lifetime of the struct (ex: `handler: Handler<'a>`): nject can't tell whether a scope with another type naming `'scope` (ex: `#[arg] Request<'scope>`) can be lent for the shorter borrow creating the field.
+### Create values on first use
+A field of type `Lazy<T>` marked `#[lazy(factory)]` gives `&T`: its factory creates the value on the first request, and the requests after get the same value. A provider's lazy values are shared with its scopes, a module exports its own, and each scope creates its own. The factory gets its inputs from the provider holding the field, whatever requests the value first. Without a factory (`#[lazy]`), the value is injected.
+```rust
+use nject::{init, injectable, module, provider, Lazy};
+
+struct Config {
+    port: u16,
+}
+
+struct Pool {
+    url: String,
+}
+
+struct Cache {
+    size: usize,
+}
+
+#[injectable]
+#[module]
+struct CacheModule {
+    #[lazy(|| Cache { size: 64 })]
+    cache: Lazy<Cache>,
+}
+
+#[injectable]
+#[provider]
+#[scope(#[arg] u32)]
+struct Provider {
+    #[provide]
+    #[inject(Config { port: 5432 })]
+    config: Config,
+    #[lazy(|config: &Config| Pool { url: format!("localhost:{}", config.port) })]
+    pool: Lazy<Pool>,
+    #[import]
+    cache: CacheModule,
+}
+
+fn main() {
+    let provider: Provider = init!();
+    let scope = provider.scope(1);
+    let pool: &Pool = scope.provide();
+    assert_eq!(pool.url, "localhost:5432");
+    assert!(std::ptr::eq(pool, provider.provide::<&Pool>()));
+    assert_eq!(provider.provide::<&Cache>().size, 64);
+}
+```
+#### Limitations
+1. The fields created with a provider, a scope or a module, and the modules `init!` creates, don't get its lazy values: they only exist once it is complete. A field requesting `&T` gets it from the provider creating the struct if that provider gives one, and a field requesting `T` gets a new value.
+1. A lazy value's factory inputs never come from a `#[provide]` body using `self`, which could request the value back: give that input another way, or request it with `self` in the factory, where the rule of bodies using `self` applies.
 ### Inject providers for post-creation value injection
 ```rust
 use nject::{injectable, provider};

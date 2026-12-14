@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/lazy_bad_factory_body.rs:7:18
+  |
+7 |     #[lazy(|| Db("x"))]
+  |               -- ^^^ expected `i32`, found `&str`
+  |               |
+  |               arguments to this struct are incorrect
+  |
+note: tuple struct defined here
+ --> tests/ui/lazy_bad_factory_body.rs:3:8
+  |
+3 | struct Db(i32);
+  |        ^^

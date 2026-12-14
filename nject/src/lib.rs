@@ -12,6 +12,9 @@
 )]
 #![allow(incomplete_features)]
 
+#[cfg(feature = "std")]
+extern crate std;
+
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
 /// For internal purposes only. Not part of the public API: its items can change in any release.
@@ -19,12 +22,14 @@ use core::{fmt, iter::FusedIterator, marker::PhantomData};
 #[path = "private.rs"]
 pub mod __private;
 mod init_context;
+mod lazy;
 mod partial;
 mod resolve;
 mod short;
 mod type_selection;
 mod view;
 
+pub use lazy::Lazy;
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 
