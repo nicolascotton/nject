@@ -17,7 +17,7 @@ error[E0277]: `Parent` cannot iterate over `_`
   --> tests/ui/private_parent.rs:13:38
    |
 13 |     let _: Vec<u32> = Iterable::iter(&parent).collect();
-   |                       -------------- ^^^^^^^ `_` is not given by a `#[provide]` of `Parent` or exported by the modules it imports, or one of its sources misses a dependency
+   |                       -------------- ^^^^^^^ a source of `_` in `Parent` misses a dependency, or `Parent` isn't a provider
    |                       |
    |                       required by a bound introduced by this call
    |
@@ -26,4 +26,4 @@ help: the trait `Iterable<'_, _>` is not implemented for `Parent`
    |
  8 | struct Parent(#[import] Child);
    | ^^^^^^^^^^^^^
-   = note: iteration covers the types given by the `#[provide]` attributes of `Parent` and exported (`#[export]`) by the modules it imports, created with their dependencies
+   = note: iteration creates every source of `_` (none gives an empty iterator), so each of them needs its dependencies

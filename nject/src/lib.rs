@@ -167,8 +167,8 @@ where
 /// dependency still fails to compile.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot iterate over `{T}`",
-    label = "`{T}` is not given by a `#[provide]` of `{Self}` or exported by the modules it imports, or one of its sources misses a dependency",
-    note = "iteration covers the types given by the `#[provide]` attributes of `{Self}` and exported (`#[export]`) by the modules it imports, created with their dependencies"
+    label = "a source of `{T}` in `{Self}` misses a dependency, or `{Self}` isn't a provider",
+    note = "iteration creates every source of `{T}` (none gives an empty iterator), so each of them needs its dependencies"
 )]
 pub trait Iterable<'prov, T> {
     /// The iterator over the values. It is an [`Iter`] for providers.
