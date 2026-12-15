@@ -14,7 +14,7 @@ use crate::lazy::OwnerOf;
 use crate::partial::InScope;
 use crate::resolve::{Dep, InView, KeyOf, Resolve, resolve};
 use crate::short::{LongLeaf, ProvideAtBorrow};
-use crate::traversal::Traversal;
+use crate::traversal::{Flow, Traversal};
 use crate::type_selection::{
     Bool, Empty, ImportAt, IterateTree, Leaf, ModuleLeaf, Node, OfBorrow, ProvideAt, ProvideIf,
     same,
@@ -157,7 +157,7 @@ pub trait ProvideViaBorrow<'p, T, K, Q> {
 #[doc(hidden)]
 pub trait ImportVia<'p, K, T, Q> {
     fn nth_export_via(&'p self, requester: &'p Q, index: usize) -> Option<T>;
-    fn fold_export_via<B, const REV: bool>(
+    fn fold_export_via<B: Flow, const REV: bool>(
         &'p self,
         requester: &'p Q,
         range: Traversal<REV>,
@@ -172,7 +172,7 @@ pub trait ImportVia<'p, K, T, Q> {
 pub trait IterateVia<'p, T, Q, F, const N: usize> {
     const LEN: usize;
     fn nth_via(requester: &'p Q, index: usize) -> Option<T>;
-    fn fold_via<B, const REV: bool>(
+    fn fold_via<B: Flow, const REV: bool>(
         requester: &'p Q,
         range: Traversal<REV>,
         init: B,
@@ -206,7 +206,7 @@ impl<'p, T, P: ImportVia<'p, K, T, Self>, F, K, const N: usize> ImportAt<'p, K, 
         self.provider.nth_export_via(self, index)
     }
     #[inline(always)]
-    fn fold_exports<B, const REV: bool>(
+    fn fold_exports<B: Flow, const REV: bool>(
         &'p self,
         range: Traversal<REV>,
         init: B,
@@ -234,7 +234,7 @@ impl<'p, T, P: IterateVia<'p, T, Self, F, N>, F, const N: usize> Iterable<'p, T>
         P::nth_via(self, index)
     }
     #[inline(always)]
-    fn fold_values<B, const REV: bool>(
+    fn fold_values<B: Flow, const REV: bool>(
         &'p self,
         range: Traversal<REV>,
         init: B,
@@ -324,7 +324,7 @@ where
         }
     }
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'p P,
         range: Traversal<REV>,
         init: B,
@@ -348,7 +348,7 @@ where
         <ModuleLeaf<M, K> as IterateTree<'p, T, P>>::nth(provider, index)
     }
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'p P,
         range: Traversal<REV>,
         init: B,

@@ -498,7 +498,7 @@ pub(crate) fn gen_sources(
                 <#iterated as ::nject::__private::IterateSources<'prov, Self, #requested>>::nth_value(self, index)
             }
             #[inline(always)]
-            fn fold_values<#acc, const #rev: bool>(&'prov self, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+            fn fold_values<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
                 <#iterated as ::nject::__private::IterateSources<'prov, Self, #requested>>::fold(self, range, init, f)
             }
         }
@@ -521,7 +521,7 @@ pub(crate) fn gen_sources(
                     <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::nth_value(#requester_value, index)
                 }
                 #[inline(always)]
-                fn fold_via<#acc, const #rev: bool>(#requester_value: &'prov #requester, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                fn fold_via<#acc: ::nject::__private::Flow, const #rev: bool>(#requester_value: &'prov #requester, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
                     <#below_own as ::nject::__private::IterateSources<'prov, #requester, #requested>>::fold(#requester_value, range, init, f)
                 }
             }

@@ -121,6 +121,92 @@ fn folds_cross_subtrees_in_both_directions_without_calling_skipped_factories() {
 }
 
 #[test]
+fn short_circuits_stop_at_the_break_and_resume_after_it_in_both_directions() {
+    use core::cell::Cell;
+    #[module]
+    #[export(u8, { self.1.set(self.1.get() + 1); self.0 })]
+    struct Number(u8, Cell<usize>);
+    #[provider]
+    #[rustfmt::skip]
+    struct Numbers(
+        #[import] Number, #[import] Number, #[import] Number, #[import] Number,
+        #[import] Number, #[import] Number, #[import] Number, #[import] Number,
+        #[import] Number, #[import] Number, #[import] Number, #[import] Number,
+    );
+    let n = |x| Number(x, Cell::new(0));
+    let p = Numbers(
+        n(0),
+        n(1),
+        n(2),
+        n(3),
+        n(4),
+        n(5),
+        n(6),
+        n(7),
+        n(8),
+        n(9),
+        n(10),
+        n(11),
+    );
+    let numbers = [
+        &p.0, &p.1, &p.2, &p.3, &p.4, &p.5, &p.6, &p.7, &p.8, &p.9, &p.10, &p.11,
+    ];
+    let created = || numbers.map(|n| n.1.replace(0));
+    let only = |range: core::ops::Range<u8>| {
+        core::array::from_fn(|i| usize::from(range.contains(&(i as u8))))
+    };
+    for start in 0..12u8 {
+        for end in start + 1..=12u8 {
+            let window = || {
+                let mut it = p.iter::<u8>();
+                if start > 0 {
+                    it.nth(usize::from(start) - 1);
+                }
+                if end < 12 {
+                    it.nth_back(usize::from(11 - end));
+                }
+                created();
+                it
+            };
+            for target in start..end {
+                let mut it = window();
+                assert_eq!(it.find(|&v| v == target), Some(target));
+                assert_eq!(
+                    created(),
+                    only(start..target + 1),
+                    "find {target} in {start}..{end}"
+                );
+                assert_eq!(it.len(), usize::from(end - target - 1));
+                assert_eq!(it.next(), (target + 1 < end).then_some(target + 1));
+
+                let mut it = window();
+                assert_eq!(it.rfind(|&v| v == target), Some(target));
+                assert_eq!(
+                    created(),
+                    only(target..end),
+                    "rfind {target} in {start}..{end}"
+                );
+                assert_eq!(it.len(), usize::from(target - start));
+                assert_eq!(it.next_back(), (target > start).then(|| target - 1));
+
+                let mut it = window();
+                assert_eq!(
+                    it.position(|v| v == target),
+                    Some(usize::from(target - start))
+                );
+                let sum = it.try_fold(0u32, |acc, v| acc.checked_add(u32::from(v)));
+                assert_eq!(sum, Some((u32::from(target) + 1..u32::from(end)).sum()));
+                assert_eq!(it.next(), None);
+            }
+            let mut it = window();
+            assert!(!it.any(|v| v == 12));
+            assert_eq!(created(), only(start..end));
+            assert_eq!(it.next(), None);
+        }
+    }
+}
+
+#[test]
 fn folds_follow_source_order_and_only_consume_the_remaining_range() {
     #[module]
     #[export(u8, 1)]

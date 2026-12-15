@@ -12,7 +12,7 @@
 
 use crate::__private::{AsModule, RefInjectable};
 use crate::Provider;
-use crate::traversal::Traversal;
+use crate::traversal::{Flow, Traversal};
 use core::marker::{PhantomData, gca};
 
 // `type_info::of` is `TypeId::of` without its `'static` bound.
@@ -298,7 +298,7 @@ pub trait ImportAt<'prov, Key, T> {
     fn nth_export(&'prov self, index: usize) -> Option<T>;
 
     #[inline]
-    fn fold_exports<B, const REV: bool>(
+    fn fold_exports<B: Flow, const REV: bool>(
         &'prov self,
         range: Traversal<REV>,
         init: B,
@@ -319,7 +319,7 @@ pub trait IterateTree<'prov, T, P> {
     /// Constructs the value at `index`, where `index < COUNT`.
     fn nth(provider: &'prov P, index: usize) -> Option<T>;
     #[inline]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,
@@ -337,7 +337,7 @@ pub trait IterateExports<'prov, T, M, P, S> {
     /// Constructs the export at `index`, where `index < COUNT`.
     fn nth(module: &'prov M, provider: &'prov P, index: usize) -> Option<T>;
     #[inline]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         module: &'prov M,
         provider: &'prov P,
         range: Traversal<REV>,
@@ -381,13 +381,13 @@ impl<'prov, T, P, L: IterateTree<'prov, T, P>, R: IterateTree<'prov, T, P>> Iter
     }
 
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,
         f: &mut impl FnMut(B, T) -> B,
     ) -> B {
-        if range.start == range.end {
+        if range.over(&init) {
             return init;
         }
         // Small runs unroll well without monomorphizing `fold` down to every leaf.
@@ -422,14 +422,14 @@ where
     }
 
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         module: &'prov M,
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,
         f: &mut impl FnMut(B, T) -> B,
     ) -> B {
-        if range.start == range.end {
+        if range.over(&init) {
             return init;
         }
         if L::COUNT + R::COUNT <= 8 {
@@ -539,7 +539,7 @@ pub trait IterateModule<'prov, T, P, S> {
     const COUNT: usize;
     /// Constructs the export at `index`, where `index < COUNT`.
     fn nth(&'prov self, provider: &'prov P, index: usize) -> Option<T>;
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         &'prov self,
         provider: &'prov P,
         range: Traversal<REV>,
@@ -561,7 +561,7 @@ where
     }
 
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,
@@ -578,7 +578,7 @@ pub trait IterateSources<'prov, P, T> {
     const LEN: usize;
     /// Constructs the value at `index`.
     fn nth_value(provider: &'prov P, index: usize) -> Option<T>;
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,
@@ -598,7 +598,7 @@ where
     }
 
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         provider: &'prov P,
         range: Traversal<REV>,
         init: B,

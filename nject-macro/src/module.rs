@@ -283,7 +283,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     <#all as #iterate>::nth(self, provider, index)
                 }
                 #[inline(always)]
-                fn fold_local<#acc, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                fn fold_local<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
                     <#all as #iterate>::fold(self, provider, range, init, f)
                 }
             }
@@ -358,7 +358,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 <#tree as #iterate>::nth(self, provider, index)
             }
             #[inline(always)]
-            fn fold<#acc, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+            fn fold<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
                 <#tree as #iterate>::fold(self, provider, range, init, f)
             }
         }

@@ -128,7 +128,7 @@ fn gen_import_impls(
                         <#as_module::Module as #via>::nth(#as_module::as_module(&self.#path), requester, index)
                     }
                     #[inline(always)]
-                    fn fold_export_via<#acc,const #rev:bool>(&'prov self, requester:&'prov #requester, range: ::nject::__private::Traversal<#rev>, init:#acc, f:&mut impl ::core::ops::FnMut(#acc,#requested)->#acc)->#acc {
+                    fn fold_export_via<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, requester:&'prov #requester, range: ::nject::__private::Traversal<#rev>, init:#acc, f:&mut impl ::core::ops::FnMut(#acc,#requested)->#acc)->#acc {
                         <#as_module::Module as #via>::fold(#as_module::as_module(&self.#path), requester, range, init, f)
                     }
                 }
@@ -153,7 +153,7 @@ fn gen_import_impls(
                         <#as_module::Module as #iterate>::nth(#as_module::as_module(&self.#path), self, index)
                     }
                     #[inline(always)]
-                    fn fold_exports<#acc, const #rev: bool>(&'prov self, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                    fn fold_exports<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
                         <#as_module::Module as #iterate>::fold(#as_module::as_module(&self.#path), self, range, init, f)
                     }
                 }
