@@ -63,7 +63,27 @@ assert!(!client.logger.verbose);
 
 On a **field**, `#[provide(T, |x| ...)]` and `#[export(T, |x| ...)]` have a different
 meaning: `x` is a reference to that field. For example, `#[provide(Arc<Db>, |db| db.clone())]`
-on an `Arc<Db>` field gives callers an owned handle to the same database.
+on an `Arc<Db>` field gives callers an owned handle to the same database. A bare
+`#[provide]` on a field holding `&mut T` gives `&T`.
+
+Injectables can be generic: the requested type gives their parameters.
+
+```rust
+use nject::{injectable, provider};
+
+#[injectable]
+struct Repo;
+
+#[injectable]
+struct Service<T> {
+    store: T,
+}
+
+#[provider]
+struct App;
+
+let _service: Service<Repo> = App.provide();
+```
 
 A factory input written `All<T>` gets every value of `T` (see
 [below](#use-all-the-values-of-a-type)).
@@ -258,6 +278,11 @@ Macros can't resolve types, so sources are matched by how their type is written:
 - Sources written on the same struct are merged by written type: a module can export
   both `db::Config` and `http::Config`, but the same type written with two paths
   (ex: `Config` and `crate::Config`) conflicts.
+- The generic args of an import and `Self` are written where the module is imported:
+  a module's exports using them are merged by name with its other exports (ex: `Vec<T>`,
+  imported as `Module<crate::Config>`, and `Vec<Config>`).
+- The order of trait object bounds doesn't matter (`dyn Greeter + Send` and
+  `dyn Send + Greeter` are merged).
 - A type alias is a different name, and so is an associated type (ex: `T::Item`). To
   merge an associated type with the type it resolves to, make it a generic parameter of
   the module, given where the module is imported.
@@ -536,8 +561,16 @@ Limitations:
 1. A module whose lazy factories take inputs (or with a bare `#[lazy]`) must be
    imported by value: a module imported by reference may be shared by providers giving
    different dependencies. Imported by reference, its lazy values fail to compile where
-   they are requested. A factory without inputs (ex:
-   `#[lazy(|| Pool::new(&self.config))]`) can be borrowed.
+   they are requested, with "cannot provide `&T`". A factory without inputs (ex:
+   `#[lazy(|| Pool::new(&self.config))]`) can be borrowed. `init!` borrows the modules
+   it lists to create the modules after them: those can't get such lazy values.
+1. A module's lazy fields are exported like the exports written on the struct: their
+   type must be at least as visible as the module. To export a type private to the
+   module, use `#[export]` on a field, whose value is created with the module.
+1. A lazy field can't give a generic parameter (ex: `Lazy<T>` on `App<T>`): like a
+   `#[provide]` field of that type (see [Swap implementations](#swap-implementations)),
+   its implementation would overlap with the one for injectable types. Wrap the value
+   in a type of your own (ex: `Lazy<Wrapper<T>>`).
 1. A struct with lazy fields can't be both a module and a provider: its values would
    be created by the providers importing it, and by itself.
 1. Cycles between lazy values through their factory inputs are rejected at compile
@@ -600,8 +633,9 @@ assert_eq!(scheduler.jobs.provide().0, 123);
 **"Cannot provide `T`."** Check the requested type first: a bare `#[provide]` or
 `#[export]` on a field gives `&T`, not `T`. Public types are exported on the module
 struct, not on a field. A module created from the exports of another module needs both
-listed in `init!`, dependencies first. In generic code, add a `Provider` or `Iterable`
-bound for the requested type.
+listed in `init!`, dependencies first. The lazy values of a module whose factories take
+inputs are only given when it is imported by value. In generic code, add a `Provider` or
+`Iterable` bound for the requested type.
 
 **"Cannot find macro `Name`."** `#[module]` declares a macro with the struct's name,
 which the provider calls. Import the module through the name of its struct (or a `use`
@@ -631,6 +665,9 @@ type.
 **A reference doesn't live long enough.** In `#[provide]` and `#[export]`, `&Config`
 means `&'prov Config`, tied to the provider borrow. An explicit `&'a Config` can be
 requested for as long as `'a`, so it can't be requested through a bound for every
-borrow (ex: `for<'p> P: Provider<'p, &'p Config>`) unless `'a` is `'static`. Iterating
-such a source names its lifetime (ex: `iter::<&'a Config>()` or `All<&'a Config>`).
+borrow (ex: `for<'p> P: Provider<'p, &'p Config>`) unless `'a` is `'static`. The same
+goes, unless the module's generic args are `'static`, for an export borrowing a generic
+parameter of its module (ex: `#[export(&'prov T, &self.0)]`), and for the field exports
+of a generic module. Iterating a source with an explicit lifetime names it (ex:
+`iter::<&'a Config>()` or `All<&'a Config>`).
 The macros reserve `'prov` for the provider borrow and `'scope` for scopes.
