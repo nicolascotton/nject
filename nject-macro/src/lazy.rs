@@ -138,14 +138,10 @@ pub(crate) fn lazy_fields(
         // Errors about the value point at the field's type.
         let reference = syn::parse_quote_spanned!(field.ty.span()=> &#inner);
         if matches!(attr.meta, syn::Meta::Path(_)) {
-            // A bare lazy field asks for T verbatim. A delimiter-free group keeps a
+            // A bare lazy field asks for T verbatim. A qualified alias of T keeps a
             // user type named All from being parsed as explicit factory syntax.
             if crate::factory::marker(inner, "All").is_some() {
-                *factory.inputs[0].ty = Type::Group(syn::TypeGroup {
-                    attrs: Vec::new(),
-                    group_token: Default::default(),
-                    elem: Box::new(inner.clone()),
-                });
+                *factory.inputs[0].ty = syn::parse_quote!(::nject::__private::Verbatim<#inner>);
             }
         } else {
             factory.resolve_previous(&reference);

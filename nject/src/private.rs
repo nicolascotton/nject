@@ -67,6 +67,11 @@ impl<T> PreviousOf<T> for T {
     const CHECK: () = ();
 }
 
+/// The type `T`, written so the macros don't read it as factory syntax (ex: a user type named
+/// `All` requested by a bare `#[lazy]` field). Unlike a group, it survives being re-parsed.
+#[doc(hidden)]
+pub type Verbatim<T> = T;
+
 /// Creates the value of `init!` from its last intermediate provider. Its message explains
 /// how to list modules when one of them is created from the exports of another.
 #[doc(hidden)]
