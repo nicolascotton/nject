@@ -8,11 +8,14 @@
     const_cmp,
     generic_const_items,
     gca_const_items,
-    gca_min_const_items
+    gca_min_const_items,
+    try_trait_v2
 )]
 #![allow(incomplete_features)]
 
+use core::ops::{ControlFlow, Try};
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
+use traversal::{Always, Flow, Until};
 
 /// For internal purposes only. Not part of the public API: its items can change in any release.
 #[doc(hidden)]
@@ -206,7 +209,7 @@ pub trait Iterable<'prov, T> {
     /// Traverses the remaining range without repeating the indexed lookup for each value.
     #[doc(hidden)]
     #[inline]
-    fn fold_values<B, const REV: bool>(
+    fn fold_values<B: Flow, const REV: bool>(
         &'prov self,
         range: traversal::Traversal<REV>,
         init: B,
@@ -243,6 +246,42 @@ where
             front: 0,
             back: P::LEN,
             marker: PhantomData,
+        }
+    }
+
+    /// Folds the remaining values from one end until `f` breaks. Like `next`, it consumes the
+    /// values it visits and creates none after the break.
+    #[inline(always)]
+    fn try_fold_from<const REV: bool, B, F, R>(&mut self, init: B, mut f: F) -> R
+    where
+        F: FnMut(B, T) -> R,
+        R: Try<Output = B>,
+    {
+        let range = traversal::Traversal::<REV> {
+            start: self.front,
+            end: self.back,
+        };
+        let mut visited = 0;
+        let flow = self.provider.fold_values(
+            range,
+            Until(ControlFlow::Continue(init)),
+            &mut |Until(acc), value| {
+                visited += 1;
+                Until(match acc {
+                    ControlFlow::Continue(acc) => f(acc, value).branch(),
+                    // Not reached: the traversal stops at the first break.
+                    done => done,
+                })
+            },
+        );
+        if REV {
+            self.back -= visited;
+        } else {
+            self.front += visited;
+        }
+        match flow.0 {
+            ControlFlow::Continue(acc) => R::from_output(acc),
+            ControlFlow::Break(residual) => R::from_residual(residual),
         }
     }
 }
@@ -290,7 +329,17 @@ where
             start: self.front,
             end: self.back,
         };
-        self.provider.fold_values(range, init, &mut f)
+        let f = &mut |Always(acc), value| Always(f(acc, value));
+        self.provider.fold_values(range, Always(init), f).0
+    }
+
+    #[inline(always)]
+    fn try_fold<B, F, R>(&mut self, init: B, f: F) -> R
+    where
+        F: FnMut(B, T) -> R,
+        R: Try<Output = B>,
+    {
+        self.try_fold_from::<false, B, F, R>(init, f)
     }
 }
 
@@ -319,7 +368,17 @@ where
             start: self.front,
             end: self.back,
         };
-        self.provider.fold_values(range, init, &mut f)
+        let f = &mut |Always(acc), value| Always(f(acc, value));
+        self.provider.fold_values(range, Always(init), f).0
+    }
+
+    #[inline(always)]
+    fn try_rfold<B, F, R>(&mut self, init: B, f: F) -> R
+    where
+        F: FnMut(B, T) -> R,
+        R: Try<Output = B>,
+    {
+        self.try_fold_from::<true, B, F, R>(init, f)
     }
 }
 

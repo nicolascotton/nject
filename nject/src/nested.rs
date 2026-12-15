@@ -9,7 +9,7 @@ use crate::resolve::{
     Dep, Inject, KeyFrom, KeyOf, NoBound, OuterKey, Own, Request, Resolve, resolve,
 };
 use crate::short::{ProvideAtBorrow, RefInjectableBorrow};
-use crate::traversal::Traversal;
+use crate::traversal::{Flow, Traversal};
 use crate::type_selection::{
     At, Bool, ExportTree, ImportAt, IterateExports, IterateTree, ModuleExports, ModuleLeaf,
     ProvideAt,
@@ -226,7 +226,7 @@ where
         self.provider.mounted().nth_export_via(self, index)
     }
     #[inline(always)]
-    fn fold_exports<B, const REV: bool>(
+    fn fold_exports<B: Flow, const REV: bool>(
         &'p self,
         range: Traversal<REV>,
         init: B,
@@ -256,7 +256,7 @@ impl<'p, P: InScope<'p, T>, M, S, T> InScope<'p, T> for Context<P, M, S> {
 pub trait LocalIteration<'p, T, P, M, S> {
     const LEN: usize;
     fn nth(context: &'p Context<P, M, S>, index: usize) -> Option<T>;
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         context: &'p Context<P, M, S>,
         range: Traversal<REV>,
         init: B,
@@ -272,7 +272,7 @@ impl<'p, T, P: Iterable<'p, T>, M, S, N, Borrow, A> LocalIteration<'p, T, P, M, 
         context.provider.nth_value(index)
     }
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         context: &'p Context<P, M, S>,
         range: Traversal<REV>,
         init: B,
@@ -286,7 +286,7 @@ impl<'p, T, P: Iterable<'p, T>, M, S, N, Borrow, A> LocalIteration<'p, T, P, M, 
 pub trait LocalValues<'p, T, P, S> {
     const COUNT: usize;
     fn nth_local(&'p self, provider: &'p P, index: usize) -> Option<T>;
-    fn fold_local<B, const REV: bool>(
+    fn fold_local<B: Flow, const REV: bool>(
         &'p self,
         provider: &'p P,
         range: Traversal<REV>,
@@ -306,7 +306,7 @@ impl<'p, T, P: Mounted<S, M>, M: LocalValues<'p, T, P, S>, S, N, Borrow, A>
             .nth_local(&context.provider, index)
     }
     #[inline(always)]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         context: &'p Context<P, M, S>,
         range: Traversal<REV>,
         init: B,
@@ -337,7 +337,7 @@ where
         M::K::nth(self, index)
     }
     #[inline(always)]
-    fn fold_values<B, const REV: bool>(
+    fn fold_values<B: Flow, const REV: bool>(
         &'p self,
         range: Traversal<REV>,
         init: B,
@@ -437,7 +437,7 @@ where
         )
     }
     #[inline]
-    fn fold<B, const REV: bool>(
+    fn fold<B: Flow, const REV: bool>(
         _: &'p M,
         provider: &'p P,
         range: Traversal<REV>,

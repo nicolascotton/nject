@@ -28,7 +28,7 @@ pub use crate::short::{
     LongLeaf, ModuleKeyEager, ModuleKeyShort, ModuleProvideEager, ModuleProvideEagerShort,
     ModuleProvideShort, ProvideAtBorrow, RefInjectableBorrow, RefShort, ShortModuleLeaf,
 };
-pub use crate::traversal::Traversal;
+pub use crate::traversal::{Flow, Traversal};
 pub use crate::type_selection::{
     At, Bool, Empty, ExportTree, ImportAt, IterateExports, IterateModule, IterateSources,
     IterateTree, Last, LastBelow, Leaf, LeafIs, ModuleExports, ModuleKey, ModuleLeaf,
