@@ -1,0 +1,22 @@
+error: `#[lazy]` needs a field of type `nject::Lazy<T>` or `nject::LazyLock<T>`
+ --> tests/ui/lazy_field_of_another_type.rs:9:9
+  |
+9 |     db: Option<Db>,
+  |         ^^^^^^^^^^
+
+error[E0277]: `#[lazy]` needs a field of type `nject::Lazy<T>` or `nject::LazyLock<T>`, not `std::sync::LazyLock<Db>`
+  --> tests/ui/lazy_field_of_another_type.rs:16:9
+   |
+16 |     db: std::sync::LazyLock<Db>,
+   |         ^^^ not a cache of nject
+   |
+   = help: the trait `nject::Cache` is not implemented for `std::sync::LazyLock<Db>`
+   = note: `Lazy<T>` is single-threaded; `LazyLock<T>` (with the `std` feature) can be shared between threads
+help: the following other types implement trait `nject::Cache`
+  --> src/lazy.rs
+   |
+   | impl<T> Cache for Lazy<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `Lazy<T>`
+...
+   | impl<T> Cache for LazyLock<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nject::LazyLock<T>`

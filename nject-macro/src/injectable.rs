@@ -2,6 +2,7 @@ use crate::core::{
     DeriveInput, InjectExpr, all_item, borrow_fn, error, fresh_ident, input_binding, input_bound,
     rename_lifetime, uses_params,
 };
+use crate::lazy::{is_lazy, uninit};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, GenericParam, Ident, PatType};
@@ -47,35 +48,35 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         }
         None => quote! {},
     };
+    // A `#[lazy]` field without a factory is created empty: its value is created on first use.
+    let lazy = fields.iter().map(is_lazy).collect::<Vec<_>>();
+    let value = |i: usize, attr: &Option<InjectExpr>| match attr {
+        Some(attr) => factory_body(&generic_params, &provider_param, &attr.inputs, &attr.body),
+        None if lazy[i] => uninit(types[i]),
+        None => quote! { provider.provide() },
+    };
     let creation_output = match keys.is_empty() && !types.is_empty() {
         true => {
-            let items = types.iter().zip(&attributes).map(|(_, a)| match a {
-                Some(attr) => {
-                    factory_body(&generic_params, &provider_param, &attr.inputs, &attr.body)
-                }
-                None => quote! { provider.provide() },
-            });
+            let items = attributes.iter().enumerate().map(|(i, a)| value(i, a));
             quote! { #ident(#(#items),*) }
         }
         false => {
-            let items = keys.iter().zip(&attributes).map(|(k, a)| match a {
-                Some(attr) => {
-                    let body =
-                        factory_body(&generic_params, &provider_param, &attr.inputs, &attr.body);
-                    quote! { #k: #body }
-                }
-                None => quote! { #k: provider.provide() },
+            let items = keys.iter().zip(&attributes).enumerate().map(|(i, (k, a))| {
+                let value = value(i, a);
+                quote! { #k: #value }
             });
             quote! { #ident { #(#items),* } }
         }
     };
     // The fields are provided as is, the factory inputs through `ProvideInput` (see `borrow_fn`).
     let mut bounds = Vec::<_>::with_capacity(types.len());
-    for (t, a) in types.iter().zip(&attributes) {
+    for (i, (t, a)) in types.iter().zip(&attributes).enumerate() {
         if let Some(attr) = a {
             for input in &attr.inputs {
                 bounds.push(input_bound(input, &quote! { 'prov }));
             }
+        } else if lazy[i] {
+            continue;
         } else {
             bounds.push(quote! { ::nject::Provider<'prov, #t> });
         }

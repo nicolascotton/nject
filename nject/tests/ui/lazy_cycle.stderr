@@ -1,0 +1,26 @@
+error[E0275]: overflow evaluating the requirement `for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Repo: nject::OfBorrow<&()>`
+  --> tests/ui/lazy_cycle.rs:17:22
+   |
+17 |     let _ = provider.provide::<&Db>();
+   |                      ^^^^^^^
+   |
+   = help: consider increasing the recursion limit by adding a `#![recursion_limit = "256"]` attribute to your crate (`$CRATE`)
+   = note: required for `Provider` to implement `nject::ProvideInput<'_, for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Repo>`
+note: required for `Provider` to implement `nject::ProvideAt<'_, 0, &Db>`
+  --> tests/ui/lazy_cycle.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `nject::ProvideAt<'_, 0, &Db>`
+note: required for `Provider` to implement `nject::Provider<'_, &Db>`
+  --> tests/ui/lazy_cycle.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ unsatisfied trait bound
+   = note: 126 redundant requirements hidden
+   = note: required for `Provider` to implement `nject::Provider<'_, &Db>`
+note: required by a bound in `Provider::provide`
+  --> tests/ui/lazy_cycle.rs:7:1
+   |
+ 7 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Provider::provide`
+   = note: this error originates in the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

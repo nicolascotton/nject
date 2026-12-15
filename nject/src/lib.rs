@@ -3,7 +3,17 @@
 #![allow(clippy::needless_doctest_main)]
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "std")]
+extern crate std;
+
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
+
+mod lazy;
+pub use lazy::Lazy;
+#[cfg(feature = "std")]
+pub use lazy::LazyLock;
+#[doc(hidden)]
+pub use lazy::{Cache, OwnerOf};
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};

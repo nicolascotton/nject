@@ -1,0 +1,5 @@
+error: a struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself
+ --> tests/ui/lazy_on_module_and_provider.rs:9:5
+  |
+9 |     #[lazy(|| Db)]
+  |     ^^^^^^^^^^^^^^

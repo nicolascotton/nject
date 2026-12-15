@@ -1,8 +1,10 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, all_check, at_borrow, borrow_fn,
-    collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident, input_binding,
-    input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref, type_key::written_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, MODULE_BUNDLE, all_check, at_borrow,
+    borrow_fn, collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident,
+    input_binding, input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref,
+    type_key::written_key,
 };
+use crate::lazy::{LazyField, is_lazy, uninit};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
@@ -110,6 +112,17 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
     }
 
     ensure_unique_imports(import_attr_indexes.iter().map(|i| &fields[*i].ty))?;
+    let lazies = LazyField::all(fields.iter().copied())?;
+    // A module's lazy values are created from the provider importing it: on a struct that is also
+    // a provider, two providers would create the same value.
+    if let Some(lazy) = fields.iter().find(|f| is_lazy(f)) {
+        if input.attrs.iter().any(|a| a.path().is_ident(MODULE_BUNDLE)) {
+            return Err(syn::Error::new_spanned(
+                lazy.attrs.iter().find(|a| a.path().is_ident("lazy")),
+                "a struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself",
+            ));
+        }
+    }
 
     let fields_path_prefix = quote! {};
     // The struct's lint attributes, for the impls that the import chain generates.
@@ -136,6 +149,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         &fields_path_prefix,
         &fields,
         &provide_attr_indexes,
+        LazySources::Owner(&lazies),
         &short,
     );
     let import_outputs = gen_imports_for_import_attr(
@@ -170,6 +184,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         provide_attr_indexes: &provide_attr_indexes,
         provide_input_attr: &provide_input_attr,
         scope_input_attr: &scope_attr,
+        lazies: &lazies,
         short: &short,
         lint_attrs: &lint_attrs,
     })?;
@@ -292,6 +307,8 @@ fn gen_imports_for_import_attr(
                 }
                 _ => quote! { #ty },
             };
+            let provider_type = quote! { #ident<#(#generic_keys),*> };
+            let owner = gen_owner_of(ty, generic_params, &provider_type, where_predicates, &provider_type, &quote! { self });
             quote! {
 
                 impl<#(#generic_params),*> ::nject::Import<#ty_output> for #ident<#(#generic_keys),*>
@@ -302,6 +319,8 @@ fn gen_imports_for_import_attr(
                         &self.#fields_path_prefix #field_key
                     }
                 }
+
+                #owner
             }
         })
         .collect();
@@ -324,6 +343,33 @@ fn gen_imports_for_import_attr(
         outputs.push(chain);
     }
     Ok(outputs)
+}
+
+/// The `nject::OwnerOf` impl of a provider (`provider_type`) for a module it imports as `ty`:
+/// `owner` (of type `owner_type`) creates the module's `#[lazy]` values. Only for a module imported
+/// by value: a module imported by reference may be shared by other providers.
+fn gen_owner_of(
+    ty: &Type,
+    generic_params: &[&GenericParam],
+    provider_type: &proc_macro2::TokenStream,
+    where_predicates: &proc_macro2::TokenStream,
+    owner_type: &proc_macro2::TokenStream,
+    owner: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    if let Type::Reference(_) = ty {
+        return quote! {};
+    }
+    quote! {
+        impl<'prov, #(#generic_params),*> ::nject::OwnerOf<'prov, #ty> for #provider_type
+            where #where_predicates
+        {
+            type Owner = #owner_type;
+            #[inline]
+            fn owner(&'prov self) -> &'prov #owner_type {
+                #owner
+            }
+        }
+    }
 }
 
 /// Fails if a module is imported twice (ex: `#[import] A` and `#[import] &'a A`), which would
@@ -515,6 +561,8 @@ struct GenUnifiedScopeImportsInput<'a> {
     scope_fields: &'a [&'a Field],
     scope_import_field_indexes: &'a [usize],
     provides: &'a ProvideSources,
+    /// The provider's type.
+    root_type: &'a proc_macro2::TokenStream,
 }
 
 /// Generate unified imports for a scope that combines both root's imports and scope's own imports
@@ -533,6 +581,7 @@ fn gen_unified_scope_imports(
         scope_fields,
         scope_import_field_indexes,
         provides,
+        root_type,
     }: GenUnifiedScopeImportsInput<'_>,
 ) -> syn::Result<Vec<proc_macro2::TokenStream>> {
     // Build Import<Module> impls for root's modules (accessed via root reference)
@@ -553,6 +602,9 @@ fn gen_unified_scope_imports(
                 }
                 _ => quote! { #ty },
             };
+            // The provider owns its modules, also in its scopes.
+            let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+            let owner = gen_owner_of(ty, scope_generic_params, &scope_type, where_predicates, root_type, &quote! { self.#root_path });
             quote! {
                 impl<#(#scope_generic_params),*> ::nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
                     where #where_predicates
@@ -562,6 +614,8 @@ fn gen_unified_scope_imports(
                         &self.#root_path.#field_key
                     }
                 }
+
+                #owner
             }
         })
         .collect();
@@ -580,6 +634,8 @@ fn gen_unified_scope_imports(
                 }
                 _ => quote! { #ty },
             };
+            let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+            let owner = gen_owner_of(ty, scope_generic_params, &scope_type, where_predicates, &scope_type, &quote! { self });
             quote! {
                 impl<#(#scope_generic_params),*> ::nject::Import<#ty_output> for #scope_ident<#(#scope_generic_keys),*>
                     where #where_predicates
@@ -589,6 +645,8 @@ fn gen_unified_scope_imports(
                         &self.#index
                     }
                 }
+
+                #owner
             }
         })
         .collect();
@@ -684,6 +742,22 @@ fn gen_provide_at(
     }
 }
 
+/// How the `#[lazy]` fields of a struct give their values (see `crate::lazy`).
+#[derive(Clone, Copy)]
+enum LazySources<'a> {
+    /// On the struct owning them (a provider, or a scope for its own fields): it creates them.
+    Owner(&'a [Option<LazyField>]),
+    /// The provider's fields, on one of its scopes: the provider creates them, from its own
+    /// dependencies, and the scope gets the same value. `provider_type` names the provider.
+    Provider {
+        lazies: &'a [Option<LazyField>],
+        root_path: &'a syn::Index,
+        provider_type: &'a proc_macro2::TokenStream,
+    },
+}
+
+/// The `nject::ProvideAt` impls of the fields' `#[provide]`s and `#[lazy]` values, in the order of
+/// the fields: a field's `#[provide]`s, then its value if it is `#[lazy]`.
 #[allow(clippy::too_many_arguments)]
 fn gen_providers_for_provide_attr_on_fields(
     sources: &mut ProvideSources,
@@ -694,17 +768,24 @@ fn gen_providers_for_provide_attr_on_fields(
     fields_path_prefix: &proc_macro2::TokenStream,
     fields: &[&Field],
     provide_attr_indexes: &[(usize, Vec<&syn::Attribute>)],
+    lazy_sources: LazySources,
     short: &Lifetime,
 ) -> Vec<proc_macro2::TokenStream> {
     let provider_type = quote! { #ident<#(#generic_keys),*> };
+    let lazies = match lazy_sources {
+        LazySources::Owner(lazies) | LazySources::Provider { lazies, .. } => lazies,
+    };
     let mut outputs = Vec::new();
-    for (i, attrs) in provide_attr_indexes {
-        let field = fields[*i];
-        let index = syn::Index::from(*i);
+    for (i, field) in fields.iter().enumerate() {
+        let index = syn::Index::from(i);
         let field_key = match &field.ident {
             Some(i) => quote! { #i },
             None => quote! { #index },
         };
+        let attrs = provide_attr_indexes
+            .iter()
+            .find(|(j, _)| *j == i)
+            .map_or(&[][..], |(_, attrs)| attrs);
         for a in attrs {
             let (ty, body) = FieldFactoryExpr::of(a)
                 .field_value(&field.ty, quote! { self.#fields_path_prefix #field_key });
@@ -718,6 +799,46 @@ fn gen_providers_for_provide_attr_on_fields(
                 short,
             ));
         }
+        let Some(lazy) = lazies.get(i).and_then(Option::as_ref) else {
+            continue;
+        };
+        let (ty, bounds, body) = match lazy_sources {
+            LazySources::Owner(_) => {
+                let cache = quote! { self.#fields_path_prefix #field_key };
+                let owner_bounds = lazy.owner_bounds(&quote! { Self });
+                (
+                    lazy.output().to_token_stream(),
+                    quote! { #(#owner_bounds)* #where_predicates },
+                    lazy.value(&cache, &quote! { self }, &provider_type),
+                )
+            }
+            LazySources::Provider {
+                root_path,
+                provider_type: root_type,
+                ..
+            } => {
+                // The provider's impl has the same position: its scopes list its sources first,
+                // in the same order.
+                let position = proc_macro2::Literal::usize_unsuffixed(sources.0.len());
+                let ty = replace_self(lazy.output().to_token_stream(), root_type, None);
+                // The scope borrows the provider, which outlives the borrow: the bound states it,
+                // for `&'prov T` to be valid when `T` has the provider's lifetimes.
+                (
+                    ty.clone(),
+                    quote! { #root_type: 'prov + ::nject::ProvideAt<'prov, #position, #ty>, #where_predicates },
+                    quote! { <#root_type as ::nject::ProvideAt<'prov, #position, #ty>>::provide_at(self.#root_path) },
+                )
+            }
+        };
+        outputs.push(gen_provide_at(
+            sources,
+            &provider_type,
+            generic_params,
+            bounds,
+            ty,
+            body,
+            short,
+        ));
     }
     outputs
 }
@@ -1020,6 +1141,8 @@ struct GenScopeOuptutInput<'a> {
     provide_attr_indexes: &'a [(usize, Vec<&'a syn::Attribute>)],
     provide_input_attr: &'a [&'a syn::Attribute],
     scope_input_attr: &'a [&'a syn::Attribute],
+    /// The provider's `#[lazy]` fields, by field index.
+    lazies: &'a [Option<LazyField>],
     short: &'a Lifetime,
     lint_attrs: &'a proc_macro2::TokenStream,
 }
@@ -1036,6 +1159,7 @@ fn gen_scope_output(
         provide_attr_indexes,
         provide_input_attr,
         scope_input_attr,
+        lazies,
         short,
         lint_attrs,
     }: GenScopeOuptutInput<'_>,
@@ -1143,13 +1267,24 @@ fn gen_scope_output(
                 Ok(last)
             })
             .collect::<syn::Result<Vec<_>>>()?;
+        // The scope's own `#[lazy]` fields: each scope creates its values, from what it gives. An
+        // arg is created by the caller.
+        let scope_lazies = LazyField::all(scope_fields.iter().copied())?;
+        for (field, arg) in scope_fields.iter().zip(&arg_scope_fields) {
+            if let (true, Some(attr)) = (*arg, field.attrs.iter().find(|a| a.path().is_ident("lazy"))) {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "an `#[arg]` scope field is given to the scope method: it can't be `#[lazy]`",
+                ));
+            }
+        }
         // Strip #[import] and #[provide] from scope field outputs so #[provider] on the scope
         // struct doesn't process them independently: the scope's imports and provides are
         // generated below, with its provider's, so that its sources are merged.
         let scope_field_outputs = scope_fields.iter().map(|f| {
             let mut f = f.to_owned().to_owned();
             f.ident = None;
-            f.attrs.retain(|a| !a.path().is_ident("import") && !a.path().is_ident("provide"));
+            f.attrs.retain(|a| !["import", "provide", "lazy"].iter().any(|name| a.path().is_ident(name)));
             quote! { #f }
         });
         let root_path = syn::Index::from(scope_fields.len());
@@ -1170,7 +1305,8 @@ fn gen_scope_output(
             },
         };
         let input_provide_outputs = gen_providers_for_provide_attr_on_struct(&mut provides, &scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, provide_input_attr, Some(&provide_scope), short);
-        let provide_outputs = gen_providers_for_provide_attr_on_fields(&mut provides, &scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes, short);
+        let provider_lazies = LazySources::Provider { lazies, root_path: &root_path, provider_type: &provide_scope.provider_type };
+        let provide_outputs = gen_providers_for_provide_attr_on_fields(&mut provides, &scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &fields_path_prefix, fields, provide_attr_indexes, provider_lazies, short);
         // The scope's own fields, after its provider's `#[provide]`s: they win. Imported modules
         // are not implicitly provided, matching root providers (and avoiding conflicts with
         // `#[export(&'prov Self, ...)]`). Other fields give their reference, and what their own
@@ -1182,13 +1318,13 @@ fn gen_scope_output(
         let scope_provide_indexes = scope_fields_without_names.iter().enumerate()
             .map(|(i, f)| {
                 let provides = f.attrs.iter().filter(|a| is_valid_provide(a)).collect::<Vec<_>>();
-                let is_import = f.attrs.iter().any(|a| a.path().is_ident("import"));
+                let is_import = f.attrs.iter().any(|a| a.path().is_ident("import") || a.path().is_ident("lazy"));
                 let has_bare_provide = provides.iter().any(|a| matches!(a.meta, syn::Meta::Path(_)));
                 let implicit = (!is_import && !has_bare_provide).then_some(&provide_attr);
                 (i, implicit.into_iter().chain(provides).collect::<Vec<_>>())
             })
             .collect::<Vec<_>>();
-        let scope_provide_outputs = gen_providers_for_provide_attr_on_fields(&mut provides, &scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &quote! {}, &scope_fields_without_names, &scope_provide_indexes, short);
+        let scope_provide_outputs = gen_providers_for_provide_attr_on_fields(&mut provides, &scope_ident, &scope_generic_params, &scope_generic_keys, where_predicates, &quote! {}, &scope_fields_without_names, &scope_provide_indexes, LazySources::Owner(&scope_lazies), short);
         // Generate unified imports: combines root's imports + scope's own imports
         // into a single chain so Provider<T> and Iterable<T> impls are merged.
         let import_outputs = gen_unified_scope_imports(GenUnifiedScopeImportsInput {
@@ -1203,6 +1339,7 @@ fn gen_scope_output(
             scope_fields,
             scope_import_field_indexes: &scope_import_field_indexes,
             provides: &provides,
+            root_type: &quote! { #ident<#(#generic_keys),*> },
         })?;
         // The fields are created in order, each in a local: a factory gets the fields before it
         // that are shared references, as written (ex: `|work: &'scope Work|` gets the arg
@@ -1234,6 +1371,7 @@ fn gen_scope_output(
                     let body = &factory.body;
                     quote! { { #(#inputs)* #body } }
                 },
+                (false, None) if scope_lazies[i].is_some() => uninit(&scope_fields[i].ty),
                 (false, None) => quote!{self.provide()},
             })
             .collect::<Vec<_>>();

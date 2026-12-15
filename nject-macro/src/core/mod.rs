@@ -13,6 +13,10 @@ use syn::{
     visit_mut::{self, VisitMut},
 };
 
+/// The attribute bundling the struct attributes of a module (see `DeriveInput::pack_attrs`), which
+/// a module always has: other derives on the struct can tell it is a module.
+pub const MODULE_BUNDLE: &str = "__nject_exports";
+
 pub struct DeriveInput {
     input: syn::DeriveInput,
     /// The generic params without their defaults (`T = u8` → `T`), which `impl` blocks don't allow.
@@ -62,14 +66,13 @@ impl DeriveInput {
     /// Bundles the struct attributes named `names` (ex: `#[export(...)]`) into one inert attribute
     /// `#[bundle(...)]`, for the derive generating the code. rustc resolves each inert attribute
     /// of an item as a helper attribute, one level of macro recursion each (the limit is 128 by
-    /// default): a struct with many of them would otherwise fail to compile.
+    /// default): a struct with many of them would otherwise fail to compile. The bundle is added
+    /// even when empty: the other derives of the struct can tell which macros it has.
     pub fn pack_attrs(&mut self, bundle: &Ident, names: &[&str]) {
         let (helpers, mut rest): (Vec<_>, _) = std::mem::take(&mut self.input.attrs)
             .into_iter()
             .partition(|a| names.iter().any(|name| a.path().is_ident(name)));
-        if !helpers.is_empty() {
-            rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
-        }
+        rest.push(syn::parse_quote!(#[#bundle(#(#helpers)*)]));
         self.input.attrs = rest;
     }
 

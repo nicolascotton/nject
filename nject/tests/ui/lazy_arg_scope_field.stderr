@@ -1,0 +1,13 @@
+error: an `#[arg]` scope field is given to the scope method: it can't be `#[lazy]`
+ --> tests/ui/lazy_arg_scope_field.rs:7:16
+  |
+7 | #[scope(#[arg] #[lazy(|| Db)] Lazy<Db>)]
+  |                ^^^^^^^^^^^^^^
+
+warning: unused import: `Lazy`
+ --> tests/ui/lazy_arg_scope_field.rs:1:13
+  |
+1 | use nject::{Lazy, provider};
+  |             ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

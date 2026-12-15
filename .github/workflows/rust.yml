@@ -21,6 +21,9 @@ jobs:
         run: cargo +stable fmt --all --check
       - name: Build
         run: cargo +stable build --verbose
+      # `nject` is `no_std`: only `LazyLock` needs the `std` feature.
+      - name: Build without std
+        run: cargo +stable build --verbose -p nject --no-default-features --features macro
       # The UI tests check the compile errors against the latest stable Rust, on purpose: a new
       # release changing them fails here. Review and update them with
       # `TRYBUILD=overwrite cargo +stable test --test ui`.
