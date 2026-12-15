@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, PROVIDER_BUNDLE, elide_to_prov, error, fresh_ident,
-    input_binding, input_bound, names_lifetime, reject_all_of_output,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, PROVIDER_BUNDLE, dedup_bounds, elide_to_prov,
+    error, fresh_ident, input_binding, input_bound, names_lifetime, reject_all_of_output,
     type_key::{tokens_key, tokens_written_key},
     used_params,
 };
@@ -177,7 +177,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 let bindings = inputs.iter().map(|input| {
                     input_binding(input, &quote! { provider }, &provider_ty, &quote! { 'prov })
                 });
-                (bounds.collect(), quote! { #(#bindings)* #value })
+                (dedup_bounds(bounds), quote! { #(#bindings)* #value })
             }
             ExportStructInput::Lazy(_, i) => {
                 let lazy = lazies[*i].as_ref().expect("a `#[lazy]` field");
@@ -216,7 +216,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let iter_match_outputs = values.iter().enumerate().map(|(index, (_, value))| {
                 quote! { #index => #value, }
             });
-            let prov_types = values.iter().flat_map(|(bounds, _)| bounds);
+            let prov_types = dedup_bounds(values.iter().flat_map(|(bounds, _)| bounds.iter().cloned()));
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).

@@ -1,8 +1,8 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, MODULE_BUNDLE, all_check, at_borrow,
-    borrow_fn, collection::group_by, elide_to, elide_to_prov, ensure_path_only_attr, error,
-    fresh_ident, input_binding, input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref,
-    type_key::written_key,
+    borrow_fn, collection::group_by, dedup_bounds, elide_to, elide_to_prov, ensure_path_only_attr,
+    error, fresh_ident, input_binding, input_bound, lint_attrs, reject_all_of_output,
+    shorten_shared_ref, type_key::written_key,
 };
 use crate::lazy::{LazyField, ensure_single_owner, uninit};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
@@ -903,9 +903,11 @@ fn gen_providers_for_provide_attr_on_struct(
             let bindings = inputs.iter().map(|input| {
                 input_binding(input, &quote! { self }, &provider_type, &quote! { 'prov })
             });
-            let input_bounds = inputs
-                .iter()
-                .map(|input| input_bound(input, &quote! { 'prov }));
+            let input_bounds = dedup_bounds(
+                inputs
+                    .iter()
+                    .map(|input| input_bound(input, &quote! { 'prov })),
+            );
             let body = quote! {
                 #(#bindings)*
                 #value

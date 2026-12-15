@@ -1,6 +1,8 @@
 //! `#[lazy]` fields: a field of type `Lazy<T>` or `LazyLock<T>` gives `&T`, created on the first
 //! request by the factory of the attribute, from the provider owning the field.
-use crate::core::{InjectExpr, borrow_fn, error, input_binding, input_bound, reject_all_of_output};
+use crate::core::{
+    InjectExpr, borrow_fn, dedup_bounds, error, input_binding, input_bound, reject_all_of_output,
+};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spanned};
@@ -81,11 +83,12 @@ impl LazyField {
     /// The bounds of `owner_ty`, the provider owning the field, to create the value.
     pub fn owner_bounds(&self, owner_ty: &TokenStream) -> Vec<TokenStream> {
         let bounds = match &self.factory {
-            Some(factory) => factory
-                .inputs
-                .iter()
-                .map(|input| input_bound(input, &quote! { 'prov }))
-                .collect(),
+            Some(factory) => dedup_bounds(
+                factory
+                    .inputs
+                    .iter()
+                    .map(|input| input_bound(input, &quote! { 'prov })),
+            ),
             None => {
                 let value_fn = borrow_fn(self.value_ty.to_token_stream());
                 vec![quote! { ::nject::ProvideInput<'prov, #value_fn> }]

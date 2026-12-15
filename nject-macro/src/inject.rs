@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, InjectExpr, ensure_unreserved_lifetimes, error, fresh_ident, input_bound,
-    with_lint_attrs,
+    DeriveInput, InjectExpr, dedup_bounds, ensure_unreserved_lifetimes, error, fresh_ident,
+    input_bound, with_lint_attrs,
 };
 use crate::injectable::factory_body;
 use proc_macro::TokenStream;
@@ -26,11 +26,12 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         false => quote! { 'prov: #(#lifetime_keys)+*, },
         true => quote! {},
     };
-    let input_bounds = attributes
-        .inputs
-        .iter()
-        .map(|input| input_bound(input, &quote! { 'prov }))
-        .collect::<Vec<_>>();
+    let input_bounds = dedup_bounds(
+        attributes
+            .inputs
+            .iter()
+            .map(|input| input_bound(input, &quote! { 'prov })),
+    );
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
             let predicates = &w.predicates;

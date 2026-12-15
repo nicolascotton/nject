@@ -180,12 +180,31 @@ pub fn fresh_ident(mut name: Ident, tokens: &TokenStream) -> Ident {
 /// For a factory input (ex: `|config: &Config| ...`), Rust's function return lifetime elision ties
 /// omissions to the borrow (`&Config`, `Wrapper<'_>`, and `Wrapper` for `Wrapper<'a>`), while
 /// higher-ranked ones are kept (`&str` in `fn(&str)`).
+///
+/// The borrow is always named (`&Config`, `&'_ Config` and `&'prov Config` are the same function),
+/// so that the bounds of an input type are written the same way, whatever its spelling: see
+/// [`dedup_bounds`].
 pub fn borrow_fn(ty: TokenStream) -> TokenStream {
     // Errors about the bound point at the type.
     let span = ty.span();
+    let ty = match syn::parse2::<Type>(ty.clone()) {
+        Ok(parsed) => elide_to_prov(&parsed).to_token_stream(),
+        Err(_) => ty,
+    };
     let ty = rename_lifetime(ty, "prov", BORROW_FN_LIFETIME);
     let lifetime = Lifetime::new(&format!("'{BORROW_FN_LIFETIME}"), span);
     quote_spanned! {span=> for<#lifetime> fn(&#lifetime ()) -> #ty }
+}
+
+/// The bounds without duplicates, in order. rustc rejects a higher-ranked bound written twice in a
+/// where clause as ambiguous (ex: `ProvideInput<'prov, for<'a> fn(&'a ()) -> &'a Config>`, for two
+/// factory inputs of type `&Config`).
+pub fn dedup_bounds(bounds: impl IntoIterator<Item = TokenStream>) -> Vec<TokenStream> {
+    let mut seen = std::collections::HashSet::new();
+    bounds
+        .into_iter()
+        .filter(|bound| seen.insert(bound.to_string()))
+        .collect()
 }
 
 /// The type at the provider borrow of a type written as a function of the borrow (see

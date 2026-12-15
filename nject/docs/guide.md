@@ -651,6 +651,11 @@ different lifetimes (`&'static Config` and `&'prov Config`). A type can't be bot
 exported on a module struct and `#[injectable]`, nor exported on a module field and
 given by a `#[provide]`.
 
+**"Type annotations needed: cannot satisfy `ProvideInput`."** Factory inputs of the same
+struct name a type with lifetimes written two ways, one of them hidden (ex: `View` and
+`View<'_>` for a `View<'a>`): macros can't tell they are the same type. Write them the
+same way.
+
 **"Overflow evaluating the requirement."** Check for a dependency cycle through
 factory inputs before raising the crate's `recursion_limit`: a factory requesting its
 own output, directly or through other types.

@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, InjectExpr, all_item, borrow_fn, error, fresh_ident, input_binding, input_bound,
-    rename_lifetime, uses_params,
+    DeriveInput, InjectExpr, all_item, borrow_fn, dedup_bounds, error, fresh_ident, input_binding,
+    input_bound, rename_lifetime, uses_params,
 };
 use crate::lazy::{is_lazy, uninit};
 use proc_macro2::{Span, TokenStream};
@@ -81,7 +81,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
             bounds.push(quote! { ::nject::Provider<'prov, #t> });
         }
     }
-    bounds.dedup_by(|a, b| a.to_string() == b.to_string());
+    let bounds = dedup_bounds(bounds);
     Ok(quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
