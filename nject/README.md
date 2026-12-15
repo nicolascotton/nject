@@ -9,7 +9,8 @@ struct fields. `nject` generates the code to build the type you ask for, and Rus
 checks that the dependencies exist and the borrows are valid.
 
 No runtime registry or heap allocation is required: the generated code is what you
-would write by hand, as the [benchmarks][bench] show. `no_std` works out of the box.
+would write by hand, as the [benchmarks][bench] show. `no_std` is supported (see
+[Installation](#installation)).
 
 ## Installation
 

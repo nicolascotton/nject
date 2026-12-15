@@ -429,9 +429,9 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
 
 /// A factory input that gets every value of `T`, as an [`Iter`]: `|values: All<T>| ...`.
 ///
-/// It works in the factories of `#[inject]`, `#[provide]`, `#[export]` and `#[lazy]`, and
-/// iterates like the provider's `iter` method: the exports of the imported modules, in import
-/// order, then the `#[provide]`s, each value created as it is reached.
+/// It works in the factories of `#[inject]`, `#[provide]`, `#[export]`, `#[lazy]` and scope
+/// fields, and iterates like the provider's `iter` method: the exports of the imported modules,
+/// in import order, then the `#[provide]`s, each value created as it is reached.
 ///
 /// The input is never an `All`: the macros give it the iterator. The type itself only names the
 /// input, so it must be imported. To request a type of your own named `All`, qualify it (ex:
