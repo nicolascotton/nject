@@ -3,7 +3,7 @@
 
 use crate::core::{Factory, elide_to_prov, error};
 use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use quote::quote_spanned;
 use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spanned};
 
 /// A `#[lazy]` field.
@@ -22,8 +22,12 @@ pub(crate) struct LazyField {
 /// caches: the macros recognize them by name only.
 pub(crate) fn value(path: &TokenStream, field_ty: Span, init: TokenStream) -> TokenStream {
     // A field of another type is reported at its type.
-    let cache = quote::quote_spanned!(field_ty=> ::nject::__private::Cache::get_or_init);
-    quote! { #cache(&#path, move || { #init }) }
+    // The field is a path from `self`, which keeps resolving with this span.
+    let path = path.clone().into_iter().map(|mut token| {
+        token.set_span(field_ty);
+        token
+    });
+    quote_spanned! {field_ty=> ::nject::__private::Cache::get_or_init(&#(#path)*, move || { #init }) }
 }
 
 /// The `T` of a `Lazy<T>` or `LazyLock<T>` field type, as written: the type argument of a path
