@@ -497,6 +497,9 @@ Limitations:
 1. An `#[arg]` is given to the scope method: it can't have a factory, and a factory
    can only get the fields before it that are shared references. A field holding an
    owned value is moved into the scope.
+1. A scope field's factory can't use `self`: a scope is also `#[injectable]`, and
+   injecting it runs the factory where there is no `self`. Take what it needs as factory
+   inputs. A `#[lazy]` factory can: its `self` is the scope.
 1. A provider's `#[provide]` whose factory inputs are only given by a scope is only
    available in the scope. Its value must still compile for the provider: what it uses
    besides its factory inputs (ex: `self.provide()`) can't be only provided by a scope.
@@ -576,7 +579,9 @@ Limitations:
 1. Cycles between lazy values through their factory inputs are rejected at compile
    time. Through the body of a factory (ex: `self.provide()`), they aren't detected: a
    `LazyLock` requested by its own factory panics, and a `Lazy` panics if the nested
-   request creates the value, else overflows the stack.
+   request creates the value, else overflows the stack. Two `LazyLock`s whose factories
+   request each other, first requested by different threads, wait for each other
+   forever, as with `std::sync::LazyLock`.
 1. The type of a `#[lazy]` field is recognized by its name, `Lazy` or `LazyLock`: a
    type alias of one of them isn't.
 
