@@ -37,10 +37,10 @@ pub use lazy::Lazy;
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 
-/// Runs the examples of the guide as doc tests. The guide is outside the crate, so it is only
-/// included when collecting them.
+/// Runs the examples of the guide as doc tests. Its links are written for GitHub, so it isn't
+/// part of the documentation.
 #[cfg(doctest)]
-#[doc = include_str!("../../docs/guide.md")]
+#[doc = include_str!("../docs/guide.md")]
 pub struct Guide;
 
 /// Provide a value for a specified type. Implemented by `#[provider]`, for the types it can provide
