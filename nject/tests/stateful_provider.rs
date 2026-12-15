@@ -321,3 +321,49 @@ fn bounds_for_every_provider_borrow_should_accept_providers_with_lifetimes() {
     assert_eq!(from_provider, expected);
     assert_eq!(from_scope, expected);
 }
+
+#[test]
+fn factory_inputs_of_the_same_type_should_be_given_whatever_their_lifetime_is_written() {
+    // Given
+    use nject::{Lazy, init, inject};
+    struct Config(u8);
+    #[injectable]
+    struct Other;
+    // `&Config`, `&'_ Config` and `&'prov Config` are the same input: in the same factory, or in
+    // several factories of a struct, adjacent or not.
+    #[injectable]
+    struct Fields(
+        #[inject(|c: &Config| c.0)] u8,
+        Other,
+        #[inject(|c: &'prov Config| c.0 + 1)] u8,
+        #[inject(|c: &'_ Config, d: &Config| c.0 + d.0)] u8,
+    );
+    #[inject(|c: &Config, d: &'prov Config| Self(c.0 * d.0))]
+    struct Typed(u8);
+    #[injectable]
+    #[module]
+    #[export(u32, |c: &Config| c.0 as u32)]
+    #[export(u32, |c: &'prov Config| c.0 as u32 + 1)]
+    struct Numbers;
+    #[injectable]
+    #[provider]
+    #[provide(&'prov Config, &Config(2))]
+    #[provide(u16, |c: &Config, d: &'prov Config| (c.0 + d.0) as u16)]
+    struct Provider {
+        #[import]
+        numbers: Numbers,
+        #[lazy(|c: &Config, d: &'_ Config| (c.0 * 10 + d.0) as u64)]
+        lazy: Lazy<u64>,
+    }
+    let provider: Provider = init!();
+    // When
+    let fields = provider.provide::<Fields>();
+    let typed = provider.provide::<Typed>();
+    let numbers = provider.iter::<u32>().collect::<Vec<_>>();
+    // Then
+    assert_eq!((fields.0, fields.2, fields.3), (2, 3, 4));
+    assert_eq!(typed.0, 4);
+    assert_eq!(numbers, [2, 3]);
+    assert_eq!(provider.provide::<u16>(), 4);
+    assert_eq!(*provider.provide::<&u64>(), 22);
+}
