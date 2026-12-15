@@ -1271,13 +1271,19 @@ fn gen_scope_output(
                 ));
             }
         }
-        // Strip #[import] and #[provide] from scope field outputs so #[provider] on the scope
-        // struct doesn't process them independently: the scope's imports and provides are
-        // generated below, with its provider's, so that its sources are merged.
-        let scope_field_outputs = scope_fields.iter().map(|f| {
+        // Strip #[import], #[provide] and #[lazy] from scope field outputs so #[provider] on the
+        // scope struct doesn't process them independently: the scope's imports, provides and lazy
+        // values are generated below, with its provider's, so that its sources are merged. A scope
+        // is also `#[injectable]`: injected, a lazy field is created empty, as by the scope method,
+        // unless it has a factory.
+        let scope_field_outputs = scope_fields.iter().zip(&scope_lazies).map(|(f, lazy)| {
             let mut f = f.to_owned().to_owned();
             f.ident = None;
             f.attrs.retain(|a| !["import", "provide", "lazy"].iter().any(|name| a.path().is_ident(name)));
+            if lazy.is_some() && !f.attrs.iter().any(|a| a.path().is_ident("inject")) {
+                let empty = uninit(&f.ty);
+                f.attrs.push(syn::parse_quote!(#[inject(#empty)]));
+            }
             quote! { #f }
         });
         let root_path = syn::Index::from(scope_fields.len());
