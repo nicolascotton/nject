@@ -1,4 +1,4 @@
-use nject::{Iterable, init, injectable, module, provider};
+use nject::{All, Iterable, init, injectable, module, provider};
 use std::vec;
 
 #[test]

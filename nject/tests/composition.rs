@@ -1,4 +1,4 @@
-use nject::{Lazy, init, injectable, module, provider};
+use nject::{All, Lazy, init, injectable, module, provider};
 
 #[test]
 fn provider_and_module_share_imports_in_both_attribute_orders() {

@@ -164,9 +164,11 @@ pub(super) fn gen_scope_output(
                             "an `#[arg]` scope field is given to the scope method: it can't have `#[inject]`",
                         ));
                     }
-                    last = Some(attr.parse_args::<Factory>().map_err(|e| {
+                    let parsed = attr.parse_args::<Factory>().map_err(|e| {
                         error::combine(syn::Error::new(attr.span(), "Unable to parse inject attribute"), e)
-                    })?);
+                    })?;
+                    parsed.reject_previous()?;
+                    last = Some(parsed);
                 }
                 Ok(last)
             })

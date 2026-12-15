@@ -34,6 +34,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                         e,
                     )
                 })?;
+                parsed.reject_previous()?;
                 last = Some(parsed);
             }
             Ok(last)

@@ -1,4 +1,4 @@
-use nject::{Lazy, init, inject, injectable, module, provider};
+use nject::{All, Lazy, Previous, init, inject, injectable, module, provider};
 
 #[test]
 fn same_output_collections_skip_factories_and_caches() {
@@ -144,6 +144,8 @@ fn markers_from_macro_fragments_and_parentheses_keep_their_meaning() {
     assert_eq!(app.provide::<Total>().0, 23);
     assert_eq!(app.provide::<&Value>().0, 5);
 
+    // Rust warns about the parentheses, as for any closure input.
+    #[allow(unused_parens)]
     #[provider]
     #[provide(u8, 3)]
     #[provide(u8, |x: (Previous<u8>)| x + 1)]
@@ -157,16 +159,71 @@ fn markers_from_macro_fragments_and_parentheses_keep_their_meaning() {
         #[nject::injectable]
         pub struct All<T>(pub T);
     }
-    use user::All;
-    macro_rules! cache {
-        ($ty:ty) => {
-            #[provider]
-            #[provide(u8, 7)]
-            struct Cache(#[lazy] Lazy<$ty>);
-        };
+    {
+        use user::All;
+        macro_rules! cache {
+            ($ty:ty) => {
+                #[provider]
+                #[provide(u8, 7)]
+                struct Cache(#[lazy] Lazy<$ty>);
+            };
+        }
+        cache!(All<u8>);
+        assert_eq!(Cache(Lazy::uninit()).provide::<&All<u8>>().0, 7);
     }
-    cache!(All<u8>);
-    assert_eq!(Cache(Lazy::uninit()).provide::<&All<u8>>().0, 7);
+}
+
+#[test]
+fn all_is_an_iter_in_every_kind_of_factory() {
+    // Only compiles for an `Iter`, which is cloneable, printable and double-ended.
+    fn total<'p, P: nject::Iterable<'p, u8>>(xs: nject::Iter<'p, P, u8>) -> u8 {
+        assert!(format!("{:?}", xs.clone()).starts_with("Iter"));
+        assert_eq!(xs.len(), xs.clone().count());
+        xs.rev().sum()
+    }
+    // Qualified paths name the same input, even with the import.
+    #[allow(unused_qualifications)]
+    #[module]
+    #[export(u8, 1)]
+    // Its own output: the exports before it.
+    #[export(u8, |xs: nject::All<u8>| total(xs) + 1)]
+    // Another output: the provider's sources.
+    #[export(u16, |xs: All<u8>| total(xs).into())]
+    struct Numbers;
+    #[injectable]
+    struct Injected(#[inject(|xs: All<u8>| total(xs))] u8);
+    #[allow(unused_qualifications)]
+    #[provider]
+    #[provide(u8, |xs: ::nject::All<u8>| total(xs) + 7)]
+    // A body using `self` gets its inputs as arguments.
+    #[provide(u32, |xs: All<u8>| u32::from(total(xs)) + u32::from(self.provide::<u16>()))]
+    struct App(
+        #[import] Numbers,
+        #[lazy(|xs: All<u8>| u64::from(total(xs)))] Lazy<u64>,
+    );
+    let app = App(Numbers, Lazy::uninit());
+    assert_eq!(app.iter::<u8>().collect::<Vec<_>>(), [1, 2, 10]);
+    assert_eq!(app.provide::<u16>(), 13);
+    assert_eq!(app.provide::<Injected>().0, 13);
+    assert_eq!(app.provide::<u32>(), 26);
+    assert_eq!(*app.provide::<&u64>(), 13);
+
+    // A module importing modules gives its private matches.
+    #[module]
+    #[export(u64, |xs: All<u8>| total(xs).into())]
+    struct Wrapper(#[import] Numbers);
+    #[provider]
+    struct Outer(#[import] Wrapper);
+    assert_eq!(Outer(Wrapper(Numbers)).provide::<u64>(), 3);
+
+    // While a provider is created, the sources before a factory.
+    #[injectable]
+    #[provider]
+    #[provide(u8, 2)]
+    #[provide(u8, |xs: All<u8>| total(xs) + 1)]
+    struct Staged(u8);
+    let staged: Staged = init!();
+    assert_eq!((staged.0, staged.provide::<u8>()), (3, 3));
 }
 
 #[test]

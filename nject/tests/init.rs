@@ -1,4 +1,4 @@
-use nject::{init, injectable, module, provider};
+use nject::{All, Previous, init, injectable, module, provider};
 
 #[test]
 fn a_zero_input_constructor_can_still_be_overridden_by_a_borrowing_export() {

@@ -1,4 +1,4 @@
-use nject::provider;
+use nject::{All, provider};
 
 #[provider]
 #[provide(u16, |all: All<u32>| all.count() as u16)]
