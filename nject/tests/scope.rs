@@ -966,3 +966,64 @@ fn scope_field_with_a_bare_provide_attr_should_give_its_reference_once() {
     // Then
     assert_eq!(values, vec![1]);
 }
+
+#[test]
+fn scope_fields_with_a_factory_should_be_created_with_it() {
+    // Given
+    struct Config(u8);
+    struct Work(u8);
+    #[injectable]
+    struct Label(#[inject(String::from("injected"))] String);
+    // Keeps the unit of work for the scope's lifetime.
+    #[injectable]
+    struct Handler<'a>(&'a Work);
+    #[module]
+    struct HandlerModule<'a> {
+        #[export]
+        handler: Handler<'a>,
+    }
+    // A factory gets what the provider gives, and the fields before it that are shared
+    // references, as written: an input naming `'scope` gets the arg, which only the scope holds.
+    #[provider]
+    #[scope(#[inject(|config: &Config| Label(format!("config {}", config.0)))] Label)]
+    #[scope(work: #[arg] &'scope Work)]
+    #[scope(work: #[inject(|work: &'scope Work| Handler(work))] Handler<'scope>)]
+    #[scope(module: #[arg] &'scope Work)]
+    #[scope(module: #[import] #[inject(|work: &'scope Work| HandlerModule { handler: Handler(work) })] HandlerModule<'scope>)]
+    struct Provider(#[provide] Config);
+    let provider = Provider(Config(3));
+    let work = Work(5);
+    // When
+    let scope = provider.scope();
+    let work_scope = provider.work_scope(&work);
+    let module_scope = provider.module_scope(&work);
+    let handlers = [
+        work_scope.provide::<&Handler>().0,
+        module_scope.provide::<&Handler>().0,
+    ];
+    // Then
+    assert_eq!(scope.provide::<&Label>().0, "config 3");
+    assert_eq!(handlers.map(|w| w.0), [5, 5]);
+    assert!(handlers.iter().all(|w| core::ptr::eq(*w, &work)));
+}
+
+#[test]
+fn scope_field_factories_should_create_a_value_for_each_scope() {
+    // Given
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static NEXT: AtomicU8 = AtomicU8::new(0);
+    struct Session(u8);
+    #[provider]
+    #[scope(#[inject(Session(NEXT.fetch_add(1, Ordering::SeqCst)))] Session)]
+    struct Provider;
+    // When
+    let (first, second) = (Provider.scope(), Provider.scope());
+    // Then
+    assert_eq!(
+        (
+            first.provide::<&Session>().0,
+            second.provide::<&Session>().0
+        ),
+        (0, 1)
+    );
+}

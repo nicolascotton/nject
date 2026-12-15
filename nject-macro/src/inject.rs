@@ -1,26 +1,11 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, borrow_fn, ensure_unreserved_lifetimes, error, fresh_ident,
+    DeriveInput, InjectExpr, borrow_fn, ensure_unreserved_lifetimes, error, fresh_ident,
     with_lint_attrs,
 };
 use crate::injectable::factory_body;
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{
-    Error, Expr, PatType, Token,
-    parse::{Parse, ParseStream},
-};
-
-struct InjectExpr(Box<Expr>, Vec<PatType>);
-impl Parse for InjectExpr {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(Token![|]) {
-            let expr = FactoryExpr::parse(input)?;
-            Ok(InjectExpr(expr.body, expr.inputs))
-        } else {
-            Ok(InjectExpr(input.parse()?, vec![]))
-        }
-    }
-}
+use syn::Error;
 
 pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result<TokenStream> {
     let input = syn::parse::<DeriveInput>(item)?;
@@ -42,7 +27,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         true => quote! {},
     };
     let input_fns = attributes
-        .1
+        .inputs
         .iter()
         .map(|x| borrow_fn(quote::ToTokens::to_token_stream(&*x.ty)))
         .collect::<Vec<_>>();
@@ -53,7 +38,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         }
         None => quote! {},
     };
-    let creation_output = factory_body(&generic_params, &attributes.1, &attributes.0);
+    let creation_output = factory_body(&generic_params, &attributes.inputs, &attributes.body);
     let impl_output = quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
