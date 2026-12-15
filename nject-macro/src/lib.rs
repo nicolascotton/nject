@@ -10,7 +10,8 @@ mod lazy;
 mod module;
 mod provider;
 use crate::core::{
-    DeriveInput, MODULE_BUNDLE, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs,
+    DeriveInput, MODULE_BUNDLE, PROVIDER_BUNDLE, ensure_unreserved_lifetimes, item_with_error,
+    with_lint_attrs,
 };
 use finalize::handle_finalize_imports;
 use init::handle_init;
@@ -116,7 +117,7 @@ pub fn module_helper_attr(item: TokenStream) -> TokenStream {
 pub fn provider_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
         item,
-        Some("__nject_sources"),
+        Some(PROVIDER_BUNDLE),
         handle_provider,
         provider::gen_provider_core,
     )
@@ -211,7 +212,7 @@ pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
         item,
         "provider",
         quote! { #[derive(::nject::ProviderHelperAttr)] },
-        "__nject_sources",
+        PROVIDER_BUNDLE,
         &["provide", "scope"],
     )
 }

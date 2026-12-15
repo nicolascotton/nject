@@ -17,6 +17,9 @@ use syn::{
 /// a module always has: other derives on the struct can tell it is a module.
 pub const MODULE_BUNDLE: &str = "__nject_exports";
 
+/// The attribute bundling the struct attributes of a provider, like `MODULE_BUNDLE`.
+pub const PROVIDER_BUNDLE: &str = "__nject_sources";
+
 pub struct DeriveInput {
     input: syn::DeriveInput,
     /// The generic params without their defaults (`T = u8` → `T`), which `impl` blocks don't allow.

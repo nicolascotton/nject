@@ -10,4 +10,12 @@ struct Both {
     db: Lazy<Db>,
 }
 
+// Whatever the order of the attributes.
+#[provider]
+#[module]
+struct Reversed {
+    #[lazy(|| Db)]
+    db: Lazy<Db>,
+}
+
 fn main() {}

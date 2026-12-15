@@ -3,7 +3,7 @@
 use crate::core::{InjectExpr, borrow_fn, error, input_binding, input_bound, reject_all_of_output};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
-use syn::{Field, GenericArgument, PathArguments, Type, spanned::Spanned};
+use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spanned};
 
 /// A field marked `#[lazy]`, `#[lazy(value)]` or `#[lazy(|input: Type| value)]`.
 pub struct LazyField {
@@ -154,6 +154,30 @@ fn lazy_inner_type(ty: &Type) -> Option<&Type> {
             }
         }
         _ => None,
+    }
+}
+
+/// Fails if a struct with `#[lazy]` fields is both a module and a provider: its values would be
+/// created by the providers importing it, and by itself. `other_bundle` is the attribute of the
+/// other role (see `MODULE_BUNDLE`). Both derives check: the first one can run before the other
+/// attribute macro is expanded (ex: `#[provider]` written before `#[module]`).
+pub fn ensure_single_owner(
+    attrs: &[Attribute],
+    fields: &[&Field],
+    other_bundle: &str,
+) -> syn::Result<()> {
+    if !attrs.iter().any(|a| a.path().is_ident(other_bundle)) {
+        return Ok(());
+    }
+    match fields
+        .iter()
+        .find_map(|f| f.attrs.iter().find(|a| a.path().is_ident("lazy")))
+    {
+        Some(lazy) => Err(syn::Error::new_spanned(
+            lazy,
+            "a struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself",
+        )),
+        None => Ok(()),
     }
 }
 
