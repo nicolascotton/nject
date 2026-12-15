@@ -1,0 +1,20 @@
+error[E0277]: `Provider` cannot iterate over `u8`
+ --> tests/ui/all_without_sources.rs:5:25
+  |
+5 | #[provide(u16, |values: All<u8>| values.count() as u16)]
+  |                         ^^^ `u8` is not given by a `#[provide]` of `Provider` or exported by the modules it imports
+  |
+help: the trait `Iterable<'prov, u8>` is not implemented for `Provider`
+ --> tests/ui/all_without_sources.rs:6:1
+  |
+6 | struct Provider;
+  | ^^^^^^^^^^^^^^^
+  = note: iteration covers the types given by the `#[provide]` attributes of `Provider` and exported with `#[export(...)]` on the struct of the modules it imports
+help: the trait `Iterable<'_, u16>` is implemented for `Provider`
+ --> tests/ui/all_without_sources.rs:5:11
+  |
+4 | #[provider]
+  | ----------- in this derive macro expansion
+5 | #[provide(u16, |values: All<u8>| values.count() as u16)]
+  |           ^^^
+  = note: this error originates in the macro `::nject::__nject_finalize_imports` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

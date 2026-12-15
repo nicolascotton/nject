@@ -1,6 +1,6 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, borrow_fn, elide_to_prov, error, fresh_ident,
-    names_lifetime,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident, input_binding,
+    input_bound, names_lifetime, reject_all_of_output,
     type_key::{tokens_key, tokens_written_key},
     used_params,
 };
@@ -53,6 +53,11 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    for export in &struct_exports {
+        if let ExportStructInput::TypeExprFact(ty, inputs, _) = export {
+            reject_all_of_output(inputs, ty)?;
+        }
+    }
     let export_attr_indexes = fields
         .iter()
         .enumerate()
@@ -143,17 +148,24 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
         None => quote! {},
     };
-    // The factory inputs of an export, as functions of the provider borrow (see `borrow_fn`): their
-    // bounds, and their values.
+    // The factory inputs of an export, as functions of the provider borrow (see `borrow_fn`): the
+    // bounds of the provider, and their values.
     let input_fns = |inputs: &[PatType]| {
         inputs
             .iter()
-            .map(|i| borrow_fn(i.ty.to_token_stream()))
+            .map(|i| input_bound(i, &quote! { 'prov }))
             .collect::<Vec<_>>()
     };
     let input_values = |inputs: &[PatType]| {
-        let fns = input_fns(inputs);
-        quote! { #(let #inputs = ::nject::ProvideInput::<'prov, #fns>::provide_input(provider);)* }
+        let bindings = inputs.iter().map(|input| {
+            input_binding(
+                input,
+                &quote! { provider },
+                &provider_param.to_token_stream(),
+                &quote! { 'prov },
+            )
+        });
+        quote! { #(#bindings)* }
     };
     let struct_export_outputs = struct_export_groups
         .iter()
@@ -186,7 +198,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefIterable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #provider_param: #(::nject::ProvideInput<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(#prov_types)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param, index: usize) -> #ty {
@@ -218,7 +230,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefInjectable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #provider_param: #(::nject::ProvideInput<'prov, #prov_types>)+*, #where_predicates
+                        #provider_param: #(#prov_types)+*, #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param) -> #ty {

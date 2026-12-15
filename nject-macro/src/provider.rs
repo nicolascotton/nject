@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, at_borrow, borrow_fn,
-    collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident, input_value,
-    lint_attrs, shorten_shared_ref, type_key::written_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, all_check, at_borrow, borrow_fn,
+    collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident, input_binding,
+    input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref, type_key::written_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -103,6 +103,11 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         provide_input_attr.iter().copied(),
         "provide",
     )?;
+    for attr in &provide_input_attr {
+        if let ProvideStructInput::TypeExprFact(ty, inputs, _) = attr.parse_args()? {
+            reject_all_of_output(&inputs, &ty)?;
+        }
+    }
 
     ensure_unique_imports(import_attr_indexes.iter().map(|i| &fields[*i].ty))?;
 
@@ -757,18 +762,8 @@ fn gen_providers_for_provide_attr_on_struct(
                 ProvideStructInput::TypeExpr(t, v) => (t, vec![], v),
                 ProvideStructInput::TypeExprFact(t, i, v) => (t, i, v),
             };
-            // The inputs as functions of the provider borrow (see `borrow_fn`).
-            let input_types = inputs.iter().map(|i| borrow_fn(i.ty.to_token_stream()));
-            let (ty, inputs, input_types, value) = match scope {
-                None => (
-                    ty.to_token_stream(),
-                    inputs
-                        .iter()
-                        .map(ToTokens::to_token_stream)
-                        .collect::<Vec<_>>(),
-                    input_types.collect::<Vec<_>>(),
-                    value.to_token_stream(),
-                ),
+            let (ty, inputs, value) = match scope {
+                None => (ty.to_token_stream(), inputs, value.to_token_stream()),
                 Some(ProvideScope {
                     root_path,
                     provider_type,
@@ -782,9 +777,8 @@ fn gen_providers_for_provide_attr_on_struct(
                         replace_self_type(ty.to_token_stream()),
                         inputs
                             .iter()
-                            .map(|i| replace_self_type(i.to_token_stream()))
+                            .map(|i| map_input(i, replace_self_type))
                             .collect(),
-                        input_types.map(replace_self_type).collect(),
                         quote! {
                             let #provider: &'prov #provider_type = self.#root_path;
                             #value
@@ -792,12 +786,20 @@ fn gen_providers_for_provide_attr_on_struct(
                     )
                 }
             };
+            // The inputs are resolved with the provider or the scope (`Self`, named: in a scope,
+            // `Self` in the inputs was replaced by the provider).
+            let bindings = inputs.iter().map(|input| {
+                input_binding(input, &quote! { self }, &provider_type, &quote! { 'prov })
+            });
+            let input_bounds = inputs
+                .iter()
+                .map(|input| input_bound(input, &quote! { 'prov }));
             let body = quote! {
-                #(let #inputs = ::nject::ProvideInput::<'prov, #input_types>::provide_input(self);)*
+                #(#bindings)*
                 #value
             };
             let bounds = quote! {
-                #(Self: ::nject::ProvideInput<'prov, #input_types>,)*
+                #(Self: #input_bounds,)*
                 #where_predicates
             };
             gen_provide_at(
@@ -836,11 +838,11 @@ fn gen_factory_input_checks(
         })
         .map(|input| {
             // `Self` is the provider, which this function names: it isn't in an `impl`.
-            let ty = replace_self(
-                at_borrow(borrow_fn(input.ty.to_token_stream())),
-                &provider_type,
-                None,
-            );
+            let input = map_input(&input, |tokens| replace_self(tokens, &provider_type, None));
+            if let Some(check) = all_check(&input, &provider_type, &quote! { 'prov }) {
+                return check;
+            }
+            let ty = at_borrow(borrow_fn(input.ty.to_token_stream()));
             // Errors point at the input type, the turbofish argument.
             quote_spanned! {input.ty.span()=>
                 let _ = provider.provide::<#ty>();
@@ -913,6 +915,23 @@ fn replace_self(
         index += 1;
     }
     output
+}
+
+/// A factory input with `f` applied to its pattern and its type (ex: `replace_self`). Each is kept
+/// as written if the result doesn't parse.
+fn map_input(
+    input: &PatType,
+    f: impl Fn(proc_macro2::TokenStream) -> proc_macro2::TokenStream,
+) -> PatType {
+    let mut input = input.clone();
+    let pat = syn::parse::Parser::parse2(syn::Pat::parse_single, f(input.pat.to_token_stream()));
+    if let Ok(pat) = pat {
+        *input.pat = pat;
+    }
+    if let Ok(ty) = syn::parse2::<Type>(f(input.ty.to_token_stream())) {
+        *input.ty = ty;
+    }
+    input
 }
 
 /// Whether the identifier at `index` starts a nested item. `union` is only a keyword before the
@@ -1208,7 +1227,7 @@ fn gen_scope_output(
                         });
                         let value = match earlier {
                             Some(j) => field_vars[j].to_token_stream(),
-                            None => input_value(input, &quote! { self }, &quote! { 'scope }),
+                            None => return input_binding(input, &quote! { self }, &quote! { Self }, &quote! { 'scope }),
                         };
                         quote! { let #input = #value; }
                     });

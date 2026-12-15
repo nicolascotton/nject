@@ -402,11 +402,153 @@ impl Parse for InjectExpr {
     }
 }
 
-/// The value of a factory input, provided by `provider` for the borrow `'lifetime` (see
-/// `nject::ProvideInput`).
-pub fn input_value(input: &PatType, provider: &TokenStream, lifetime: &TokenStream) -> TokenStream {
-    let input_fn = borrow_fn(input.ty.to_token_stream());
-    quote! { ::nject::ProvideInput::<#lifetime, #input_fn>::provide_input(#provider) }
+/// The `T` of a factory input written `All<T>` or `nject::All<T>` (see `nject::All`). Looks
+/// through parentheses and the invisible group of a `macro_rules!` type fragment (`$t:ty`), which
+/// are the type they contain. Any other path (ex: `self::All<T>`) is an ordinary type; the
+/// generated code checks that `All` is nject's (see `nject::IsAll`).
+pub fn all_item(ty: &Type) -> Option<&Type> {
+    let path = match ty {
+        Type::Path(path) => path,
+        Type::Group(group) => return all_item(&group.elem),
+        Type::Paren(paren) => return all_item(&paren.elem),
+        _ => return None,
+    };
+    let segments = &path.path.segments;
+    let named = match segments.len() {
+        1 => path.path.leading_colon.is_none(),
+        2 => segments[0].ident == "nject" && segments[0].arguments.is_empty(),
+        _ => false,
+    };
+    let last = segments.last()?;
+    if path.qself.is_some() || !named || last.ident != "All" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    match (args.args.len(), args.args.first()) {
+        (1, Some(syn::GenericArgument::Type(item))) => Some(item),
+        _ => None,
+    }
+}
+
+/// The type iterated by an `All<T>` input at the borrow `'lifetime`: `T`, with its elided
+/// lifetimes borrowing the provider, like other inputs (see `borrow_fn`).
+fn all_item_at(item: &Type, lifetime: &TokenStream) -> TokenStream {
+    let item_fn = borrow_fn(item.to_token_stream());
+    quote_spanned! {item.span()=> <#item_fn as ::nject::OfBorrow<&#lifetime ()>>::Value }
+}
+
+/// A check that `provider_ty` can iterate over the `T` of an `All<T>` input at the borrow
+/// `'lifetime`, reported once at the input with `nject::Iterable`'s message, or `None` for
+/// another input.
+pub fn all_check(
+    input: &PatType,
+    provider_ty: &TokenStream,
+    lifetime: &TokenStream,
+) -> Option<TokenStream> {
+    let item = all_item_at(all_item(&input.ty)?, lifetime);
+    // `LEN`, unlike `iter`, has no associated type to report again. The whole path has the span of
+    // the input, so the error is reported there: tokens of the derive can't be joined with it. The
+    // derive's spans resolve names at its call site, like the input's.
+    let check = quote! {
+        let _ = <#provider_ty as ::nject::Iterable<#lifetime, #item>>::LEN;
+    };
+    Some(with_span(check, input.ty.span()))
+}
+
+/// The tokens with the span `span`.
+fn with_span(tokens: TokenStream, span: proc_macro2::Span) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|mut token| {
+            if let TokenTree::Group(g) = &token {
+                let mut group = Group::new(g.delimiter(), with_span(g.stream(), span));
+                group.set_span(span);
+                token = TokenTree::Group(group);
+            }
+            token.set_span(span);
+            token
+        })
+        .collect()
+}
+
+/// The bound that the provider of a factory input needs, at the borrow `'lifetime`: giving it
+/// (see `nject::ProvideInput`), or iterating over `T` for `All<T>`.
+pub fn input_bound(input: &PatType, lifetime: &TokenStream) -> TokenStream {
+    match all_item(&input.ty) {
+        Some(item) => {
+            let item = all_item_at(item, lifetime);
+            quote_spanned! {input.ty.span()=> ::nject::Iterable<#lifetime, #item> }
+        }
+        None => {
+            let input_fn = borrow_fn(input.ty.to_token_stream());
+            quote! { ::nject::ProvideInput<#lifetime, #input_fn> }
+        }
+    }
+}
+
+/// The value of a factory input, from `provider` (of type `provider_ty`) for the borrow
+/// `'lifetime`: what it gives, or the `nject::Iter` over `T` for `All<T>`.
+pub fn input_value(
+    input: &PatType,
+    provider: &TokenStream,
+    provider_ty: &TokenStream,
+    lifetime: &TokenStream,
+) -> TokenStream {
+    match all_item(&input.ty) {
+        Some(item) => {
+            let (written, item) = (&input.ty, all_item_at(item, lifetime));
+            quote_spanned! {input.ty.span()=> {
+                let () = <#written as ::nject::IsAll>::CHECK;
+                ::nject::Iter::<#lifetime, #provider_ty, #item>::new(#provider)
+            }}
+        }
+        None => {
+            let input_fn = borrow_fn(input.ty.to_token_stream());
+            quote! { ::nject::ProvideInput::<#lifetime, #input_fn>::provide_input(#provider) }
+        }
+    }
+}
+
+/// The variable of a factory input, with its value (see `input_value`). An `All<T>` input holds
+/// an `nject::Iter`, not the type it is written with.
+pub fn input_binding(
+    input: &PatType,
+    provider: &TokenStream,
+    provider_ty: &TokenStream,
+    lifetime: &TokenStream,
+) -> TokenStream {
+    let value = input_value(input, provider, provider_ty, lifetime);
+    match all_item(&input.ty) {
+        Some(_) => {
+            let PatType { attrs, pat, .. } = input;
+            quote! { let #(#attrs)* #pat = #value; }
+        }
+        None => quote! { let #input = #value; },
+    }
+}
+
+/// Fails if a factory giving `output` has an `All<T>` input of the same type name: iterating over
+/// `T` would create its own value.
+pub fn reject_all_of_output(inputs: &[PatType], output: &Type) -> syn::Result<()> {
+    let output_key = type_key::written_key(&elide_to_prov(output));
+    let output_name = type_key::tokens_key(&output.to_token_stream());
+    for input in inputs {
+        let Some(item) = all_item(&input.ty) else {
+            continue;
+        };
+        let item = elide_to_prov(item);
+        if type_key::written_key(&item) == output_key
+            || type_key::tokens_key(&item.to_token_stream()) == output_name
+        {
+            return Err(syn::Error::new_spanned(
+                &input.ty,
+                "a factory can't iterate over the type it gives: its own value would be one of them. Give the result another type (ex: a wrapper struct)",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a

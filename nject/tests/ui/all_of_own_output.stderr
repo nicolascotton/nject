@@ -1,0 +1,19 @@
+error: a factory can't iterate over the type it gives: its own value would be one of them. Give the result another type (ex: a wrapper struct)
+ --> tests/ui/all_of_own_output.rs:6:24
+  |
+6 | #[export(u32, |values: All<u32>| values.sum())]
+  |                        ^^^^^^^^
+
+error: a factory can't iterate over the type it gives: its own value would be one of them. Give the result another type (ex: a wrapper struct)
+  --> tests/ui/all_of_own_output.rs:11:26
+   |
+11 | #[provide(&str, |values: All<&str>| values.last().unwrap())]
+   |                          ^^^^^^^^^
+
+warning: unused import: `All`
+ --> tests/ui/all_of_own_output.rs:1:13
+  |
+1 | use nject::{All, module, provider};
+  |             ^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

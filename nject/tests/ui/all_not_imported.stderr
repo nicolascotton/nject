@@ -1,0 +1,5 @@
+error[E0425]: cannot find type `All` in this scope
+ --> tests/ui/all_not_imported.rs:5:25
+  |
+5 | #[provide(u16, |values: All<u8>| values.count() as u16)]
+  |                         ^^^ not found in this scope

@@ -1,5 +1,5 @@
 use crate::core::{
-    DeriveInput, InjectExpr, borrow_fn, ensure_unreserved_lifetimes, error, fresh_ident,
+    DeriveInput, InjectExpr, ensure_unreserved_lifetimes, error, fresh_ident, input_bound,
     with_lint_attrs,
 };
 use crate::injectable::factory_body;
@@ -26,10 +26,10 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         false => quote! { 'prov: #(#lifetime_keys)+*, },
         true => quote! {},
     };
-    let input_fns = attributes
+    let input_bounds = attributes
         .inputs
         .iter()
-        .map(|x| borrow_fn(quote::ToTokens::to_token_stream(&*x.ty)))
+        .map(|input| input_bound(input, &quote! { 'prov }))
         .collect::<Vec<_>>();
     let where_predicates = match &input.generics.where_clause {
         Some(w) => {
@@ -38,12 +38,17 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
         }
         None => quote! {},
     };
-    let creation_output = factory_body(&generic_params, &attributes.inputs, &attributes.body);
+    let creation_output = factory_body(
+        &generic_params,
+        &provider_param,
+        &attributes.inputs,
+        &attributes.body,
+    );
     let impl_output = quote! {
         impl<'prov, #(#generic_params,)*#provider_param> ::nject::Injectable<'prov, #provider_param> for #ident<#(#generic_keys),*>
             where
                 #prov_lifetimes
-                #provider_param: #(::nject::ProvideInput<'prov, #input_fns>)+*, #where_predicates
+                #provider_param: #(#input_bounds)+*, #where_predicates
         {
             #[inline]
             fn inject(provider: &'prov #provider_param) -> #ident<#(#generic_keys),*> {
