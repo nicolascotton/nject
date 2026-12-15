@@ -177,6 +177,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         let body = &lazy.factory.body;
                         let value = crate::lazy::value(
                             &quote! { self.#member },
+                            syn::spanned::Spanned::span(&fields[lazy.index].ty),
                             quote! {
                                 let #provider = <#provider_param as #owner_of>::owner(#provider);
                                 #prelude

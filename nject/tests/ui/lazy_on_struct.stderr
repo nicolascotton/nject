@@ -1,4 +1,4 @@
-error: `#[lazy]` goes on a field of type `Lazy<T>`, not on a struct
+error: `#[lazy]` goes on a field of type `Lazy<T>` or `LazyLock<T>`, not on a struct
  --> tests/ui/lazy_on_struct.rs:7:1
   |
 7 | #[lazy(|| Db)]

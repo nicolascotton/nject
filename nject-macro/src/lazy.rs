@@ -1,8 +1,8 @@
-//! The `#[lazy]` fields of providers, modules and scopes: a `Lazy<T>` giving `&T`, created by the
-//! attribute's factory on the first request (see `nject::Lazy`).
+//! The `#[lazy]` fields of providers, modules and scopes: a `Lazy<T>` or `LazyLock<T>` giving `&T`,
+//! created by the attribute's factory on the first request (see `nject::Lazy`).
 
 use crate::core::{Factory, elide_to_prov, error};
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spanned};
 
@@ -10,7 +10,7 @@ use syn::{Attribute, Field, GenericArgument, PathArguments, Type, spanned::Spann
 pub(crate) struct LazyField {
     /// Its index among the fields of its struct.
     pub index: usize,
-    /// The type it gives: `&T`, for its `Lazy<T>`, with elided lifetimes at the provider borrow
+    /// The type it gives: `&T`, for its `Lazy<T>` or `LazyLock<T>`, with elided lifetimes at the provider borrow
     /// (see `elide_to_prov`).
     pub ty: Type,
     /// The factory of the attribute. A bare `#[lazy]` takes `T`, and gives it back.
@@ -18,13 +18,16 @@ pub(crate) struct LazyField {
 }
 
 /// Cache the factory result in the field at `path` (ex: `self.db`). `init` includes the input
-/// requests, so even those only run on first use. Use UFCS to check the field is nject's `Lazy`.
-pub(crate) fn value(path: &TokenStream, init: TokenStream) -> TokenStream {
-    quote! { ::nject::Lazy::get_or_init(&#path, move || { #init }) }
+/// requests, so even those only run on first use. Call `Cache` to check the field is one of nject's
+/// caches: the macros recognize them by name only.
+pub(crate) fn value(path: &TokenStream, field_ty: Span, init: TokenStream) -> TokenStream {
+    // A field of another type is reported at its type.
+    let cache = quote::quote_spanned!(field_ty=> ::nject::__private::Cache::get_or_init);
+    quote! { #cache(&#path, move || { #init }) }
 }
 
-/// The `T` of a `Lazy<T>` field type, as written: the type argument of a path ending in `Lazy`. The
-/// macros can't resolve types: `nject::Lazy` is recognized by its name.
+/// The `T` of a `Lazy<T>` or `LazyLock<T>` field type, as written: the type argument of a path
+/// ending in one of these names. The macros can't resolve types: see `value`.
 pub(crate) fn lazy_inner_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Paren(p) => lazy_inner_type(&p.elem),
@@ -33,7 +36,8 @@ pub(crate) fn lazy_inner_type(ty: &Type) -> Option<&Type> {
             let segment = p.path.segments.last()?;
             match &segment.arguments {
                 PathArguments::AngleBracketed(args)
-                    if segment.ident == "Lazy" && args.args.len() == 1 =>
+                    if (segment.ident == "Lazy" || segment.ident == "LazyLock")
+                        && args.args.len() == 1 =>
                 {
                     match &args.args[0] {
                         GenericArgument::Type(inner) => Some(inner),
@@ -47,7 +51,7 @@ pub(crate) fn lazy_inner_type(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Whether a field is `#[lazy]`, with a `Lazy<T>` type: an injectable creates it empty (see
+/// Whether a field is `#[lazy]`, with a `Lazy<T>` or `LazyLock<T>` type: an injectable creates it empty (see
 /// `uninit`). Another type is reported by its provider or module.
 pub(crate) fn is_lazy(field: &Field) -> bool {
     lazy_attrs(field).next().is_some() && lazy_inner_type(&field.ty).is_some()
@@ -55,7 +59,7 @@ pub(crate) fn is_lazy(field: &Field) -> bool {
 
 /// The value of a `#[lazy]` field created with its struct: empty, its value created on first use.
 pub(crate) fn uninit() -> Factory {
-    syn::parse_quote!(::nject::Lazy::uninit())
+    syn::parse_quote!(::nject::__private::Cache::uninit())
 }
 
 fn lazy_attrs(field: &Field) -> impl Iterator<Item = &Attribute> {
@@ -67,7 +71,7 @@ pub(crate) fn ensure_on_fields(attrs: &[Attribute]) -> syn::Result<()> {
     match attrs.iter().find(|a| a.path().is_ident("lazy")) {
         Some(attr) => Err(syn::Error::new(
             attr.span(),
-            "`#[lazy]` goes on a field of type `Lazy<T>`, not on a struct",
+            "`#[lazy]` goes on a field of type `Lazy<T>` or `LazyLock<T>`, not on a struct",
         )),
         None => Ok(()),
     }
@@ -104,7 +108,7 @@ pub(crate) fn lazy_fields(
         let Some(inner) = lazy_inner_type(&field.ty) else {
             return Err(syn::Error::new_spanned(
                 &field.ty,
-                "`#[lazy]` needs a field of type `Lazy<T>`: it gives `&T`, created on first use",
+                "`#[lazy]` needs a field of type `Lazy<T>` or `LazyLock<T>`: it gives `&T`, created on first use",
             ));
         };
         for other in &field.attrs {

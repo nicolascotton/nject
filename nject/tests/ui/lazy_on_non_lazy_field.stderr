@@ -1,4 +1,4 @@
-error: `#[lazy]` needs a field of type `Lazy<T>`: it gives `&T`, created on first use
+error: `#[lazy]` needs a field of type `Lazy<T>` or `LazyLock<T>`: it gives `&T`, created on first use
  --> tests/ui/lazy_on_non_lazy_field.rs:6:12
   |
 6 |     value: i32,

@@ -109,7 +109,7 @@ provider's own values. An injectable constructor is the fallback for `provide()`
 | --- | --- |
 | A fresh `T` on each request | `#[injectable]` on `T` |
 | A shared `&T` | `#[provide]` on a provider field or `#[export]` on a module field |
-| A shared `&T` built on first use | `#[lazy]` on a `Lazy<T>` field |
+| A shared `&T` built on first use | `#[lazy]` on a `Lazy<T>` field, or `LazyLock<T>` to share across threads |
 | A fresh value for each scope | `#[scope(T)]` on the provider |
 | A value passed in when creating a scope | `#[scope(#[arg] T)]` on the provider |
 | A custom constructor | `#[inject(...)]` on a type or field, or `#[provide(T, ...)]` on a provider |
@@ -146,7 +146,8 @@ fn main() {
 ```
 
 `init!()` builds an injectable provider from scratch. The client belongs to `App`,
-so both scopes borrow it. `Lazy<T>` uses `core::cell::OnceCell` and is single-threaded.
+so both scopes borrow it. `Lazy<T>` is single-threaded; use `LazyLock<T>` for a provider
+shared between threads.
 
 ## Further reading
 

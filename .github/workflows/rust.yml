@@ -32,9 +32,10 @@ jobs:
       - name: Check without default features
         run: cargo check -p nject --no-default-features --lib
       - name: Check a target without atomic compare-and-swap
+        # Without `std`, which `LazyLock` needs.
         run: |
           rustup target add thumbv6m-none-eabi
-          cargo check -p nject --lib --target thumbv6m-none-eabi
+          cargo check -p nject --lib --target thumbv6m-none-eabi --no-default-features --features macro
       - name: Check documentation
         env:
           RUSTDOCFLAGS: -D warnings

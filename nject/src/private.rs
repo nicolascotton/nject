@@ -6,7 +6,7 @@ pub use crate::init_context::{
     Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,
     import,
 };
-pub use crate::lazy::{LazyLeaf, OwnerOf, OwnerView};
+pub use crate::lazy::{Cache, LazyLeaf, OwnerOf, OwnerView};
 pub use crate::lookup::{Record, Records, Table};
 pub use crate::nested::{
     Active, ChooseTree, Context, EagerChild, EagerVia, Local, LocalValues, Mounted, Phase, ReExport,

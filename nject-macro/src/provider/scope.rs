@@ -238,7 +238,7 @@ pub(super) fn gen_scope_output(
         let scope_fields_without_names = scope_fields.iter().map(|f| Field { ident: None, ..(*f).clone() }).collect::<Vec<_>>();
         let scope_fields_without_names = scope_fields_without_names.iter().collect::<Vec<_>>();
         let provide_attr: syn::Attribute = syn::parse_quote! { #[provide] };
-        // A `#[lazy]` field gives its `&T`, rather than a reference to its `Lazy<T>`.
+        // A `#[lazy]` field gives its `&T`, rather than a reference to its cache.
         let scope_provide_attrs = scope_fields_without_names.iter().enumerate()
             .map(|(i, f)| {
                 let provides = f.attrs.iter().filter(|a| is_valid_provide(a)).collect::<Vec<_>>();

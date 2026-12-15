@@ -1,4 +1,4 @@
-use nject::{Lazy, init, injectable, module, provider};
+use nject::{Lazy, LazyLock, init, injectable, module, provider};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, PartialEq)]
@@ -753,4 +753,96 @@ fn modules_with_self_contained_lazy_factories_can_be_borrowed() {
     let db = scope.provide::<&Db>();
     assert_eq!(db, &Db(9));
     assert!(std::ptr::eq(db, root.provide::<&Db>()));
+}
+
+#[test]
+fn lazy_lock_fields_should_be_created_once_by_concurrent_first_requests() {
+    // Given
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    #[injectable]
+    #[provider]
+    #[provide(i32, 41)]
+    struct Provider {
+        #[lazy(|port: i32| {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            Db(port + 1)
+        })]
+        db: LazyLock<Db>,
+    }
+    fn shared<T: Send + Sync>(value: T) -> T {
+        value
+    }
+    let provider: Provider = shared(init!());
+    assert!(!provider.db.is_initialized());
+    let start = std::sync::Barrier::new(8);
+    // When
+    let addresses = std::thread::scope(|s| {
+        let threads = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    start.wait();
+                    provider.provide::<&Db>() as *const Db as usize
+                })
+            })
+            .collect::<Vec<_>>();
+        threads
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    // Then
+    assert!(addresses.iter().all(|&a| a == addresses[0]));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.db.get(), Some(&Db(42)));
+}
+
+#[test]
+fn lazy_lock_fields_should_follow_the_ownership_of_lazy_fields() {
+    // Given: a module export resolving its input with its owner, a root cache shared by its
+    // scopes, and a scope cache fresh in each scope.
+    #[injectable]
+    #[module]
+    struct Repos {
+        #[lazy(|config: &Config| Repo(config.0 * 2))]
+        repo: LazyLock<Repo>,
+    }
+    #[injectable]
+    #[provider]
+    #[scope(#[lazy(|db: &Db| Config(db.0 + 1))] LazyLock<Config>)]
+    struct Provider {
+        #[import]
+        repos: Repos,
+        #[provide]
+        #[inject(Config(3))]
+        config: Config,
+        #[lazy(|| Db(10))]
+        db: LazyLock<Db>,
+    }
+    let provider: Provider = init!();
+    // When
+    let (first, second) = (provider.scope(), provider.scope());
+    // Then
+    assert_eq!(provider.provide::<&Repo>(), &Repo(6));
+    assert!(std::ptr::eq(
+        first.provide::<&Db>(),
+        second.provide::<&Db>()
+    ));
+    let (a, b): (&Config, &Config) = (first.provide(), second.provide());
+    assert_eq!((a, b), (&Config(11), &Config(11)));
+    assert!(!std::ptr::eq(a, b));
+}
+
+#[test]
+fn lazy_lock_should_be_created_like_lazy() {
+    let empty: LazyLock<i32> = LazyLock::default();
+    assert_eq!(format!("{empty:?}"), "LazyLock(<uninit>)");
+    assert_eq!(empty.get_or_init(|| 1), &1);
+    assert_eq!(*empty.get_or_init(|| 2), 1);
+    let set = LazyLock::from(3);
+    assert_eq!(
+        (set.get(), format!("{set:?}")),
+        (Some(&3), "LazyLock(3)".to_owned())
+    );
+    assert!(LazyLock::initialized(4).is_initialized());
 }

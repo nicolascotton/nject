@@ -192,7 +192,7 @@ pub(crate) fn gen_sources(
                 .collect::<Vec<_>>();
             let body_method = (viewed && !matches!(lazy, Some(LazyEntry::Root { .. }))).then(|| {
                 let result = match (lazy, &parsed) {
-                    (Some(LazyEntry::Field(_)), Some(Type::Reference(r))) => r.elem.to_token_stream(),
+                    (Some(LazyEntry::Field(..)), Some(Type::Reference(r))) => r.elem.to_token_stream(),
                     _ => ty.clone(),
                 };
                 let bindings = inputs.iter().map(|arg| &arg.binding);
@@ -218,7 +218,7 @@ pub(crate) fn gen_sources(
             });
             // A lazy input uses all the owner's sources, but if requested from a view must
             // preserve that view's limit on calls to bodies using `self` (see `OwnerView`).
-            let lazy_inputs = matches!(lazy, Some(LazyEntry::Field(_))) && !inputs.is_empty();
+            let lazy_inputs = matches!(lazy, Some(LazyEntry::Field(..))) && !inputs.is_empty();
             let (via_params, via_ty) = if lazy_inputs {
                 (
                     quote! { #requester, const #limit: usize },
@@ -282,7 +282,7 @@ pub(crate) fn gen_sources(
                     }
                 };
                 let body = match lazy {
-                    Some(LazyEntry::Field(path)) => crate::lazy::value(path, body),
+                    Some(LazyEntry::Field(path, span)) => crate::lazy::value(path, *span, body),
                     _ => body,
                 };
                 let (key_params, bounds) = (bounds.params(), bounds.predicates());
