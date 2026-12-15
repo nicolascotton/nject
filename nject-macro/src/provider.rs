@@ -1,7 +1,7 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, at_borrow, borrow_fn, collection::group_by,
-    elide_to_prov, ensure_path_only_attr, error, fresh_ident, lint_attrs, shorten_shared_ref,
-    type_key::written_key,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, at_borrow, borrow_fn,
+    collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident, input_value,
+    lint_attrs, shorten_shared_ref, type_key::written_key,
 };
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -1105,6 +1105,25 @@ fn gen_scope_output(
                 syn::Meta::Path(p) => p.is_ident("arg"),
                 _ => false,
             }).is_some()).collect::<Vec<_>>();
+        // A field's factory (`#[inject(...)]`), as on the fields of an injectable: the last one.
+        // An arg is given to the scope method.
+        let factories = scope_fields.iter().zip(&arg_scope_fields)
+            .map(|(f, arg)| {
+                let mut last = None;
+                for attr in f.attrs.iter().filter(|a| a.path().is_ident("inject")) {
+                    if *arg {
+                        return Err(syn::Error::new_spanned(
+                            attr,
+                            "an `#[arg]` scope field is given to the scope method: it can't have `#[inject]`",
+                        ));
+                    }
+                    last = Some(attr.parse_args::<InjectExpr>().map_err(|e| {
+                        error::combine(syn::Error::new_spanned(attr, "Unable to parse inject attribute"), e)
+                    })?);
+                }
+                Ok(last)
+            })
+            .collect::<syn::Result<Vec<_>>>()?;
         // Strip #[import] and #[provide] from scope field outputs so #[provider] on the scope
         // struct doesn't process them independently: the scope's imports and provides are
         // generated below, with its provider's, so that its sources are merged.
@@ -1166,15 +1185,39 @@ fn gen_scope_output(
             scope_import_field_indexes: &scope_import_field_indexes,
             provides: &provides,
         })?;
+        // The fields are created in order, each in a local: a factory gets the fields before it
+        // that are shared references, as written (ex: `|work: &'scope Work|` gets the arg
+        // `&'scope Work`), and what the provider gives for its other inputs. Mixed site: the
+        // factories can't name the locals.
+        let field_vars = (0..scope_fields.len())
+            .map(|i| Ident::new(&format!("__nject_field{i}"), Span::mixed_site()))
+            .collect::<Vec<_>>();
         let scope_field_provides = scope_fields.iter()
             .enumerate()
-            .map(|(i, _)| match arg_scope_fields[i] {
-                true => {
+            .map(|(i, _)| match (arg_scope_fields[i], &factories[i]) {
+                (true, _) => {
                     let ident = format_ident!("v{i}");
                     quote!{#ident}
                 },
-                false => quote!{self.provide()}
-            });
+                (false, Some(factory)) => {
+                    let inputs = factory.inputs.iter().map(|input| {
+                        let key = written_key(&input.ty);
+                        let earlier = (0..i).rev().find(|&j| {
+                            matches!(&scope_fields[j].ty, Type::Reference(r) if r.mutability.is_none())
+                                && written_key(&scope_fields[j].ty) == key
+                        });
+                        let value = match earlier {
+                            Some(j) => field_vars[j].to_token_stream(),
+                            None => input_value(input, &quote! { self }, &quote! { 'scope }),
+                        };
+                        quote! { let #input = #value; }
+                    });
+                    let body = &factory.body;
+                    quote! { { #(#inputs)* #body } }
+                },
+                (false, None) => quote!{self.provide()},
+            })
+            .collect::<Vec<_>>();
         let scope_args = scope_fields.iter()
             .enumerate()
             .filter_map(|(i, f)| match arg_scope_fields[i] {
@@ -1197,7 +1240,8 @@ fn gen_scope_output(
                 #[inline]
                 pub fn #scope_fn_ident<'scope>(&'scope self, #(#scope_args),*) -> #scope_ident<#(#scope_generic_keys),*>
                 {
-                    #scope_ident(#(#scope_field_provides,)* self)
+                    #(let #field_vars = #scope_field_provides;)*
+                    #scope_ident(#(#field_vars,)* self)
                 }
             }
 

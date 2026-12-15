@@ -592,6 +592,8 @@ fn main() {
 ```
 A scope provides itself (ex: `&'a ProviderScope<'a>`, to resolve values later), and derefs to its provider (ex: `scope.method()`).
 
+A scope field is created by its provider (ex: `ScopeDep` above), or by its factory (ex: `#[scope(#[inject(|config: &Config| Session::new(config))] Session)]`), once per scope. A factory gets the scope fields before it that are shared references, as written (ex: `|request: &'scope Request|` gets the arg `&'scope Request`), and what the provider gives for its other inputs. An `#[arg]` is given to the scope method, so it can't have a factory.
+
 A scope also provides what its provider's `#[provide(Type, value)]` attributes give, with what the scope adds. In a scope, `self` is the scope, which derefs to its provider: `self.provide()`, `self.iter()`, the factory inputs and code taking `self` as a provider (ex: `plugin_names(self)` below) resolve with the scope, while the provider's methods stay available (ex: `self.method()`) and `self` converts to `&Provider`. Field accesses (ex: `self.field`, `self.0`) and `Self` are the provider's.
 ```rust
 use nject::{Iterable, init, injectable, module, provider};

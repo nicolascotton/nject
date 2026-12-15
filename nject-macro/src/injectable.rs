@@ -1,24 +1,10 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, borrow_fn, error, fresh_ident, rename_lifetime, uses_params,
+    DeriveInput, InjectExpr, borrow_fn, error, fresh_ident, input_value, rename_lifetime,
+    uses_params,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{
-    Expr, GenericParam, Ident, PatType, Token,
-    parse::{Parse, ParseStream},
-};
-
-struct InjectExpr(Box<Expr>, Vec<PatType>);
-impl Parse for InjectExpr {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(Token![|]) {
-            let expr = FactoryExpr::parse(input)?;
-            Ok(InjectExpr(expr.body, expr.inputs))
-        } else {
-            Ok(InjectExpr(input.parse()?, vec![]))
-        }
-    }
-}
+use syn::{Expr, GenericParam, Ident, PatType};
 
 pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream> {
     input.ensure_struct(
@@ -64,7 +50,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let creation_output = match keys.is_empty() && !types.is_empty() {
         true => {
             let items = types.iter().zip(&attributes).map(|(_, a)| match a {
-                Some(attr) => factory_body(&generic_params, &attr.1, &attr.0),
+                Some(attr) => factory_body(&generic_params, &attr.inputs, &attr.body),
                 None => quote! { provider.provide() },
             });
             quote! { #ident(#(#items),*) }
@@ -72,7 +58,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         false => {
             let items = keys.iter().zip(&attributes).map(|(k, a)| match a {
                 Some(attr) => {
-                    let body = factory_body(&generic_params, &attr.1, &attr.0);
+                    let body = factory_body(&generic_params, &attr.inputs, &attr.body);
                     quote! { #k: #body }
                 }
                 None => quote! { #k: provider.provide() },
@@ -84,7 +70,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
     let mut bounds = Vec::<_>::with_capacity(types.len());
     for (t, a) in types.iter().zip(&attributes) {
         if let Some(attr) = a {
-            for input in &attr.1 {
+            for input in &attr.inputs {
                 let input = borrow_fn(input.ty.to_token_stream());
                 bounds.push(quote! { ::nject::ProvideInput<'prov, #input> });
             }
@@ -134,9 +120,10 @@ pub(crate) fn factory_body(
                 }
             }
         } else {
+            let value = input_value(input, &quote! { provider }, &quote! { 'prov });
             quote! {
                 {
-                    let #input = ::nject::ProvideInput::<'prov, #input_fn>::provide_input(provider);
+                    let #input = #value;
                     #rest
                 }
             }

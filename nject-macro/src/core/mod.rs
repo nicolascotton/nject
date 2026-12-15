@@ -382,6 +382,33 @@ impl Parse for FactoryExpr {
     }
 }
 
+/// The argument of `#[inject(...)]`: a value, or a factory taking inputs (`|input: Type| value`).
+pub struct InjectExpr {
+    pub body: Box<Expr>,
+    pub inputs: Vec<PatType>,
+}
+
+impl Parse for InjectExpr {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.peek(Token![|]) {
+            let FactoryExpr { inputs, body } = input.parse()?;
+            Ok(Self { body, inputs })
+        } else {
+            Ok(Self {
+                body: input.parse()?,
+                inputs: Vec::new(),
+            })
+        }
+    }
+}
+
+/// The value of a factory input, provided by `provider` for the borrow `'lifetime` (see
+/// `nject::ProvideInput`).
+pub fn input_value(input: &PatType, provider: &TokenStream, lifetime: &TokenStream) -> TokenStream {
+    let input_fn = borrow_fn(input.ty.to_token_stream());
+    quote! { ::nject::ProvideInput::<#lifetime, #input_fn>::provide_input(#provider) }
+}
+
 /// The arguments of a `#[provide]` or `#[export]` on a field. `None` (no arguments) gives a
 /// reference to the field, `Type` a reference of another type (ex: `#[export(dyn Trait)]`), and
 /// `TypeExpr` the value of a factory taking the reference.
