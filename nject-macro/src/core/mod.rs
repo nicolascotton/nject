@@ -294,17 +294,23 @@ pub fn used_params<'a>(params: &[&'a GenericParam], ty: &Type) -> Vec<&'a Generi
 /// provider (`'prov`), like factory inputs. Function pointers and `Fn(..)` arguments keep their
 /// own elision (ex: `fn(&str)` is higher-ranked).
 pub fn elide_to_prov(ty: &Type) -> Type {
-    struct Elide;
-    impl VisitMut for Elide {
+    elide_to(ty, "'prov")
+}
+
+/// The type with its elided lifetimes (`&T`, `'_`) replaced by `lifetime` (ex: `'scope`), like
+/// `elide_to_prov`.
+pub fn elide_to(ty: &Type, lifetime: &str) -> Type {
+    struct Elide<'a>(&'a str);
+    impl VisitMut for Elide<'_> {
         fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
             if r.lifetime.is_none() {
-                r.lifetime = Some(Lifetime::new("'prov", r.and_token.span));
+                r.lifetime = Some(Lifetime::new(self.0, r.and_token.span));
             }
             visit_mut::visit_type_reference_mut(self, r);
         }
         fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
             if lifetime.ident == "_" {
-                *lifetime = Lifetime::new("'prov", lifetime.span());
+                *lifetime = Lifetime::new(self.0, lifetime.span());
             }
         }
         fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
@@ -316,7 +322,7 @@ pub fn elide_to_prov(ty: &Type) -> Type {
         fn visit_expr_mut(&mut self, _: &mut Expr) {}
     }
     let mut ty = ty.clone();
-    Elide.visit_type_mut(&mut ty);
+    Elide(lifetime).visit_type_mut(&mut ty);
     ty
 }
 

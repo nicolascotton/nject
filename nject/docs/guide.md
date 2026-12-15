@@ -378,9 +378,9 @@ from scratch, like `init!()`.
 A scope borrows its provider and adds values for one unit of work. Pass runtime data
 with `#[arg]`. The other scope fields are created once per scope: by the provider, or
 by their factory (ex: `#[scope(#[inject(|config: &Config| Session::new(config))] Session)]`).
-A factory gets the scope fields before it that are shared references, as written (ex:
-`|request: &'scope Request|` gets the arg `&'scope Request`), and what the provider
-gives for its other inputs.
+A factory gets the scope fields before it that are shared references of the same type,
+its elided lifetimes being the scope's (ex: `|request: &Request|` gets the arg
+`&'scope Request`), and what the provider gives for its other inputs.
 
 ```rust
 use nject::{injectable, provider};
