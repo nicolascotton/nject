@@ -3,3 +3,9 @@ error: a struct with `#[lazy]` fields can't be both a module and a provider: its
   |
 9 |     #[lazy(|| Db)]
   |     ^^^^^^^^^^^^^^
+
+error: a struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself
+  --> tests/ui/lazy_on_module_and_provider.rs:17:5
+   |
+17 |     #[lazy(|| Db)]
+   |     ^^^^^^^^^^^^^^

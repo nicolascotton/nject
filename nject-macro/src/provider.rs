@@ -4,7 +4,7 @@ use crate::core::{
     input_binding, input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref,
     type_key::written_key,
 };
-use crate::lazy::{LazyField, is_lazy, uninit};
+use crate::lazy::{LazyField, ensure_single_owner, uninit};
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
@@ -113,16 +113,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
 
     ensure_unique_imports(import_attr_indexes.iter().map(|i| &fields[*i].ty))?;
     let lazies = LazyField::all(fields.iter().copied())?;
-    // A module's lazy values are created from the provider importing it: on a struct that is also
-    // a provider, two providers would create the same value.
-    if let Some(lazy) = fields.iter().find(|f| is_lazy(f)) {
-        if input.attrs.iter().any(|a| a.path().is_ident(MODULE_BUNDLE)) {
-            return Err(syn::Error::new_spanned(
-                lazy.attrs.iter().find(|a| a.path().is_ident("lazy")),
-                "a struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself",
-            ));
-        }
-    }
+    ensure_single_owner(&input.attrs, &fields, MODULE_BUNDLE)?;
 
     let fields_path_prefix = quote! {};
     // The struct's lint attributes, for the impls that the import chain generates.

@@ -1,10 +1,10 @@
 use crate::core::{
-    DeriveInput, FactoryExpr, FieldFactoryExpr, elide_to_prov, error, fresh_ident, input_binding,
-    input_bound, names_lifetime, reject_all_of_output,
+    DeriveInput, FactoryExpr, FieldFactoryExpr, PROVIDER_BUNDLE, elide_to_prov, error, fresh_ident,
+    input_binding, input_bound, names_lifetime, reject_all_of_output,
     type_key::{tokens_key, tokens_written_key},
     used_params,
 };
-use crate::lazy::LazyField;
+use crate::lazy::{LazyField, ensure_single_owner};
 use proc_macro2::Span;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -65,6 +65,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // The `#[lazy]` fields are exported after the struct's `#[export]`s, in the order of the
     // fields: attributes on a struct are written before its fields.
     let lazies = LazyField::all(fields.iter().copied())?;
+    ensure_single_owner(&input.attrs, &fields, PROVIDER_BUNDLE)?;
     let mut struct_exports = struct_exports;
     struct_exports.extend(
         lazies
