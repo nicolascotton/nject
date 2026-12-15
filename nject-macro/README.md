@@ -488,6 +488,35 @@ fn main() {
 1. An associated type is a different name too: an export of `T::Item` is not merged with exports of the type it resolves to (ex: `i32`). To merge them, make it a generic parameter of the module, given where the module is imported (ex: `Module<T: Source<Item = I>, I>` exporting `I`, imported as `Module<Tag, i32>`).
 1. Exports and `#[provide]`s of a type must use the same lifetimes: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
 
+### Use all the values of a type as a factory input
+A factory input written `All<T>` gets every value of `T`, like `provider.iter::<T>()`: an `nject::Iter` over the exports of the imported modules, then the `#[provide]`s, each created as it is reached. It works in the factories of `#[inject]`, `#[provide]`, `#[export]` and scope fields.
+```rust
+use nject::{All, init, injectable, module, provider};
+
+#[injectable]
+#[module]
+#[export(u16, 80)]
+struct HttpModule;
+
+#[injectable]
+struct Ports(#[inject(|ports: All<u16>| ports.collect())] Vec<u16>);
+
+#[injectable]
+#[provider]
+#[provide(u16, 443)]
+#[provide(usize, |ports: All<u16>| ports.len())]
+struct Provider(#[import] HttpModule);
+
+fn main() {
+    let provider: Provider = init!();
+    assert_eq!(provider.provide::<Ports>().0, [80, 443]);
+    assert_eq!(provider.provide::<usize>(), 2);
+}
+```
+#### Limitations
+1. A factory can't iterate over the type it gives (ex: `#[provide(u16, |ports: All<u16>| ports.sum())]`): its own value would be one of them, so it fails to compile. Give the result another type (ex: `Ports` above).
+1. `All` is recognized by its name: import `nject::All`. To request a type of your own named `All`, qualify it (ex: `self::All<T>`).
+
 ### Initialize modules created from other modules
 `init!()` creates a provider and the modules it imports from scratch. When creating a module requires the exports of another module, list the modules in `init!`, dependencies first. When a module keeps references to the exports of another module, use the block form, which keeps the modules listed before it alive, and list the module with an elided or named lifetime (ex: `PortModule<'_>` or `PortModule<'a>`). Only the first listed module can have a `'static` lifetime: nothing is listed before it.
 ```rust

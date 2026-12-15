@@ -1,0 +1,17 @@
+error[E0277]: `All<u8>` is not `nject::All`
+ --> tests/ui/all_not_nject.rs:8:25
+  |
+8 | #[provide(u16, |values: All<u8>| values.count() as u16)]
+  |                         ^^^^^^^ a factory input named `All` gets every value of its type
+  |
+help: the trait `nject::IsAll` is not implemented for `All<u8>`
+ --> tests/ui/all_not_nject.rs:4:1
+  |
+4 | struct All<T>(T);
+  | ^^^^^^^^^^^^^
+  = note: import `nject::All`, or qualify a type of your own named `All` (ex: `self::All<T>`)
+help: the trait `nject::IsAll` is implemented for `nject::All<T>`
+ --> src/lib.rs
+  |
+  | impl<T> IsAll for All<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^

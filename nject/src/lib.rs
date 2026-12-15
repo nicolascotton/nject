@@ -411,6 +411,55 @@ impl<P, T> fmt::Debug for Iter<'_, P, T> {
     }
 }
 
+/// A factory input that gets every value of `T`, as an [`Iter`]: `|values: All<T>| ...`.
+///
+/// It works in the factories of `#[inject]`, `#[provide]`, `#[export]` and `#[lazy]`, and
+/// iterates like the provider's `iter` method: the exports of the imported modules, in import
+/// order, then the `#[provide]`s, each value created as it is reached.
+///
+/// The input is never an `All`: the macros give it the iterator. The type itself only names the
+/// input, so it must be imported. To request a type of your own named `All`, qualify it (ex:
+/// `self::All<T>`).
+/// ```rust
+/// use nject::{All, provider};
+///
+/// #[provider]
+/// #[provide(u16, 80)]
+/// #[provide(u16, 443)]
+/// #[provide(Vec<u16>, |ports: All<u16>| ports.collect())]
+/// struct App;
+///
+/// assert_eq!(App.provide::<Vec<u16>>(), [80, 443]);
+/// ```
+///
+/// A factory giving `T` can't iterate over `T`: it would be one of the values.
+/// ```compile_fail
+/// use nject::{All, provider};
+///
+/// #[provider]
+/// #[provide(u16, 80)]
+/// #[provide(u16, |ports: All<u16>| ports.sum())]
+/// struct App;
+/// ```
+pub struct All<T>(core::convert::Infallible, PhantomData<T>);
+
+/// For internal purposes only. Should not be used.
+/// Checks that a factory input written `All<T>` names [`All`]. The macros replace the input, so
+/// the check also keeps the import used.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `nject::All`",
+    label = "a factory input named `All` gets every value of its type",
+    note = "import `nject::All`, or qualify a type of your own named `All` (ex: `self::All<T>`)"
+)]
+pub trait IsAll {
+    const CHECK: ();
+}
+
+impl<T> IsAll for All<T> {
+    const CHECK: () = ();
+}
+
 /// For internal purposes only. Should not be used.
 /// The `N`-th type exported on a module struct. The type is written in the module's scope,
 /// so providers can name it through the module type, whatever the path used to import it.
