@@ -983,7 +983,8 @@ fn scope_fields_with_a_factory_should_be_created_with_it() {
         handler: Handler<'a>,
     }
     // A factory gets what the provider gives, and the fields before it that are shared
-    // references, as written: an input naming `'scope` gets the arg, which only the scope holds.
+    // references of the same type: an input naming `'scope` gets the arg, which only the scope
+    // holds.
     #[provider]
     #[scope(#[inject(|config: &Config| Label(format!("config {}", config.0)))] Label)]
     #[scope(work: #[arg] &'scope Work)]
@@ -1005,6 +1006,33 @@ fn scope_fields_with_a_factory_should_be_created_with_it() {
     assert_eq!(scope.provide::<&Label>().0, "config 3");
     assert_eq!(handlers.map(|w| w.0), [5, 5]);
     assert!(handlers.iter().all(|w| core::ptr::eq(*w, &work)));
+}
+
+#[test]
+fn scope_field_factory_inputs_with_elided_lifetimes_should_get_the_fields_before_them() {
+    // Given
+    struct Work(u8);
+    struct Session(u8);
+    // Elided lifetimes are the scope's: `&Work` and `&'_ Work` are `&'scope Work`.
+    #[provider]
+    #[scope(#[arg] &'scope Work)]
+    #[scope(#[inject(|work: &Work| Session(work.0))] Session)]
+    struct Provider;
+    #[provider]
+    #[scope(#[arg] &'scope Work)]
+    #[scope(#[inject(|work: &'_ Work| Session(work.0 + 1))] Session)]
+    struct Placeholder;
+    let work = Work(5);
+    // When
+    let (scope, placeholder_scope) = (Provider.scope(&work), Placeholder.scope(&work));
+    // Then
+    assert_eq!(
+        (
+            scope.provide::<&Session>().0,
+            placeholder_scope.provide::<&Session>().0
+        ),
+        (5, 6)
+    );
 }
 
 #[test]

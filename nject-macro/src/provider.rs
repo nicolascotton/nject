@@ -1,7 +1,7 @@
 use crate::core::{
     DeriveInput, FactoryExpr, FieldFactoryExpr, InjectExpr, MODULE_BUNDLE, all_check, at_borrow,
-    borrow_fn, collection::group_by, elide_to_prov, ensure_path_only_attr, error, fresh_ident,
-    input_binding, input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref,
+    borrow_fn, collection::group_by, elide_to, elide_to_prov, ensure_path_only_attr, error,
+    fresh_ident, input_binding, input_bound, lint_attrs, reject_all_of_output, shorten_shared_ref,
     type_key::written_key,
 };
 use crate::lazy::{LazyField, ensure_single_owner, uninit};
@@ -1333,9 +1333,9 @@ fn gen_scope_output(
             root_type: &quote! { #ident<#(#generic_keys),*> },
         })?;
         // The fields are created in order, each in a local: a factory gets the fields before it
-        // that are shared references, as written (ex: `|work: &'scope Work|` gets the arg
-        // `&'scope Work`), and what the provider gives for its other inputs. Mixed site: the
-        // factories can't name the locals.
+        // that are shared references of the same written type, its elided lifetimes being the
+        // scope's (ex: `|work: &Work|` gets the arg `&'scope Work`), and what the provider gives
+        // for its other inputs. Mixed site: the factories can't name the locals.
         let field_vars = (0..scope_fields.len())
             .map(|i| Ident::new(&format!("__nject_field{i}"), Span::mixed_site()))
             .collect::<Vec<_>>();
@@ -1348,7 +1348,7 @@ fn gen_scope_output(
                 },
                 (false, Some(factory)) => {
                     let inputs = factory.inputs.iter().map(|input| {
-                        let key = written_key(&input.ty);
+                        let key = written_key(&elide_to(&input.ty, "'scope"));
                         let earlier = (0..i).rev().find(|&j| {
                             matches!(&scope_fields[j].ty, Type::Reference(r) if r.mutability.is_none())
                                 && written_key(&scope_fields[j].ty) == key
