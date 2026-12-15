@@ -14,6 +14,7 @@ pub(crate) fn handle_inject(item: TokenStream, attr: TokenStream) -> syn::Result
     let attributes: Factory = syn::parse(attr).map_err(|e| {
         error::combine(Error::new(e.span(), "Unable to parse inject attribute."), e)
     })?;
+    attributes.reject_previous()?;
     let ident = &input.ident;
     let names = quote! { #input #attr_tokens };
     let provider_param = fresh_ident(format_ident!("NjectProvider"), &names);

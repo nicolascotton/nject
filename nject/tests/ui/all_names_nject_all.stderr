@@ -1,0 +1,39 @@
+error[E0425]: cannot find type `All` in this scope
+  --> tests/ui/all_names_nject_all.rs:21:21
+   |
+19 | #[provider]
+   | ----------- in this derive macro
+20 | #[provide(u8, 1)]
+21 | #[provide(u16, |xs: All<u8>| xs.map(u16::from).sum())]
+   |                     ^^^ not found in this scope
+   |
+help: consider importing one of these structs
+   |
+ 1 + use crate::user::All;
+   |
+ 1 + use nject::All;
+   |
+
+error[E0277]: `user::All<u8>` is not `nject::All`
+  --> tests/ui/all_names_nject_all.rs:14:25
+   |
+14 |     #[provide(u16, |xs: All<u8>| xs.0.into())]
+   |                         ^^^^^^^ a factory input named `All` gets every source of its type
+   |
+help: the trait `nject::__private::IsAll` is not implemented for `user::All<u8>`
+  --> tests/ui/all_names_nject_all.rs:4:5
+   |
+ 4 |     pub struct All<T>(pub T);
+   |     ^^^^^^^^^^^^^^^^^
+   = note: import `nject::All`, or qualify a type of your own named `All` (ex: `self::All<T>`)
+help: the trait `nject::__private::IsAll` is implemented for `nject::All<T>`
+  --> src/private.rs
+   |
+   | impl<T> IsAll for crate::All<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0609]: no field `0` on type `nject::Iter<'_, impl ::nject::Iterable<'prov, <for<'nject_prov> fn(&'nject_prov ()) -> u8 as ::nject::__private::OfBorrow<&'prov ()>>::Value>, u8>`
+  --> tests/ui/all_names_nject_all.rs:14:37
+   |
+14 |     #[provide(u16, |xs: All<u8>| xs.0.into())]
+   |                                     ^ unknown field

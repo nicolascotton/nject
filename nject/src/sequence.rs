@@ -5,6 +5,7 @@
 use crate::nested::{Active, Context, EagerVia, Phase};
 use crate::resolve::{Dep, KeyFrom, Number, OuterKey, Previous};
 use crate::short::ProvideAtBorrow;
+use crate::traversal::{Flow, Traversal};
 use crate::type_selection::{
     At, Bool, Empty, ExportTree, IterateExports, IterateTree, LeafIs, ModuleLeaf, Node, OfBorrow,
     same,
@@ -188,6 +189,24 @@ where
             E::nth(module, provider, index - E::Key::COUNT)
         }
     }
+    #[inline(always)]
+    fn fold<B: Flow, const REV: bool>(
+        module: &'p M,
+        provider: &'p P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        let (outer, local) = range.split(E::Key::COUNT);
+        let outer_values = |i| E::Key::outer(provider, i);
+        if REV {
+            let acc = E::fold(module, provider, local, init, f);
+            outer.fold(acc, f, outer_values)
+        } else {
+            let acc = outer.fold(init, f, outer_values);
+            E::fold(module, provider, local, acc, f)
+        }
+    }
 }
 
 /// Export-local values preceding a factory at `I`, including its module's children.
@@ -195,6 +214,13 @@ where
 pub trait EarlierExports<'p, T, P, S, const I: usize> {
     const COUNT: usize;
     fn earlier_export(&'p self, provider: &'p P, index: usize) -> Option<T>;
+    fn fold_earlier<B: Flow, const REV: bool>(
+        &'p self,
+        provider: &'p P,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 
 /// A temporary provider has two independent cutoffs: the field being constructed
@@ -264,69 +290,24 @@ impl<'p, T, P, O: Iterable<'p, T>, Tree, N, B, A> StageValues<'p, T, P, O, Tree>
     }
 }
 
-// Like Iter, resolve only the selected index. A Range::map adapter would run the
-// factory on every skipped element, including when counting or taking the last one.
-struct Indexed<F> {
-    indices: core::ops::Range<usize>,
-    get: F,
-}
-
-impl<T, F: Fn(usize) -> Option<T>> Iterator for Indexed<F> {
-    type Item = T;
-    #[inline]
-    fn next(&mut self) -> Option<T> {
-        (self.get)(self.indices.next()?)
-    }
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<T> {
-        (self.get)(self.indices.nth(n)?)
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.indices.size_hint()
-    }
-    #[inline]
-    fn count(self) -> usize {
-        self.indices.len()
-    }
-    #[inline]
-    fn last(mut self) -> Option<T> {
-        self.next_back()
-    }
-}
-impl<T, F: Fn(usize) -> Option<T>> DoubleEndedIterator for Indexed<F> {
-    #[inline]
-    fn next_back(&mut self) -> Option<T> {
-        (self.get)(self.indices.next_back()?)
-    }
-    #[inline]
-    fn nth_back(&mut self, n: usize) -> Option<T> {
-        (self.get)(self.indices.nth_back(n)?)
-    }
-}
-impl<T, F: Fn(usize) -> Option<T>> ExactSizeIterator for Indexed<F> {}
-
-/// A factory iterating its own output uses its position. For all other inputs preserve
-/// the caller's view, including any bound inherited from a surrounding decorator.
+/// The value of an `All<T>` input: an `Iter` over `Source`, which may be the provider, the view
+/// of a body, or the sources before the factory.
 #[doc(hidden)]
 pub trait Collection<'p, T, P, V, Limit = ()> {
-    fn collection(
-        provider: &'p P,
-        view: &'p V,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator;
+    type Source: Iterable<'p, T>;
+    fn collection(provider: &'p P, view: &'p V) -> Iter<'p, Self::Source, T>;
 }
 impl<'p, T, P: Iterable<'p, T>, V, Limit> Collection<'p, T, P, V, Limit> for Bool<false> {
+    type Source = P;
     #[inline(always)]
-    fn collection(
-        provider: &'p P,
-        _: &'p V,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
+    fn collection(provider: &'p P, _: &'p V) -> Iter<'p, P, T> {
         Iter::new(provider)
     }
 }
 impl<'p, T, P, V: Iterable<'p, T>> Collection<'p, T, P, V> for Bool<true> {
+    type Source = V;
     #[inline(always)]
-    fn collection(_: &'p P, view: &'p V) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
+    fn collection(_: &'p P, view: &'p V) -> Iter<'p, V, T> {
         Iter::new(view)
     }
 }
@@ -334,52 +315,146 @@ impl<'p, T, P, V: Iterable<'p, T>> Collection<'p, T, P, V> for Bool<true> {
 impl<'p, T, P: Earlier<'p, T, Number<N>>, const N: usize> Collection<'p, T, P, P, Number<N>>
     for Bool<true>
 {
+    type Source = EarlierOf<P, N>;
     #[inline(always)]
-    fn collection(
-        provider: &'p P,
-        _: &'p P,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
-        Indexed {
-            indices: 0..P::COUNT,
-            get: move |i| provider.earlier(i),
-        }
+    fn collection(provider: &'p P, _: &'p P) -> Iter<'p, EarlierOf<P, N>, T> {
+        Iter::new(EarlierOf::of(provider))
+    }
+}
+
+/// The sources of a temporary provider `P` before the value it creates at position `N`.
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct EarlierOf<P, const N: usize>(P);
+
+impl<P, const N: usize> EarlierOf<P, N> {
+    #[inline(always)]
+    fn of(provider: &P) -> &Self {
+        // SAFETY: `EarlierOf` is `repr(transparent)` over `P`, and the borrow is not extended.
+        unsafe { &*(provider as *const P as *const Self) }
+    }
+}
+
+impl<'p, T, P: Earlier<'p, T, Number<N>>, const N: usize> Iterable<'p, T> for EarlierOf<P, N> {
+    type Iter
+        = Iter<'p, Self, T>
+    where
+        Self: 'p;
+    const LEN: usize = P::COUNT;
+    #[inline]
+    fn iter(&'p self) -> Self::Iter {
+        Iter::new(self)
+    }
+    #[inline]
+    fn nth_value(&'p self, index: usize) -> Option<T> {
+        self.0.earlier(index)
     }
 }
 
 /// Select ordinary iteration or the prefix by Rust type identity (including aliases).
 #[doc(hidden)]
 pub trait Sequence<'p, T, M, P, S, Q, const I: usize> {
-    fn sequence(
+    const LEN: usize;
+    fn nth(module: &'p M, provider: &'p P, requester: &'p Q, index: usize) -> Option<T>;
+    fn fold<B: Flow, const REV: bool>(
         module: &'p M,
         provider: &'p P,
         requester: &'p Q,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator;
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B;
 }
 impl<'p, T, M, P, S, Q: Iterable<'p, T>, const I: usize> Sequence<'p, T, M, P, S, Q, I>
     for Bool<false>
 {
+    const LEN: usize = Q::LEN;
     #[inline(always)]
-    fn sequence(
+    fn nth(_: &'p M, _: &'p P, requester: &'p Q, index: usize) -> Option<T> {
+        requester.nth_value(index)
+    }
+    #[inline(always)]
+    fn fold<B: Flow, const REV: bool>(
         _: &'p M,
         _: &'p P,
         requester: &'p Q,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
-        Iter::new(requester)
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        requester.fold_values(range, init, f)
     }
 }
 impl<'p, T, M, P, S, Q, const I: usize> Sequence<'p, T, M, P, S, Q, I> for Bool<true>
 where
     M: EarlierExports<'p, T, P, S, I>,
 {
+    const LEN: usize = M::COUNT;
     #[inline(always)]
-    fn sequence(
+    fn nth(module: &'p M, provider: &'p P, _: &'p Q, index: usize) -> Option<T> {
+        module.earlier_export(provider, index)
+    }
+    #[inline(always)]
+    fn fold<B: Flow, const REV: bool>(
         module: &'p M,
         provider: &'p P,
         _: &'p Q,
-    ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
-        Indexed {
-            indices: 0..M::COUNT,
-            get: move |index| module.earlier_export(provider, index),
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        module.fold_earlier(provider, range, init, f)
+    }
+}
+
+/// The sources of an `All<T>` input of the export at `I` of the module `M`, imported by `P` at
+/// `S` and resolving through `Q`, selected by `K` (see `Sequence`). The export keeps it in a
+/// local, and gives the input an `Iter` over it.
+#[doc(hidden)]
+pub struct ExportValues<'p, K, M, P, Q, S, const I: usize> {
+    module: &'p M,
+    provider: &'p P,
+    requester: &'p Q,
+    key: PhantomData<fn() -> (K, S)>,
+}
+
+impl<'p, K, M, P, Q, S, const I: usize> ExportValues<'p, K, M, P, Q, S, I> {
+    #[inline(always)]
+    pub fn new(module: &'p M, provider: &'p P, requester: &'p Q) -> Self {
+        Self {
+            module,
+            provider,
+            requester,
+            key: PhantomData,
         }
+    }
+}
+
+impl<'s, 'p: 's, T, K, M, P, Q, S, const I: usize> Iterable<'s, T>
+    for ExportValues<'p, K, M, P, Q, S, I>
+where
+    K: Sequence<'p, T, M, P, S, Q, I>,
+{
+    type Iter
+        = Iter<'s, Self, T>
+    where
+        Self: 's;
+    const LEN: usize = K::LEN;
+    #[inline]
+    fn iter(&'s self) -> Self::Iter {
+        Iter::new(self)
+    }
+    #[inline]
+    fn nth_value(&'s self, index: usize) -> Option<T> {
+        K::nth(self.module, self.provider, self.requester, index)
+    }
+    #[inline(always)]
+    fn fold_values<B: Flow, const REV: bool>(
+        &'s self,
+        range: Traversal<REV>,
+        init: B,
+        f: &mut impl FnMut(B, T) -> B,
+    ) -> B {
+        K::fold(self.module, self.provider, self.requester, range, init, f)
     }
 }

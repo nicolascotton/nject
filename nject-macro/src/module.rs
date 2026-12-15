@@ -135,10 +135,12 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|(i, (export, ty))| {
             let value = &export.factory.body;
             let bindings = export.factory.inputs.iter().map(factory::binding);
-            let (values, keys, bounds) = inputs.values(&export.factory.inputs, i, ty, &provider_ty);
+            let (prelude, values, keys, bounds) =
+                inputs.values(&export.factory.inputs, i, ty, &provider_ty);
             Export {
                 ty: ty.clone(),
                 body: quote! {
+                    #prelude
                     #(let #bindings = #values;)*
                     #value
                 },
@@ -168,7 +170,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     // first request.
                     FieldExport::Lazy(lazy) => {
                         let i = struct_exports.len() + n;
-                        let (values, keys, bounds) =
+                        let (prelude, values, keys, bounds) =
                             inputs.values(&lazy.factory.inputs, i, &ty, &owner_ty);
                         let member = member(fields[lazy.index], lazy.index);
                         let bindings = lazy.factory.inputs.iter().map(factory::binding);
@@ -177,6 +179,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                             &quote! { self.#member },
                             quote! {
                                 let #provider = <#provider_param as #owner_of>::owner(#provider);
+                                #prelude
                                 #(let #bindings = #values;)*
                                 #body
                             },
@@ -256,6 +259,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 #[inline]
                 fn earlier_export(&'prov self, provider: &'prov #provider_param, index: usize) -> ::core::option::Option<#requested> {
                     <#prefix as #iterate>::nth(self, provider, index)
+                }
+                #[inline(always)]
+                fn fold_earlier<#acc: ::nject::__private::Flow, const #rev: bool>(&'prov self, provider: &'prov #provider_param, range: ::nject::__private::Traversal<#rev>, init: #acc, f: &mut impl ::core::ops::FnMut(#acc, #requested) -> #acc) -> #acc {
+                    <#prefix as #iterate>::fold(self, provider, range, init, f)
                 }
             }
         }
@@ -422,8 +429,8 @@ struct ExportInputs<'a> {
 
 impl ExportInputs<'_> {
     /// The values of the factory inputs of the export number `i` (from 0) giving `ty`, from
-    /// `provider`, of type `provider_ty`: with the params of their keys (see `RequestBounds`), each
-    /// followed by a comma, and their bounds.
+    /// `provider`, of type `provider_ty`: after the statements creating what they borrow, with the
+    /// params of their keys (see `RequestBounds`), each followed by a comma, and their bounds.
     ///
     /// An input asking for the type of its export gets the last export of that type written before
     /// it in the module (see `nject::__private::ExportInput`), else the source before the module
@@ -435,7 +442,7 @@ impl ExportInputs<'_> {
         i: usize,
         ty: &Type,
         provider_ty: &TokenStream2,
-    ) -> (Vec<TokenStream2>, TokenStream2, TokenStream2) {
+    ) -> (TokenStream2, Vec<TokenStream2>, TokenStream2, TokenStream2) {
         let (tokens, slot) = (self.tokens, self.slot);
         let provider = self.provider;
         let own = borrow_fn(ty.to_token_stream());
@@ -451,16 +458,23 @@ impl ExportInputs<'_> {
             (provider_ty.clone(), quote!(#provider))
         };
         let (mut export_bounds, mut export_params) = (Vec::new(), Vec::new());
+        let mut prelude = TokenStream2::new();
         let values = arguments.iter()
-            .map(|arg| {
+            .enumerate()
+            .map(|(n, arg)| {
                 let request = match Kind::new(arg) {
                     Kind::One(r) => r,
+                    // The iterator borrows the module and its provider, from a local.
                     Kind::All(f) => {
                         let item = factory::item(&f, &quote!('prov));
                         let key = quote!(<#own as ::nject::__private::LeafIs<#item, &'prov ()>>::Found);
                         let sequence = quote!(::nject::__private::Sequence<'prov, #item, Self, #provider_ty, #slot, #context, #index>);
                         export_bounds.push(quote!(#key: #sequence,));
-                        return quote!(<#key as #sequence>::sequence(self, #provider, #instance));
+                        let local = syn::Ident::new(&format!("__nject_all_{n}"), proc_macro2::Span::mixed_site());
+                        prelude.extend(quote! {
+                            let #local = ::nject::__private::ExportValues::<#key, _, _, _, #slot, #index>::new(self, #provider, #instance);
+                        });
+                        return quote!(::nject::Iter::<'_, _, #item>::new(&#local));
                     }
                 };
                 if composite {
@@ -495,6 +509,7 @@ impl ExportInputs<'_> {
             .collect::<Vec<_>>();
         let (keys, predicates) = (bounds.params(), bounds.predicates());
         (
+            prelude,
             values,
             quote! { #(#export_params)* #keys },
             quote! { #(#export_bounds)* #predicates },

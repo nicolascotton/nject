@@ -1,0 +1,19 @@
+error: `Previous<T>` applies to the factories of `#[provide]`, `#[export]` and `#[lazy]`: an `#[inject]` factory has no previous source, so request `T` directly
+ --> tests/ui/previous_in_inject.rs:4:29
+  |
+4 | struct Port(#[inject(|port: Previous<u16>| port + 1)] u16);
+  |                             ^^^^^^^^^^^^^
+
+error: `Previous<T>` applies to the factories of `#[provide]`, `#[export]` and `#[lazy]`: an `#[inject]` factory has no previous source, so request `T` directly
+ --> tests/ui/previous_in_inject.rs:6:24
+  |
+6 | #[nject::inject(|port: Previous<u16>| Self(port + 1))]
+  |                        ^^^^^^^^^^^^^
+
+warning: unused import: `Previous`
+ --> tests/ui/previous_in_inject.rs:1:13
+  |
+1 | use nject::{Previous, injectable};
+  |             ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

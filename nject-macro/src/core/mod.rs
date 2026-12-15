@@ -203,10 +203,12 @@ impl Parse for Factory {
                 ));
             }
         }
-        Ok(Factory {
+        let mut factory = Factory {
             inputs,
             body: expr.body,
-        })
+        };
+        factory.check_all();
+        Ok(factory)
     }
 }
 
@@ -227,6 +229,20 @@ impl Parse for TypedFactory {
 }
 
 impl Factory {
+    /// The macros give an `All<T>` input an iterator, wherever it is written. Check that the name
+    /// is nject's: that also keeps its import used, although the input's type is replaced.
+    fn check_all(&mut self) {
+        for argument in &self.inputs {
+            if crate::factory::marker(&argument.ty, "All").is_some() {
+                let (ty, body) = (&argument.ty, &self.body);
+                self.body = syn::parse_quote_spanned!(ty.span()=> {
+                    let () = <#ty as ::nject::__private::IsAll>::CHECK;
+                    #body
+                });
+            }
+        }
+    }
+
     /// Both ordinary factories and lazy fields wrap the type made available to callers.
     pub fn resolve_previous(&mut self, output: &Type) {
         for argument in &mut self.inputs {
@@ -234,13 +250,32 @@ impl Factory {
                 // Let Rust verify aliases and associated types, rather than matching spellings.
                 let output = elide_to_prov(output);
                 let expected = elide_to_prov(inner);
-                let body = &self.body;
+                let (written, body) = (&argument.ty, &self.body);
                 self.body = syn::parse_quote_spanned!(argument.ty.span()=> {
+                    let () = <#written as ::nject::__private::IsPrevious>::CHECK;
                     let () = <#expected as ::nject::__private::PreviousOf<#output>>::CHECK;
                     #body
                 });
                 *argument.ty = inner.clone();
             }
+        }
+    }
+
+    /// An `#[inject]` factory creates a value that no source gives: it has no previous value.
+    pub fn reject_previous(&self) -> syn::Result<()> {
+        let mut errors = self.inputs.iter().filter_map(|argument| {
+            crate::factory::marker(&argument.ty, "Previous")?;
+            Some(syn::Error::new(
+                argument.ty.span(),
+                "`Previous<T>` applies to the factories of `#[provide]`, `#[export]` and `#[lazy]`: an `#[inject]` factory has no previous source, so request `T` directly",
+            ))
+        });
+        match errors.next() {
+            Some(first) => Err(errors.fold(first, |mut all, e| {
+                all.combine(e);
+                all
+            })),
+            None => Ok(()),
         }
     }
 }

@@ -219,8 +219,59 @@ pub trait Iterable<'prov, T> {
     }
 }
 
+/// A factory input that gets every source of `T`, as an [`Iter`]: `|values: All<T>| ...`.
+///
+/// It works in `#[inject]`, `#[provide]`, `#[export]` and `#[lazy]` factories, and visits the
+/// sources in the same order as a provider's `iter` method, creating each value as it is consumed.
+/// When a factory provides or exports `T` itself, `All<T>` visits only the sources before it, so
+/// it can combine them without calling itself. A leaf module visits earlier imports, then its own
+/// earlier exports. A module importing other modules uses its local matches first, and looks
+/// outside only if there are none.
+///
+/// The input is never an `All`: the macros give it the iterator. To request a type of your own
+/// named `All`, qualify it (ex: `self::All<T>`).
+/// ```rust
+/// use nject::{All, provider};
+///
+/// #[provider]
+/// #[provide(u16, 80)]
+/// #[provide(u16, 443)]
+/// #[provide(Vec<u16>, |ports: All<u16>| ports.collect())]
+/// struct App;
+///
+/// assert_eq!(App.provide::<Vec<u16>>(), [80, 443]);
+/// ```
+pub struct All<T>(core::convert::Infallible, PhantomData<T>);
+
+/// A factory input that gets the previous source of the type its factory gives, to wrap it:
+/// `|inner: Previous<T>| ...` in a factory giving `T`.
+///
+/// A `#[provide]` checks earlier provides, then imports. An `#[export]` checks earlier exports in
+/// the same module, the modules it imports, then earlier imports in its parent. A `#[lazy]` field
+/// gives `&T`, so its factory wraps an earlier reference with `Previous<&T>`. Without a previous
+/// source, `T`'s injectable constructor can supply the value. An input of type `T` gets the same
+/// value: `Previous<T>` states the intent, and checks that `T` is the type the factory gives.
+///
+/// The input is never a `Previous`: the macros give it the previous value. To request a type of
+/// your own named `Previous`, qualify it (ex: `self::Previous<T>`).
+/// ```rust
+/// use nject::{Previous, module, provider};
+/// use std::time::Duration;
+///
+/// #[module]
+/// #[export(Duration, Duration::from_secs(1))]
+/// struct Defaults;
+///
+/// #[provider]
+/// #[provide(Duration, |delay: Previous<Duration>| delay * 2)]
+/// struct App(#[import] Defaults);
+///
+/// assert_eq!(App(Defaults).provide::<Duration>(), Duration::from_secs(2));
+/// ```
+pub struct Previous<T>(core::convert::Infallible, PhantomData<T>);
+
 /// The iterator over the values of type `T` given to a provider `P`: the exports of its imported
-/// modules, then its `#[provide]`s (see [`Iterable`]).
+/// modules, then its `#[provide]`s (see [`Iterable`]). It is also the value of an [`All`] input.
 /// Created by [`Iterable::iter`] (or a provider's `iter` method).
 ///
 /// Values are created as they are iterated: skipped values (ex: with `nth` or `rev`) are not

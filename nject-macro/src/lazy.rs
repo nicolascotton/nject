@@ -124,9 +124,18 @@ pub(crate) fn lazy_fields(
             };
             return Err(syn::Error::new(other.span(), reason));
         }
-        let mut factory = match &attr.meta {
+        let mut factory: Factory = match &attr.meta {
+            // A bare lazy field asks for T verbatim. A qualified alias of T keeps a user type
+            // named like a factory input (ex: `All`) from being read as one.
             syn::Meta::Path(_) => {
-                syn::parse_quote!(|__nject_lazy_value: #inner| __nject_lazy_value)
+                let verbatim = ["All", "Previous"]
+                    .iter()
+                    .any(|name| crate::factory::marker(inner, name).is_some());
+                let input: Type = match verbatim {
+                    true => syn::parse_quote!(::nject::__private::Verbatim<#inner>),
+                    false => inner.clone(),
+                };
+                syn::parse_quote!(|__nject_lazy_value: #input| __nject_lazy_value)
             }
             _ => attr.parse_args::<Factory>().map_err(|e| {
                 error::combine(
@@ -137,13 +146,7 @@ pub(crate) fn lazy_fields(
         };
         // Errors about the value point at the field's type.
         let reference = syn::parse_quote_spanned!(field.ty.span()=> &#inner);
-        if matches!(attr.meta, syn::Meta::Path(_)) {
-            // A bare lazy field asks for T verbatim. A qualified alias of T keeps a
-            // user type named All from being parsed as explicit factory syntax.
-            if crate::factory::marker(inner, "All").is_some() {
-                *factory.inputs[0].ty = syn::parse_quote!(::nject::__private::Verbatim<#inner>);
-            }
-        } else {
+        if !matches!(attr.meta, syn::Meta::Path(_)) {
             factory.resolve_previous(&reference);
         }
         lazy_fields.push(Some(LazyField {

@@ -200,7 +200,7 @@ pub(crate) fn gen_sources(
                     Kind::One(request) => quote!(<#request as ::nject::__private::Request<&'prov ()>>::Value),
                     Kind::All(f) => {
                         let ty = factory::item(f, &quote!('prov));
-                        quote!(impl ::core::iter::DoubleEndedIterator<Item = #ty> + ::core::iter::ExactSizeIterator)
+                        quote!(::nject::Iter<'prov, impl ::nject::Iterable<'prov, #ty>, #ty>)
                     }
                 });
                 quote! {

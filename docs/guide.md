@@ -120,12 +120,12 @@ a dependency is still a compile error.
 
 ### Wrap a value or use the whole sequence
 
-`Previous<T>` and `All<T>` are reserved **unqualified** names in factory inputs.
-There's nothing to import. To request an ordinary type with one of these names,
-qualify it, for example `crate::models::All<u8>` or `self::Previous<u8>`.
+Import `Previous` and `All` from `nject` and use them as factory inputs. The macros
+replace them: an input never holds one. To request a type of your own with one of
+these names, qualify it, for example `crate::models::All<u8>` or `self::Previous<u8>`.
 
 ```rust
-use nject::{module, provider};
+use nject::{All, Previous, module, provider};
 use std::time::Duration;
 
 #[module]
@@ -149,8 +149,10 @@ assert_eq!(app.provide::<RetryBudget>().0, Duration::from_secs(3));
   then imports. An `#[export]` checks earlier exports in the same module, its
   children, then earlier imports in its parent. Without a previous source, the
   injectable fallback can supply the value. A `#[lazy]` field exposes `&T`, so
-  its factory can wrap an earlier reference with `Previous<&T>`.
-- **`All<T>`** supplies a lazy, double-ended iterator, just like `iter::<T>()`.
+  its factory can wrap an earlier reference with `Previous<&T>`. An `#[inject]`
+  factory creates a value no source gives, so it can't use `Previous`.
+- **`All<T>`** supplies an [`Iter`](https://docs.rs/nject/latest/nject/struct.Iter.html),
+  just like `iter::<T>()`: lazy, double-ended and cloneable.
   It works in `#[inject]`, `#[provide]`, `#[export]`, and `#[lazy]` factories.
   When a factory provides or exports `T`, `All<T>` visits only preceding sources.
   For example, `#[export(u32, |xs: All<u32>| xs.sum())]` adds the earlier `u32`

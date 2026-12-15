@@ -6,9 +6,11 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{GenericArgument, PatType, PathArguments, Type};
 
-/// The `T` of an unqualified `name<T>`. Looks through parentheses and the invisible group of a
-/// `macro_rules!` type fragment (`$t:ty`): both are the type they contain. To keep a type spelled
-/// like a marker as written, wrap it in `::nject::__private::Verbatim` (see `crate::lazy`).
+/// The `T` of `name<T>` or `nject::name<T>`. Looks through parentheses and the invisible group of
+/// a `macro_rules!` type fragment (`$t:ty`): both are the type they contain. The generated code
+/// checks that the name is nject's (see `nject::__private::IsAll`): another path (ex:
+/// `self::All<T>`) is an ordinary type. To keep a type spelled like a marker as written, wrap it in
+/// `::nject::__private::Verbatim` (see `crate::lazy`).
 pub(crate) fn marker<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
     let path = match ty {
         Type::Path(path) => path,
@@ -16,14 +18,18 @@ pub(crate) fn marker<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
         Type::Paren(paren) => return marker(&paren.elem, name),
         _ => return None,
     };
-    if path.qself.is_some()
-        || path.path.leading_colon.is_some()
-        || path.path.segments.len() != 1
-        || path.path.segments[0].ident != name
-    {
+    let segments = &path.path.segments;
+    let in_nject = |s: &syn::PathSegment| s.ident == "nject" && s.arguments.is_empty();
+    let named = match segments.len() {
+        1 => path.path.leading_colon.is_none(),
+        2 => in_nject(&segments[0]),
+        _ => false,
+    };
+    let last = segments.last()?;
+    if path.qself.is_some() || !named || last.ident != name {
         return None;
     }
-    let PathArguments::AngleBracketed(args) = &path.path.segments[0].arguments else {
+    let PathArguments::AngleBracketed(args) = &last.arguments else {
         return None;
     };
     if let Some(GenericArgument::Type(t)) = args.args.first()

@@ -1,4 +1,4 @@
-use nject::provider;
+use nject::{Previous, provider};
 
 #[provider]
 #[provide(u8, 2)]

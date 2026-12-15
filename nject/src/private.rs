@@ -21,8 +21,8 @@ pub use crate::resolve::{
     Written, resolve, with_input, with_written,
 };
 pub use crate::sequence::{
-    Collection, EagerImport, Earlier, EarlierExports, EarlierImports, ExportPrefix, FieldValue,
-    Preceding, Prefix, PriorImport, Sequence, StageValues, Staged,
+    Collection, EagerImport, Earlier, EarlierExports, EarlierImports, EarlierOf, ExportPrefix,
+    ExportValues, FieldValue, Preceding, Prefix, PriorImport, Sequence, StageValues, Staged,
 };
 pub use crate::short::{
     LongLeaf, ModuleKeyEager, ModuleKeyShort, ModuleProvideEager, ModuleProvideEagerShort,
@@ -64,6 +64,37 @@ pub trait PreviousOf<Output> {
 }
 
 impl<T> PreviousOf<T> for T {
+    const CHECK: () = ();
+}
+
+/// Checks that an input written `All<T>` names `nject::All`. The macros replace the input, so
+/// this check also keeps the import used.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `nject::All`",
+    label = "a factory input named `All` gets every source of its type",
+    note = "import `nject::All`, or qualify a type of your own named `All` (ex: `self::All<T>`)"
+)]
+pub trait IsAll {
+    const CHECK: ();
+}
+
+impl<T> IsAll for crate::All<T> {
+    const CHECK: () = ();
+}
+
+/// Checks that an input written `Previous<T>` names `nject::Previous` (see `IsAll`).
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `nject::Previous`",
+    label = "a factory input named `Previous` gets the previous source of the type its factory gives",
+    note = "import `nject::Previous`, or qualify a type of your own named `Previous` (ex: `self::Previous<T>`)"
+)]
+pub trait IsPrevious {
+    const CHECK: ();
+}
+
+impl<T> IsPrevious for crate::Previous<T> {
     const CHECK: () = ();
 }
 
