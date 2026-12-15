@@ -18,6 +18,12 @@ pub use lazy::{Cache, OwnerOf};
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 
+/// Runs the examples of the guide as doc tests. Its links are written for GitHub, so it isn't
+/// part of the documentation.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/guide.md")]
+pub struct Guide;
+
 #[cfg(feature = "macro")]
 #[doc(hidden)]
 pub use nject_macro::{
