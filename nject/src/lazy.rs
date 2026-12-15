@@ -115,9 +115,9 @@ impl<T: fmt::Debug> fmt::Debug for Lazy<T> {
 /// `&T`, created by the first thread requesting it while the others wait.
 ///
 /// It uses [`std::sync::OnceLock`], so it needs the `std` feature. If the factory panics, the next
-/// request retries. Unlike [`Lazy`], requesting the value again while its factory runs on the same
-/// thread doesn't panic: it deadlocks. nject rejects such cycles at compile time, except through
-/// code calling the concrete provider's methods.
+/// request retries. As with [`Lazy`], requesting the value again from its own factory panics, rather
+/// than waiting for itself: nject rejects such cycles at compile time, except through code calling
+/// the concrete provider's methods.
 ///
 /// ```rust
 /// use nject::{LazyLock, init, injectable, provider};
@@ -140,32 +140,43 @@ impl<T: fmt::Debug> fmt::Debug for Lazy<T> {
 /// assert_eq!(first.0, first.1);
 /// ```
 #[cfg(feature = "std")]
-pub struct LazyLock<T>(std::sync::OnceLock<T>);
+pub struct LazyLock<T> {
+    cell: std::sync::OnceLock<T>,
+    /// The thread running the factory (see `thread`), or zero. `OnceLock` makes a request from
+    /// that thread wait for itself: it is reported instead.
+    creator: core::sync::atomic::AtomicUsize,
+}
 
 #[cfg(feature = "std")]
 impl<T> LazyLock<T> {
     /// A `LazyLock` whose value isn't created yet: what `init!` and an injected provider hold.
     #[inline]
     pub const fn uninit() -> Self {
-        Self(std::sync::OnceLock::new())
+        Self {
+            cell: std::sync::OnceLock::new(),
+            creator: core::sync::atomic::AtomicUsize::new(0),
+        }
     }
 
     /// A `LazyLock` holding `value`, as if it had been created.
     #[inline]
     pub fn initialized(value: T) -> Self {
-        Self(std::sync::OnceLock::from(value))
+        Self {
+            cell: std::sync::OnceLock::from(value),
+            creator: core::sync::atomic::AtomicUsize::new(0),
+        }
     }
 
     /// The value, if it has been created.
     #[inline]
     pub fn get(&self) -> Option<&T> {
-        self.0.get()
+        self.cell.get()
     }
 
     /// Whether the value has been created.
     #[inline]
     pub fn is_initialized(&self) -> bool {
-        self.0.get().is_some()
+        self.cell.get().is_some()
     }
 
     /// Returns the cached value, calling `init` only if the cell is empty. Other threads wait for
@@ -174,11 +185,46 @@ impl<T> LazyLock<T> {
     /// # Panics
     ///
     /// Propagates a panic from `init`, leaving the cell empty for a later attempt. Initializing the
-    /// same cell again inside `init` deadlocks.
+    /// same cell again inside `init` panics, at the caller.
     #[inline]
+    #[track_caller]
     pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
-        self.0.get_or_init(init)
+        match self.cell.get() {
+            Some(value) => value,
+            None => self.create(init),
+        }
     }
+
+    #[cold]
+    #[track_caller]
+    fn create(&self, init: impl FnOnce() -> T) -> &T {
+        use core::sync::atomic::Ordering::Relaxed;
+        // Only this thread stores its own id, so it reads back what it stored.
+        let thread = thread();
+        if self.creator.load(Relaxed) == thread {
+            panic!("reentrant init: a `LazyLock` value was requested by its own factory");
+        }
+        self.cell.get_or_init(|| {
+            // Cleared on return, and when `init` panics, so that a later request can retry.
+            struct Creating<'a>(&'a core::sync::atomic::AtomicUsize);
+            impl Drop for Creating<'_> {
+                fn drop(&mut self) {
+                    self.0.store(0, Relaxed);
+                }
+            }
+            self.creator.store(thread, Relaxed);
+            let _creating = Creating(&self.creator);
+            init()
+        })
+    }
+}
+
+/// A nonzero id of the current thread, unique among running threads: the address of a thread
+/// local. Its type has no destructor, so it is available even while the thread exits.
+#[cfg(feature = "std")]
+fn thread() -> usize {
+    std::thread_local!(static THREAD: u8 = const { 0 });
+    THREAD.with(|t| (t as *const u8).addr())
 }
 
 #[cfg(feature = "std")]
@@ -240,7 +286,9 @@ impl<T> Cache for LazyLock<T> {
     fn uninit() -> Self {
         Self::uninit()
     }
+    // A cycle is reported at the field (see `nject_macro::lazy::value`).
     #[inline(always)]
+    #[track_caller]
     fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
         self.get_or_init(init)
     }

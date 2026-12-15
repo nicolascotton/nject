@@ -846,3 +846,34 @@ fn lazy_lock_should_be_created_like_lazy() {
     );
     assert!(LazyLock::initialized(4).is_initialized());
 }
+
+#[test]
+fn lazy_lock_factories_requesting_their_own_value_should_panic_then_retry() {
+    // Given: a factory reaching the concrete provider, which compile-time checks can't follow.
+    static REENTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    #[provider]
+    struct Provider {
+        #[lazy(|| {
+            let provider: &Provider = self;
+            if REENTER.load(Ordering::SeqCst) {
+                let _ = provider.provide::<&Db>();
+            }
+            Db(1)
+        })]
+        db: LazyLock<Db>,
+    }
+    let provider = Provider {
+        db: LazyLock::uninit(),
+    };
+    // When: it panics, rather than waiting for itself.
+    let reentered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        provider.provide::<&Db>();
+    }));
+    // Then
+    let message = reentered.unwrap_err();
+    let message = message.downcast_ref::<&str>().unwrap();
+    assert!(message.starts_with("reentrant init"), "{message}");
+    assert!(!provider.db.is_initialized());
+    REENTER.store(false, Ordering::SeqCst);
+    assert_eq!(provider.provide::<&Db>(), &Db(1));
+}

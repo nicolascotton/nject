@@ -290,8 +290,8 @@ requests the value first. If the factory panics, the next request retries.
 `Lazy<T>` is single-threaded: a provider containing it isn't `Sync`. To share a
 provider between threads, use `LazyLock<T>` instead. It needs the `std` feature, on
 by default, and works the same way: the first thread to request the value creates
-it while the others wait. A factory that requests its own value again at runtime
-deadlocks instead of panicking. A module
+it while the others wait. As with `Lazy<T>`, a factory requesting its own value
+again at runtime panics. A module
 with a lazy factory that takes inputs must be imported by value. A borrowed module
 can cache a value computed solely from its own fields, for example with
 `#[lazy(|| Pool::new(&self.config))]`. A struct with lazy fields can't be both a

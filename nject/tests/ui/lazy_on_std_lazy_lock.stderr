@@ -1,11 +1,8 @@
 error[E0277]: `#[lazy]` needs a field of type `nject::Lazy<T>` or `nject::LazyLock<T>`, not `std::sync::LazyLock<i32>`
- --> tests/ui/lazy_on_std_lazy_lock.rs:5:1
+ --> tests/ui/lazy_on_std_lazy_lock.rs:8:12
   |
-5 | #[provider]
-  | ^^^^^^^^^^^ not a cache of nject
-...
 8 |     value: LazyLock<i32>,
-  |            ------------- required by a bound introduced by this call
+  |            ^^^^^^^^^^^^^ not a cache of nject
   |
   = help: the trait `nject::__private::Cache` is not implemented for `std::sync::LazyLock<i32>`
   = note: `Lazy<T>` is single-threaded; `LazyLock<T>` (with the `std` feature) can be shared between threads
@@ -17,4 +14,3 @@ help: the following other types implement trait `nject::__private::Cache`
 ...
   | impl<T> Cache for LazyLock<T> {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nject::LazyLock<T>`
-  = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
