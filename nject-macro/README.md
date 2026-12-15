@@ -158,10 +158,10 @@ so both scopes borrow it. `Lazy<T>` uses `core::cell::OnceCell` and is single-th
 
 [MIT license][license]
 
-[guide]: https://github.com/nicolascotton/nject/blob/v1/docs/guide.md
-[axum]: https://github.com/nicolascotton/nject/tree/v1/examples/axum
-[actix]: https://github.com/nicolascotton/nject/tree/v1/examples/actix
-[leptos]: https://github.com/nicolascotton/nject/tree/v1/examples/leptos
-[pubsub]: https://github.com/nicolascotton/nject/tree/v1/examples/pubsub
-[bench]: https://github.com/nicolascotton/nject/tree/v1/examples/benchmark
-[license]: https://github.com/nicolascotton/nject/blob/v1/LICENSE
+[guide]: https://github.com/nicolascotton/nject/blob/v1.0.0-alpha.1/nject/docs/guide.md
+[axum]: https://github.com/nicolascotton/nject/tree/v1.0.0-alpha.1/examples/axum
+[actix]: https://github.com/nicolascotton/nject/tree/v1.0.0-alpha.1/examples/actix
+[leptos]: https://github.com/nicolascotton/nject/tree/v1.0.0-alpha.1/examples/leptos
+[pubsub]: https://github.com/nicolascotton/nject/tree/v1.0.0-alpha.1/examples/pubsub
+[bench]: https://github.com/nicolascotton/nject/tree/v1.0.0-alpha.1/examples/benchmark
+[license]: https://github.com/nicolascotton/nject/blob/v1.0.0-alpha.1/LICENSE

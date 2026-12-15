@@ -158,7 +158,7 @@ so both scopes borrow it. `Lazy<T>` uses `core::cell::OnceCell` and is single-th
 
 [MIT license][license]
 
-[guide]: docs/guide.md
+[guide]: nject/docs/guide.md
 [axum]: examples/axum
 [actix]: examples/actix
 [leptos]: examples/leptos

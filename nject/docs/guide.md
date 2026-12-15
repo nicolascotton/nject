@@ -1,6 +1,6 @@
 # nject guide
 
-Start with the [quick start](../README.md#quick-start) if you're new to `nject`.
+Start with the [quick start](../../README.md#quick-start) if you're new to `nject`.
 Each example below stands on its own.
 
 - [Write a factory](#write-a-factory)
