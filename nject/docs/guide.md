@@ -353,6 +353,10 @@ tracks which earlier sources the factory can reach. Rust automatically dereferen
 it for field and method access. Use `self as &Self` when a generic function or a
 trait object needs the concrete provider reference.
 
+**“Type annotations needed.”** Two factory inputs of a struct may name the same type
+with its lifetimes written two ways, one of them hidden (ex: `View` and `View<'_>` for
+a `View<'a>`). Macros can't tell they are the same type. Write them the same way.
+
 **“Overflow evaluating the requirement.”** Check for a dependency cycle before
 raising the crate's `recursion_limit`. A factory that requests its own output may
 need an earlier source. Explicit `self.provide::<T>()` and `self.iter::<T>()` calls
