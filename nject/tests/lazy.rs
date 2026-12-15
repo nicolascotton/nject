@@ -222,6 +222,27 @@ fn lazy_scope_fields_should_be_created_on_the_first_provide_from_the_scope() {
 }
 
 #[test]
+fn scopes_with_lazy_fields_should_be_injectable() {
+    // Given
+    #[provider]
+    #[provide(i32, 6)]
+    #[scope(#[lazy(|value: i32| Db(value))] Lazy<Db>)]
+    #[scope(seeded: #[inject(Lazy::initialized(Db(7)))] #[lazy(|| Db(0))] Lazy<Db>)]
+    struct Provider;
+    // Another provider giving the provider can inject its scopes.
+    #[provider]
+    struct Outer<'a>(#[provide] &'a Provider);
+    let outer = Outer(&Provider);
+    // When
+    let scope: ProviderScope = outer.provide();
+    let seeded: ProviderSeededScope = outer.provide();
+    // Then
+    assert_eq!(scope.provide::<&Db>(), &Db(6));
+    assert!(std::ptr::eq(scope.provide::<&Db>(), scope.provide::<&Db>()));
+    assert_eq!(seeded.provide::<&Db>(), &Db(7));
+}
+
+#[test]
 fn a_panicking_lazy_factory_should_leave_the_value_uncreated_for_the_next_provide() {
     // Given
     static CALLS: AtomicUsize = AtomicUsize::new(0);
