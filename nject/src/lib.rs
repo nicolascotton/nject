@@ -13,6 +13,9 @@
 )]
 #![allow(incomplete_features)]
 
+#[cfg(feature = "std")]
+extern crate std;
+
 use core::ops::{ControlFlow, Try};
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 use traversal::{Always, Flow, Until};
@@ -34,6 +37,8 @@ mod type_selection;
 mod view;
 
 pub use lazy::Lazy;
+#[cfg(feature = "std")]
+pub use lazy::LazyLock;
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 

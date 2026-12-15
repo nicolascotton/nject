@@ -22,8 +22,10 @@ nject-test-external.workspace = true
 trybuild.workspace = true
 
 [features]
-default = ["macro"]
+default = ["macro", "std"]
 macro = ["dep:nject-macro"]
+# `LazyLock`, a `#[lazy]` cache that can be shared between threads.
+std = []
 
 [lints]
 workspace = true

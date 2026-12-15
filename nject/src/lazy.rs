@@ -1,4 +1,5 @@
-//! `Lazy<T>`, the type of a `#[lazy]` field, and the selection of the values it gives.
+//! `Lazy<T>` and `LazyLock<T>`, the types of a `#[lazy]` field, and the selection of the values
+//! they give.
 //!
 //! A lazy value is cached in its field, shared by everything giving it: the provider or module
 //! holding it, its scopes, and the views of its `#[provide]` bodies (see `crate::view`). Its
@@ -27,7 +28,8 @@ use core::marker::PhantomData;
 /// panics, the next request retries initialization.
 ///
 /// Like [`OnceCell`], `Lazy<T>` is single-threaded. A provider containing one is not [`Sync`],
-/// even when `T` is.
+/// even when `T` is: use [`LazyLock<T>`](crate::LazyLock) (with the `std` feature) for a provider
+/// shared between threads.
 ///
 /// ```rust
 /// use nject::{init, injectable, provider, Lazy};
@@ -106,6 +108,141 @@ impl<T: fmt::Debug> fmt::Debug for Lazy<T> {
             Some(value) => f.debug_tuple("Lazy").field(value).finish(),
             None => f.write_str("Lazy(<uninit>)"),
         }
+    }
+}
+
+/// [`Lazy`] for a provider shared between threads: the type of a `#[lazy]` field, which then gives
+/// `&T`, created by the first thread requesting it while the others wait.
+///
+/// It uses [`std::sync::OnceLock`], so it needs the `std` feature. If the factory panics, the next
+/// request retries. Unlike [`Lazy`], requesting the value again while its factory runs on the same
+/// thread doesn't panic: it deadlocks. nject rejects such cycles at compile time, except through
+/// code calling the concrete provider's methods.
+///
+/// ```rust
+/// use nject::{LazyLock, init, injectable, provider};
+///
+/// struct Db;
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider {
+///     #[lazy(|| Db)]
+///     db: LazyLock<Db>,
+/// }
+///
+/// let provider: Provider = init!();
+/// let first = std::thread::scope(|s| {
+///     let a = s.spawn(|| provider.provide::<&Db>() as *const Db as usize);
+///     let b = s.spawn(|| provider.provide::<&Db>() as *const Db as usize);
+///     (a.join().unwrap(), b.join().unwrap())
+/// });
+/// assert_eq!(first.0, first.1);
+/// ```
+#[cfg(feature = "std")]
+pub struct LazyLock<T>(std::sync::OnceLock<T>);
+
+#[cfg(feature = "std")]
+impl<T> LazyLock<T> {
+    /// A `LazyLock` whose value isn't created yet: what `init!` and an injected provider hold.
+    #[inline]
+    pub const fn uninit() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    /// A `LazyLock` holding `value`, as if it had been created.
+    #[inline]
+    pub fn initialized(value: T) -> Self {
+        Self(std::sync::OnceLock::from(value))
+    }
+
+    /// The value, if it has been created.
+    #[inline]
+    pub fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+
+    /// Whether the value has been created.
+    #[inline]
+    pub fn is_initialized(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// Returns the cached value, calling `init` only if the cell is empty. Other threads wait for
+    /// the value while `init` runs.
+    ///
+    /// # Panics
+    ///
+    /// Propagates a panic from `init`, leaving the cell empty for a later attempt. Initializing the
+    /// same cell again inside `init` deadlocks.
+    #[inline]
+    pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.0.get_or_init(init)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T> Default for LazyLock<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::uninit()
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T> From<T> for LazyLock<T> {
+    #[inline]
+    fn from(value: T) -> Self {
+        Self::initialized(value)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T: fmt::Debug> fmt::Debug for LazyLock<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.get() {
+            Some(value) => f.debug_tuple("LazyLock").field(value).finish(),
+            None => f.write_str("LazyLock(<uninit>)"),
+        }
+    }
+}
+
+/// The cache of a `#[lazy]` field: `Lazy` or `LazyLock`. The macros call it rather than naming
+/// either type, and it rejects any other type.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`#[lazy]` needs a field of type `nject::Lazy<T>` or `nject::LazyLock<T>`, not `{Self}`",
+    label = "not a cache of nject",
+    note = "`Lazy<T>` is single-threaded; `LazyLock<T>` (with the `std` feature) can be shared between threads"
+)]
+pub trait Cache: Sized {
+    type Value;
+    fn uninit() -> Self;
+    fn get_or_init(&self, init: impl FnOnce() -> Self::Value) -> &Self::Value;
+}
+
+impl<T> Cache for Lazy<T> {
+    type Value = T;
+    #[inline(always)]
+    fn uninit() -> Self {
+        Self::uninit()
+    }
+    #[inline(always)]
+    fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.get_or_init(init)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T> Cache for LazyLock<T> {
+    type Value = T;
+    #[inline(always)]
+    fn uninit() -> Self {
+        Self::uninit()
+    }
+    #[inline(always)]
+    fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.get_or_init(init)
     }
 }
 

@@ -227,7 +227,8 @@ pub(crate) struct ProvideEntry {
 /// switching to the owner's sources (`nject::__private::OwnerView`).
 enum LazyEntry {
     /// A field of the provider or of the scope: its path from `self` (ex: `self.db`).
-    Field(proc_macro2::TokenStream),
+    /// Also the span of its type, for errors about it.
+    Field(proc_macro2::TokenStream, Span),
     /// A field of a scope's provider, given by the provider: its type, its source number there,
     /// and the path to it from the scope.
     Root {
@@ -269,7 +270,10 @@ fn provide_entries_on_fields(
                 ty: lazy.ty.to_token_stream(),
                 body: lazy.factory.body.to_token_stream(),
                 inputs: lazy.factory.inputs.iter().map(Argument::new).collect(),
-                lazy: Some(LazyEntry::Field(path)),
+                lazy: Some(LazyEntry::Field(
+                    path,
+                    syn::spanned::Spanned::span(&field.ty),
+                )),
             });
         }
     }
