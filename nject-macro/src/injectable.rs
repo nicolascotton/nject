@@ -214,8 +214,12 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
             && crate::nested::is_import(fields[i])
             && !matches!(fields[i].ty, syn::Type::Reference(_))
     };
+    // A factory without inputs (including a `#[lazy]` field's empty cache) never reads the
+    // provider, so it can't observe a module that was moved out of the list. A field with
+    // inputs borrows the list for `'prov`, which rules out moving modules out of it.
+    let needs_no_provider = |i: usize| attributes[i].as_ref().is_some_and(|f| f.inputs.is_empty());
     let can_assemble = (0..fields.len()).any(is_import)
-        && (0..fields.len()).all(|i| is_import(i) || crate::lazy::is_lazy(fields[i]));
+        && (0..fields.len()).all(|i| is_import(i) || needs_no_provider(i));
     let mut take_bounds = TokenStream::new();
     let assembly = can_assemble.then(|| {
         let (types, keys_of_imports): (Vec<_>, Vec<_>) = (0..fields.len())
@@ -225,9 +229,15 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
         take_bounds = quote! {
             #(#provider_ty: ::nject::__private::Take<#types>, #keys_of_imports: ::nject::__private::OuterKey,)*
         };
+        // Create the other fields while every listed module is still in place, then move.
+        let local = |i: usize| Ident::new(&format!("__nject_field_{i}"), Span::mixed_site());
+        let others = (0..fields.len()).filter(|&i| !is_import(i)).map(|i| {
+            let (name, value) = (local(i), value(i, false));
+            quote!(let #name = #value;)
+        });
         let values = fields.iter().enumerate().map(|(i, field)| {
             if !is_import(i) {
-                return value(i, false);
+                return local(i).to_token_stream();
             }
             let ty = &field.ty;
             quote!(<#provider_ty as ::nject::__private::Take<#ty>>::take(provider)?)
@@ -241,6 +251,7 @@ pub(crate) fn handle_injectable(input: &DeriveInput) -> syn::Result<TokenStream>
                 ]) } {
                     return ::core::option::Option::None;
                 }
+                #(#others)*
                 ::core::option::Option::Some(#value)
             }
         }
