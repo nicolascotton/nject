@@ -1,0 +1,307 @@
+//! `Lazy<T>` and `LazyLock<T>`, the types of a `#[lazy]` field, which gives `&T` created on first
+//! use.
+//!
+//! A lazy value is cached in its field, shared by everything giving it: the provider or module
+//! holding it, and the scopes of the provider. Its factory inputs are therefore resolved by the
+//! provider owning the field, whatever requests it: a module's export finds it with `OwnerOf`.
+
+use core::cell::OnceCell;
+use core::fmt;
+
+/// A value created on first use and cached: the type of a field marked `#[lazy]` on a provider,
+/// a module or a scope, which then gives `&T`.
+///
+/// The value is created by the factory of the `#[lazy(...)]` attribute on the first request for
+/// `&T` (or the first iteration over `&T` reaching it), then reused. If the factory panics, the
+/// next request retries.
+///
+/// Like [`OnceCell`], `Lazy<T>` is single-threaded. A provider containing one is not [`Sync`],
+/// even when `T` is: use [`LazyLock<T>`](crate::LazyLock) (with the `std` feature) for a provider
+/// shared between threads.
+///
+/// ```rust
+/// use nject::{Lazy, init, injectable, provider};
+///
+/// struct Db;
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider {
+///     #[lazy(|| Db)]
+///     db: Lazy<Db>,
+/// }
+///
+/// let provider: Provider = init!();
+/// assert!(!provider.db.is_initialized());
+/// let db: &Db = provider.provide();
+/// assert!(provider.db.is_initialized());
+/// assert!(std::ptr::eq(db, provider.provide::<&Db>()));
+/// ```
+pub struct Lazy<T>(OnceCell<T>);
+
+impl<T> Lazy<T> {
+    /// A `Lazy` whose value isn't created yet: what `init!` and an injected provider hold.
+    #[inline]
+    pub const fn uninit() -> Self {
+        Self(OnceCell::new())
+    }
+
+    /// A `Lazy` holding `value`, as if it had been created.
+    #[inline]
+    pub fn initialized(value: T) -> Self {
+        Self(OnceCell::from(value))
+    }
+
+    /// The value, if it has been created.
+    #[inline]
+    pub fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+
+    /// Whether the value has been created.
+    #[inline]
+    pub fn is_initialized(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    /// Returns the cached value, calling `init` only if it isn't created yet.
+    ///
+    /// # Panics
+    ///
+    /// Propagates a panic from `init`, leaving the value uncreated for a later attempt. Requesting
+    /// the value again inside `init` runs `init` again: it panics if that request creates the
+    /// value, and overflows the stack if every request makes another.
+    #[inline]
+    pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.0.get_or_init(init)
+    }
+}
+
+impl<T> Default for Lazy<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::uninit()
+    }
+}
+
+impl<T> From<T> for Lazy<T> {
+    #[inline]
+    fn from(value: T) -> Self {
+        Self::initialized(value)
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Lazy<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.get() {
+            Some(value) => f.debug_tuple("Lazy").field(value).finish(),
+            None => f.write_str("Lazy(<uninit>)"),
+        }
+    }
+}
+
+/// [`Lazy`] for a provider shared between threads: the type of a `#[lazy]` field, which then gives
+/// `&T`, created by the first thread requesting it while the others wait.
+///
+/// It uses [`std::sync::OnceLock`], so it needs the `std` feature. If the factory panics, the next
+/// request retries. Requesting the value again from its own factory panics, rather than waiting
+/// for itself: nject rejects such cycles at compile time, except through code requesting values in
+/// the bodies of factories (ex: `self.provide()`).
+///
+/// ```rust
+/// use nject::{LazyLock, init, injectable, provider};
+///
+/// struct Db;
+///
+/// #[injectable]
+/// #[provider]
+/// struct Provider {
+///     #[lazy(|| Db)]
+///     db: LazyLock<Db>,
+/// }
+///
+/// let provider: Provider = init!();
+/// let (a, b) = std::thread::scope(|s| {
+///     let a = s.spawn(|| provider.provide::<&Db>() as *const Db as usize);
+///     let b = s.spawn(|| provider.provide::<&Db>() as *const Db as usize);
+///     (a.join().unwrap(), b.join().unwrap())
+/// });
+/// assert_eq!(a, b);
+/// ```
+#[cfg(feature = "std")]
+pub struct LazyLock<T> {
+    cell: std::sync::OnceLock<T>,
+    /// The thread running the factory (see `thread`), or zero. `OnceLock` makes a request from
+    /// that thread wait for itself: it is reported instead.
+    creator: core::sync::atomic::AtomicUsize,
+}
+
+#[cfg(feature = "std")]
+impl<T> LazyLock<T> {
+    /// A `LazyLock` whose value isn't created yet: what `init!` and an injected provider hold.
+    #[inline]
+    pub const fn uninit() -> Self {
+        Self {
+            cell: std::sync::OnceLock::new(),
+            creator: core::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// A `LazyLock` holding `value`, as if it had been created.
+    #[inline]
+    pub fn initialized(value: T) -> Self {
+        Self {
+            cell: std::sync::OnceLock::from(value),
+            creator: core::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// The value, if it has been created.
+    #[inline]
+    pub fn get(&self) -> Option<&T> {
+        self.cell.get()
+    }
+
+    /// Whether the value has been created.
+    #[inline]
+    pub fn is_initialized(&self) -> bool {
+        self.cell.get().is_some()
+    }
+
+    /// Returns the cached value, calling `init` only if it isn't created yet. Other threads wait
+    /// for the value while `init` runs.
+    ///
+    /// # Panics
+    ///
+    /// Propagates a panic from `init`, leaving the value uncreated for a later attempt. Requesting
+    /// the value again inside `init` panics, at the caller.
+    #[inline]
+    #[track_caller]
+    pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        match self.cell.get() {
+            Some(value) => value,
+            None => self.create(init),
+        }
+    }
+
+    #[cold]
+    #[track_caller]
+    fn create(&self, init: impl FnOnce() -> T) -> &T {
+        use core::sync::atomic::Ordering::Relaxed;
+        // Only this thread stores its own id, so it reads back what it stored.
+        let thread = thread();
+        if self.creator.load(Relaxed) == thread {
+            panic!("reentrant init: a `LazyLock` value was requested by its own factory");
+        }
+        self.cell.get_or_init(|| {
+            // Cleared on return, and when `init` panics, so that a later request can retry.
+            struct Creating<'a>(&'a core::sync::atomic::AtomicUsize);
+            impl Drop for Creating<'_> {
+                fn drop(&mut self) {
+                    self.0.store(0, Relaxed);
+                }
+            }
+            self.creator.store(thread, Relaxed);
+            let _creating = Creating(&self.creator);
+            init()
+        })
+    }
+}
+
+/// A nonzero id of the current thread, unique among running threads: the address of a thread
+/// local. Its type has no destructor, so it is available even while the thread exits.
+#[cfg(feature = "std")]
+fn thread() -> usize {
+    std::thread_local!(static THREAD: u8 = const { 0 });
+    THREAD.with(|t| (t as *const u8).addr())
+}
+
+#[cfg(feature = "std")]
+impl<T> Default for LazyLock<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::uninit()
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T> From<T> for LazyLock<T> {
+    #[inline]
+    fn from(value: T) -> Self {
+        Self::initialized(value)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T: fmt::Debug> fmt::Debug for LazyLock<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.get() {
+            Some(value) => f.debug_tuple("LazyLock").field(value).finish(),
+            None => f.write_str("LazyLock(<uninit>)"),
+        }
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// The cache of a `#[lazy]` field: `Lazy` or `LazyLock`. The macros call it rather than naming
+/// either type, and it rejects any other type.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`#[lazy]` needs a field of type `nject::Lazy<T>` or `nject::LazyLock<T>`, not `{Self}`",
+    label = "not a cache of nject",
+    note = "`Lazy<T>` is single-threaded; `LazyLock<T>` (with the `std` feature) can be shared between threads"
+)]
+pub trait Cache: Sized {
+    type Value;
+    fn uninit() -> Self;
+    fn get_or_init(&self, init: impl FnOnce() -> Self::Value) -> &Self::Value;
+}
+
+impl<T> Cache for Lazy<T> {
+    type Value = T;
+    #[inline(always)]
+    fn uninit() -> Self {
+        Self::uninit()
+    }
+    #[inline(always)]
+    fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.get_or_init(init)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T> Cache for LazyLock<T> {
+    type Value = T;
+    #[inline(always)]
+    fn uninit() -> Self {
+        Self::uninit()
+    }
+    // A reentrant request panics at the field (see `nject_macro::lazy`).
+    #[inline(always)]
+    #[track_caller]
+    fn get_or_init(&self, init: impl FnOnce() -> T) -> &T {
+        self.get_or_init(init)
+    }
+}
+
+/// For internal purposes only. Should not be used.
+/// The provider owning an imported module (`Module`), from a provider giving its exports: the
+/// module's `#[lazy]` exports resolve their factory inputs with it, so that their value doesn't
+/// depend on what requests it first. A provider owns the modules it imports by value; a scope its
+/// own, and its provider those of the provider.
+///
+/// A module imported by reference may be shared with other providers: its lazy values can't be
+/// created from the dependencies of one of them.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` doesn't own the module `{Module}`, whose `#[lazy]` fields are created from the dependencies of the provider owning it",
+    label = "the module isn't imported by value",
+    note = "import the module by value (ex: `#[import] {Module}`): a module imported by reference may be shared by providers giving different dependencies",
+    note = "a `#[lazy]` field whose factory has no inputs (ex: `#[lazy(|| Pool::new(&self.config))]`) can be borrowed"
+)]
+pub trait OwnerOf<'prov, Module> {
+    /// The provider owning the module.
+    type Owner;
+    /// The provider owning the module.
+    fn owner(&'prov self) -> &'prov Self::Owner;
+}

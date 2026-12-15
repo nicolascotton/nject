@@ -6,9 +6,12 @@ mod finalize;
 mod init;
 mod inject;
 mod injectable;
+mod lazy;
 mod module;
 mod provider;
-use crate::core::{DeriveInput, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs};
+use crate::core::{
+    DeriveInput, MODULE_BUNDLE, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs,
+};
 use finalize::handle_finalize_imports;
 use init::handle_init;
 use inject::handle_inject;
@@ -94,11 +97,11 @@ pub fn injectable_helper_attr(item: TokenStream) -> TokenStream {
 
 /// For internal purposes only. Should not be used.
 #[doc(hidden)]
-#[proc_macro_derive(ModuleHelperAttr, attributes(export, __nject_exports))]
+#[proc_macro_derive(ModuleHelperAttr, attributes(export, lazy, __nject_exports))]
 pub fn module_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
         item,
-        Some("__nject_exports"),
+        Some(MODULE_BUNDLE),
         handle_module,
         module::gen_fallback_macro,
     )
@@ -108,7 +111,7 @@ pub fn module_helper_attr(item: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro_derive(
     ProviderHelperAttr,
-    attributes(import, provide, scope, __nject_sources)
+    attributes(import, provide, scope, lazy, __nject_sources)
 )]
 pub fn provider_helper_attr(item: TokenStream) -> TokenStream {
     derive_impl(
@@ -262,7 +265,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         item,
         "module",
         quote! { #[derive(::nject::ModuleHelperAttr)] },
-        "__nject_exports",
+        MODULE_BUNDLE,
         &["export"],
     )
 }

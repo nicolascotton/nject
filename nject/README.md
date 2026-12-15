@@ -489,7 +489,7 @@ fn main() {
 1. Exports and `#[provide]`s of a type must use the same lifetimes: `&'static Config` and `&'prov Config` are not merged, and fail to compile with conflicting implementations (`'prov` can be `'static`).
 
 ### Use all the values of a type as a factory input
-A factory input written `All<T>` gets every value of `T`, like `provider.iter::<T>()`: an `nject::Iter` over the exports of the imported modules, then the `#[provide]`s, each created as it is reached. It works in the factories of `#[inject]`, `#[provide]`, `#[export]` and scope fields.
+A factory input written `All<T>` gets every value of `T`, like `provider.iter::<T>()`: an `nject::Iter` over the exports of the imported modules, then the `#[provide]`s, each created as it is reached. It works in the factories of `#[inject]`, `#[provide]`, `#[export]`, `#[lazy]` and scope fields.
 ```rust
 use nject::{All, init, injectable, module, provider};
 
@@ -685,6 +685,54 @@ fn main() {
 #### Limitations
 1. A provider's `#[provide]` whose factory inputs are only given by a scope is only available in the scope. Its value must still compile for the provider: what it uses besides its factory inputs (ex: `self.provide()`) can't be only provided by a scope.
 1. In a scope, `self` converts to the provider only where Rust applies deref (ex: method calls, arguments typed as the provider). Where a type is inferred from `self`, it is the scope's: name the provider with `Self` if the scope doesn't fit (ex: `Self::clone(self)` rather than `self.clone()`, which clones the reference to the scope; `describe::<Self>(self)` rather than `describe(self)` if only the provider implements what `describe` requires).
+### Create values on first use with `#[lazy]` fields
+A field of type `Lazy<T>` marked `#[lazy(factory)]` gives `&T`: the factory creates the value on the first request (or the first iteration reaching it), and the requests after get the same value. Without a factory (`#[lazy]`), the value is injected. `init!()` creates the field empty; when creating the struct by hand, use `Lazy::uninit()`, or `Lazy::initialized(value)` to give the value.
+
+The field owns the value. On a provider, its scopes share it; on a module, it is exported, after the exports written on the struct; on a scope (ex: `#[scope(#[lazy(|| Session::new())] Lazy<Session>)]`), each scope creates its own. The factory gets its inputs from the provider owning the field, whatever requests the value first, and `self` is the struct holding the field. If the factory panics, the next request retries.
+```rust
+use nject::{Lazy, LazyLock, init, injectable, module, provider};
+
+struct Pool {
+    port: u16,
+}
+
+#[injectable]
+#[module]
+struct CacheModule {
+    // Exported: created from the provider importing the module.
+    #[lazy(|port: u16| format!("cache:{port}"))]
+    url: Lazy<String>,
+}
+
+#[injectable]
+#[provider]
+#[provide(u16, 5432)]
+struct Provider {
+    #[import]
+    cache: CacheModule,
+    #[lazy(|port: u16| Pool { port })]
+    pool: Lazy<Pool>,
+    // Shared between threads.
+    #[lazy(|| vec![1, 2, 3])]
+    numbers: LazyLock<Vec<u8>>,
+}
+
+fn main() {
+    let provider: Provider = init!();
+    assert!(provider.pool.get().is_none());
+    let pool: &Pool = provider.provide();
+    assert_eq!(pool.port, 5432);
+    assert!(std::ptr::eq(pool, provider.provide::<&Pool>()));
+    assert_eq!(provider.provide::<&String>(), "cache:5432");
+    assert_eq!(provider.provide::<&Vec<u8>>(), &[1, 2, 3]);
+}
+```
+`Lazy<T>` is single-threaded: a provider containing one isn't `Sync`. To share a provider between threads, use `LazyLock<T>`: the first thread requesting the value creates it while the others wait. It needs the `std` feature, on by default.
+#### Limitations
+1. A module whose lazy factories take inputs (or with a bare `#[lazy]`) must be imported by value: a module imported by reference may be shared by providers giving different dependencies. Imported by reference, its lazy values fail to compile where they are requested. A factory without inputs (ex: `#[lazy(|| Pool::new(&self.config))]`) can be borrowed.
+1. A struct with `#[lazy]` fields can't be both a module and a provider: its values would be created by the providers importing it, and by itself.
+1. Cycles between lazy values through their factory inputs are rejected at compile time. Through the body of a factory (ex: `self.provide()`), they aren't detected: a `LazyLock` requested by its own factory panics, and a `Lazy` panics if the nested request creates the value, else overflows the stack.
+1. The type of a `#[lazy]` field is recognized by its name, `Lazy` or `LazyLock`: a type alias of one of them isn't.
 ### Inject providers for post-creation value injection
 ```rust
 use nject::{injectable, provider};

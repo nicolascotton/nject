@@ -4,6 +4,8 @@ use crate::core::{
     type_key::{tokens_key, tokens_written_key},
     used_params,
 };
+use crate::lazy::LazyField;
+use proc_macro2::Span;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use std::collections::HashSet;
@@ -18,6 +20,8 @@ use syn::{
 enum ExportStructInput {
     TypeExpr(Type, Box<Expr>),
     TypeExprFact(Type, Vec<PatType>, Box<Expr>),
+    /// The value of the `#[lazy]` field at this index, of this type (`&'prov T`).
+    Lazy(Type, usize),
 }
 impl Parse for ExportStructInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -58,6 +62,16 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             reject_all_of_output(inputs, ty)?;
         }
     }
+    // The `#[lazy]` fields are exported after the struct's `#[export]`s, in the order of the
+    // fields: attributes on a struct are written before its fields.
+    let lazies = LazyField::all(fields.iter().copied())?;
+    let mut struct_exports = struct_exports;
+    struct_exports.extend(
+        lazies
+            .iter()
+            .enumerate()
+            .filter_map(|(i, lazy)| Some(ExportStructInput::Lazy(lazy.as_ref()?.output(), i))),
+    );
     let export_attr_indexes = fields
         .iter()
         .enumerate()
@@ -82,8 +96,9 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         "export",
     )?;
     let export_type = |e: &ExportStructInput| match e {
-        ExportStructInput::TypeExpr(t, _) => t.to_owned(),
-        ExportStructInput::TypeExprFact(t, _, _) => t.to_owned(),
+        ExportStructInput::TypeExpr(t, _)
+        | ExportStructInput::TypeExprFact(t, _, _)
+        | ExportStructInput::Lazy(t, _) => t.to_owned(),
     };
     // Exports of the same written type (see `written_key`) are grouped, in order of first
     // appearance: they are written on the same struct, so their paths can be compared (ex:
@@ -148,24 +163,44 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
         None => quote! {},
     };
-    // The factory inputs of an export, as functions of the provider borrow (see `borrow_fn`): the
-    // bounds of the provider, and their values.
-    let input_fns = |inputs: &[PatType]| {
-        inputs
-            .iter()
-            .map(|i| input_bound(i, &quote! { 'prov }))
-            .collect::<Vec<_>>()
-    };
-    let input_values = |inputs: &[PatType]| {
-        let bindings = inputs.iter().map(|input| {
-            input_binding(
-                input,
-                &quote! { provider },
-                &provider_param.to_token_stream(),
-                &quote! { 'prov },
-            )
-        });
-        quote! { #(#bindings)* }
+    // The bounds of an export (ex: the provider giving its factory inputs), and its value.
+    let export_parts = |e: &ExportStructInput| -> (Vec<TokenStream2>, TokenStream2) {
+        let provider_ty = provider_param.to_token_stream();
+        match e {
+            ExportStructInput::TypeExpr(_, value) => (Vec::new(), quote! { #value }),
+            ExportStructInput::TypeExprFact(_, inputs, value) => {
+                let bounds = inputs.iter().map(|input| {
+                    let bound = input_bound(input, &quote! { 'prov });
+                    quote! { #provider_param: #bound, }
+                });
+                let bindings = inputs.iter().map(|input| {
+                    input_binding(input, &quote! { provider }, &provider_ty, &quote! { 'prov })
+                });
+                (bounds.collect(), quote! { #(#bindings)* #value })
+            }
+            ExportStructInput::Lazy(_, i) => {
+                let lazy = lazies[*i].as_ref().expect("a `#[lazy]` field");
+                let index = syn::Index::from(*i);
+                let cache = match &fields[*i].ident {
+                    Some(ident) => quote! { self.#ident },
+                    None => quote! { self.#index },
+                };
+                if !lazy.needs_owner() {
+                    return (
+                        Vec::new(),
+                        lazy.value(&cache, &quote! { provider }, &provider_ty),
+                    );
+                }
+                // Created from the provider owning the module, whatever requests it first.
+                let owner = syn::Ident::new("__nject_owner", Span::mixed_site());
+                let owner_ty = quote! { <#provider_param as ::nject::OwnerOf<'prov, Self>>::Owner };
+                let mut bounds = vec![quote! { #provider_param: ::nject::OwnerOf<'prov, Self>, }];
+                bounds.extend(lazy.owner_bounds(&owner_ty));
+                let value = lazy.value(&cache, &owner.to_token_stream(), &owner_ty);
+                let owner_value = quote! { ::nject::OwnerOf::<'prov, Self>::owner(provider) };
+                (bounds, quote! { let #owner = #owner_value; #value })
+            }
+        }
     };
     let struct_export_outputs = struct_export_groups
         .iter()
@@ -174,23 +209,13 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             // `Self` in export types is the module: they are only used in impls on the module.
             let group_ty = export_type(exports[0]);
             let values = exports.iter().map(|e| {
-                let (ty, inputs, value) = match e.to_owned().to_owned() {
-                    ExportStructInput::TypeExpr(t, v) => (t, vec![], v),
-                    ExportStructInput::TypeExprFact(t, i, v) => (t, i, v),
-                };
-                let value = same_export_value(&ty, &group_ty, value);
-                (ty, inputs, value)
+                let (bounds, value) = export_parts(e);
+                (bounds, same_export_value(&export_type(e), &group_ty, quote! { { #value } }))
             }).collect::<Vec<_>>();
-            let iter_match_outputs = values.iter().enumerate().map(|(index,(_, inputs, value))| {
-                let inputs = input_values(inputs);
-                quote! {
-                    #index => {
-                        #inputs
-                        #value
-                    },
-                }
+            let iter_match_outputs = values.iter().enumerate().map(|(index, (_, value))| {
+                quote! { #index => #value, }
             });
-            let prov_types = values.iter().flat_map(|(_, inputs, _)| input_fns(inputs));
+            let prov_types = values.iter().flat_map(|(bounds, _)| bounds);
             let ty = &group_ty;
             // The impls are keyed by the export index: their types alone could overlap for some
             // generic args (ex: `T` and `u8` exported by a `Module<T>`).
@@ -198,7 +223,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             let iter_output = quote! {
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefIterable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #provider_param: #(#prov_types)+*, #where_predicates
+                        #(#prov_types)* #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param, index: usize) -> #ty {
@@ -221,20 +246,17 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 }
             };
 
-            let (_, inputs, value) = values.last().unwrap();
+            let (prov_types, value) = values.last().unwrap();
             let ty = &group_ty;
-            let prov_types = input_fns(inputs);
-            let inputs = input_values(inputs);
             quote!{
                 #export_output
 
                 impl<'prov, #(#generic_params,)*#provider_param> ::nject::RefInjectable<'prov, #export_index, #ty, #provider_param> for #ident<#(#generic_keys),*>
                     where
-                        #provider_param: #(#prov_types)+*, #where_predicates
+                        #(#prov_types)* #where_predicates
                 {
                     #[inline]
                     fn inject(&'prov self, provider: &'prov #provider_param) -> #ty {
-                        #inputs
                         #value
                     }
                 }
@@ -347,7 +369,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
 /// The value of an export, as the type of its group. Exports spelled differently than their
 /// group's first export (ex: `crate::model::User` and `User`) are converted with
 /// `nject::SameExport`, which only compiles when both are the same type.
-fn same_export_value(ty: &Type, group_ty: &Type, value: Box<Expr>) -> TokenStream2 {
+fn same_export_value(ty: &Type, group_ty: &Type, value: TokenStream2) -> TokenStream2 {
     if quote!(#ty).to_string() == quote!(#group_ty).to_string() {
         return quote! { #value };
     }
