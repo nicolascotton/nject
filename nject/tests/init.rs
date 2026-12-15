@@ -221,6 +221,38 @@ fn listed_owned_imports_are_moved_once_including_repeated_instances() {
 }
 
 #[test]
+fn listed_imports_are_moved_next_to_fields_built_without_inputs() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    #[injectable]
+    #[module]
+    struct Module(
+        #[inject(CALLS.fetch_add(1, Ordering::SeqCst))]
+        #[export]
+        usize,
+    );
+    #[injectable]
+    #[provider]
+    struct App {
+        #[import]
+        module: Module,
+        #[provide]
+        #[inject(5)]
+        port: u16,
+        #[provide]
+        #[inject(|| String::from("host"))]
+        host: String,
+        #[lazy(|| 9)]
+        cache: nject::Lazy<u8>,
+    }
+    let app: App = init!(Module);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(app.module.0, 0);
+    assert_eq!((app.port, app.host.as_str()), (5, "host"));
+    assert!(!app.cache.is_initialized());
+}
+
+#[test]
 fn repeated_listed_modules_apply_decorators_by_position() {
     #[injectable]
     #[module]

@@ -197,10 +197,13 @@ Lazy exports, including those in nested modules, require a finished owner.
 `init!(ConfigModule, PoolModule)` builds the modules in order, then builds the
 requested type. Repeating a type creates a separate instance at each position.
 If every listed constructor takes no inputs, `init!` can move those instances into
-a provider made of automatically injected owned imports and optional lazy fields.
-The list must supply every import, and no factory may override one. Otherwise,
-normal construction can run a module's constructor again so it sees the destination's
-earlier imports and local overrides. Unused listed modules drop in reverse order.
+the provider's automatically injected owned imports. Its other fields must be built
+without inputs, such as `#[lazy]` fields or `#[inject(expression)]` without closure
+arguments. The list must supply every import, and no factory may override one. A field
+with inputs borrows the list while it's created, so modules can't be moved out of it.
+In that case, normal construction runs a module's constructor again so it sees the
+destination's earlier imports and local overrides. Unused listed modules drop in
+reverse order.
 
 `init!(ConfigModule, ClientModule<'_>)` can compute an owned result even when
 `ClientModule` borrows from `ConfigModule`. Use the block form when the result
