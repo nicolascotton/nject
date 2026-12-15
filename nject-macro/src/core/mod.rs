@@ -289,6 +289,12 @@ impl Factory {
 /// omissions to the borrow, including lifetimes hidden in paths, while preserving higher-ranked
 /// inputs like `fn(&str)`.
 pub fn borrow_fn(ty: TokenStream) -> TokenStream {
+    // The borrow is always named, so that `&Config`, `&'_ Config` and `&'prov Config` are written
+    // the same way: written differently, the same input in two places is ambiguous.
+    let ty = match syn::parse2::<Type>(ty.clone()) {
+        Ok(parsed) => elide_to_prov(&parsed).to_token_stream(),
+        Err(_) => ty,
+    };
     let ty = rename_lifetime(ty, "prov", BORROW_FN_LIFETIME);
     let lifetime = Lifetime::new(&format!("'{BORROW_FN_LIFETIME}"), Span::call_site());
     quote! { for<#lifetime> fn(&#lifetime ()) -> #ty }
