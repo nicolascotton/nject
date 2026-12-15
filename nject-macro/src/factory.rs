@@ -6,8 +6,16 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{GenericArgument, PatType, PathArguments, Type};
 
+/// The `T` of an unqualified `name<T>`. Looks through parentheses and the invisible group of a
+/// `macro_rules!` type fragment (`$t:ty`): both are the type they contain. To keep a type spelled
+/// like a marker as written, wrap it in `::nject::__private::Verbatim` (see `crate::lazy`).
 pub(crate) fn marker<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
-    let Type::Path(path) = ty else { return None };
+    let path = match ty {
+        Type::Path(path) => path,
+        Type::Group(group) => return marker(&group.elem, name),
+        Type::Paren(paren) => return marker(&paren.elem, name),
+        _ => return None,
+    };
     if path.qself.is_some()
         || path.path.leading_colon.is_some()
         || path.path.segments.len() != 1

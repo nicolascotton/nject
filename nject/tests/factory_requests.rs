@@ -116,6 +116,60 @@ fn qualified_types_with_marker_names_remain_ordinary_dependencies() {
 }
 
 #[test]
+fn markers_from_macro_fragments_and_parentheses_keep_their_meaning() {
+    struct Value(u32);
+    // A `$t:ty` fragment reaches the attributes as an invisible group around the type.
+    macro_rules! numbers {
+        ($all:ty, $previous:ty, $previous_ref:ty) => {
+            #[module]
+            #[export(u8, 1)]
+            #[export(u8, |x: $previous| x + 1)]
+            struct Numbers;
+            #[injectable]
+            struct Total(#[inject(|xs: $all| xs.map(u32::from).sum())] u32);
+            #[provider]
+            #[provide(u8, |x: $previous| x * 10)]
+            #[provide(u32, |xs: $all| xs.map(u32::from).sum())]
+            #[provide(&Value, &Value(4))]
+            struct App(
+                #[import] Numbers,
+                #[lazy(|v: $previous_ref| Value(v.0 + 1))] Lazy<Value>,
+            );
+        };
+    }
+    numbers!(All<u8>, Previous<u8>, Previous<&Value>);
+    let app = App(Numbers, Lazy::uninit());
+    assert_eq!(app.iter::<u8>().collect::<Vec<_>>(), [1, 2, 20]);
+    assert_eq!(app.provide::<u32>(), 23);
+    assert_eq!(app.provide::<Total>().0, 23);
+    assert_eq!(app.provide::<&Value>().0, 5);
+
+    #[provider]
+    #[provide(u8, 3)]
+    #[provide(u8, |x: (Previous<u8>)| x + 1)]
+    #[provide(u32, |xs: (All<u8>)| xs.map(u32::from).sum())]
+    struct Parenthesized;
+    assert_eq!(Parenthesized.provide::<u8>(), 4);
+    assert_eq!(Parenthesized.provide::<u32>(), 7);
+
+    // A bare `#[lazy]` still asks for a user type named `All` as written.
+    mod user {
+        #[nject::injectable]
+        pub struct All<T>(pub T);
+    }
+    use user::All;
+    macro_rules! cache {
+        ($ty:ty) => {
+            #[provider]
+            #[provide(u8, 7)]
+            struct Cache(#[lazy] Lazy<$ty>);
+        };
+    }
+    cache!(All<u8>);
+    assert_eq!(Cache(Lazy::uninit()).provide::<&All<u8>>().0, 7);
+}
+
+#[test]
 fn staged_collection_can_keep_a_named_external_borrow() {
     #[module]
     #[export(u32, *self.0)]
