@@ -428,12 +428,16 @@ mod benches {
     use test::Bencher;
 
     /// Benches `$op` called `ITERATION_COUNT` times on `$app`, with `$input` of `i`.
+    ///
+    /// The app is on the heap: on the stack, the counter that the subscribers update is next to the
+    /// frames of the operations, and the time of an operation then varies by a few percent with the
+    /// layout of its frame, as much as between nject and the same calls by hand.
     macro_rules! bench {
         ($($name:ident: $op:ident($app:expr, |$i:ident| $input:expr);)*) => {
             $(
                 #[bench]
                 fn $name(b: &mut Bencher) {
-                    let app = $app;
+                    let app = std::boxed::Box::new($app);
                     b.iter(|| {
                         for $i in 0..ITERATION_COUNT as u64 {
                             let _ = black_box($op(&app, $input));

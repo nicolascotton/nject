@@ -43,17 +43,23 @@ On an Apple M-series machine, with the nightly of `rust-toolchain.toml` (2026-11
 
 | Operation | nject | By hand | Assembly |
 | --- | ---: | ---: | --- |
-| `send`, sync handler | 8.2 µs | 8.2 µs | Identical |
-| `send`, async handler | 31.6 µs | 31.6 µs | Identical |
-| `send` on a new scope, sending again | 41.0 µs | 39.8 µs | 15 and 14 instructions |
-| `publish(..).now()`, sync subscribers | 67.2 µs | 67.0 µs | Identical |
-| `publish(..).now()`, fallible subscribers | 65.4 µs | 65.4 µs | 74 and 75 instructions, same calls |
-| `publish(..).await`, async subscribers | 200.7 µs | 183.1 µs | 179 and 60 instructions, same calls |
-| Without `messaging`: iterating over `&dyn` exports | 60.6 µs | | Ten direct calls |
+| `send`, sync handler | 8.3 µs | 8.3 µs | Identical |
+| `send`, async handler | 31.6 µs | 31.7 µs | Identical |
+| `send` on a new scope, sending again | 41.5 µs | 40.3 µs | 15 and 14 instructions |
+| `publish(..).now()`, sync subscribers | 68.5 µs | 67.3 µs | Identical |
+| `publish(..).now()`, fallible subscribers | 66.2 µs | 66.8 µs | 74 and 75 instructions, same calls |
+| `publish(..).await`, async subscribers | 179.7 µs | 181.9 µs | 52 and 60 instructions, same calls |
+| Without `messaging`: iterating over `&dyn` exports | 60.7 µs | | Ten direct calls |
 
-An awaited publish holds the state of its subscribers in one value, which each subscriber's
-future is part of: after polling one, the compiler reads the state back, where a handwritten
-`async` block keeps its own state apart from the futures it awaits.
+These are the means of three runs. Functions compiled to identical machine code differ by up to 2%,
+with where each bench's code is: smaller differences are noise. The benches keep their apps on the
+heap: on the stack, next to the frames of the operations, the subscribers' counter made timings
+vary by a few percent with the layout of each frame.
+
+An awaited publish runs like an `async` block awaiting each subscriber in turn: it keeps its step in
+a register while it runs, and the future of the subscriber running in storage that all of them
+share. The handler of the nested `send` takes the scope, through which it reads the provider: one
+load more than its handwritten version, which takes the provider itself.
 
 ### Compile time
 
