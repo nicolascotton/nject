@@ -25,6 +25,35 @@ both ends), `for` loop, and indexed access. Inputs come from a `black_box` array
 case compiles a module of distinct outputs, with one dependency per factory. Use
 `--library /path/to/other/checkout/nject` to compare revisions on the same machine.
 
+## Messaging
+
+Run `cargo bench -p perf --lib messaging` to compare `send` and `publish` (the `messaging`
+feature) with calling the same functions by hand, with the same dependencies. The handlers and
+subscribers are never inlined, so that every bench calls them the same way: the difference is what
+nject adds around the calls. Each bench runs `ITERATION_COUNT` (10,000) operations; a publish runs
+ten subscribers, in two modules beside subscribers of another event.
+
+From the workspace root, run `python3 examples/benchmark/asm.py` to compare their assembly: it
+builds the library with `--emit asm`, and reports whether each nject function compiles to the same
+machine code as its handwritten twin (the compiler then merges them), or their instruction counts
+and calls. Add `--show NAME` to print a function.
+
+On an Apple M-series machine, with the nightly of `rust-toolchain.toml` (2026-11):
+
+| Operation | nject | By hand | Assembly |
+| --- | ---: | ---: | --- |
+| `send`, sync handler | 8.2 µs | 8.2 µs | Identical |
+| `send`, async handler | 31.6 µs | 31.6 µs | Identical |
+| `send` on a new scope, sending again | 41.0 µs | 39.8 µs | 15 and 14 instructions |
+| `publish(..).now()`, sync subscribers | 67.2 µs | 67.0 µs | Identical |
+| `publish(..).now()`, fallible subscribers | 65.4 µs | 65.4 µs | 74 and 75 instructions, same calls |
+| `publish(..).await`, async subscribers | 200.7 µs | 183.1 µs | 179 and 60 instructions, same calls |
+| Without `messaging`: iterating over `&dyn` exports | 60.6 µs | | Ten direct calls |
+
+An awaited publish holds the state of its subscribers in one value, which each subscriber's
+future is part of: after polling one, the compiler reads the state back, where a handwritten
+`async` block keeps its own state apart from the futures it awaits.
+
 ## Output
 ```
 // BASELINE
