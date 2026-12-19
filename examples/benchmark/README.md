@@ -22,7 +22,8 @@ The script builds a temporary release-mode consumer of the local library. It war
 dependencies, then reports the median downstream build time, executable size in bytes,
 and median time per complete forward sum, reverse sum, partial sum (after consuming
 both ends), `for` loop, and indexed access. Inputs come from a `black_box` array. The `factories`
-case compiles a module of distinct outputs, with one dependency per factory. Use
+case compiles a module of distinct outputs, with one dependency per factory. The `publish`,
+`publish-async` and `fan-out` cases publish events (see [compile time](#compile-time)). Use
 `--library /path/to/other/checkout/nject` to compare revisions on the same machine.
 
 ## Messaging
@@ -53,6 +54,31 @@ On an Apple M-series machine, with the nightly of `rust-toolchain.toml` (2026-11
 An awaited publish holds the state of its subscribers in one value, which each subscriber's
 future is part of: after polling one, the compiler reads the state back, where a handwritten
 `async` block keeps its own state apart from the futures it awaits.
+
+### Compile time
+
+Publishing finds the subscribers of an event at compile time, so each event published costs build
+time. From the workspace root, measure it with `scaling.py` (see above):
+
+```sh
+python3 examples/benchmark/scaling.py --case publish --counts 50 200 400 800
+```
+
+The count is the number of subscribers, five for each event, in modules of twenty, and every event
+is published once. `publish` runs sync subscribers with `now()`, `publish-async` awaits async ones,
+and `fan-out` runs the same subscribers without `messaging`: modules export them as `&dyn` trait
+objects, which `iter()` gives. Median release build times, on the machine above:
+
+| Subscribers (events) | `publish` | `publish-async` | `fan-out` |
+| --- | ---: | ---: | ---: |
+| 50 (10) | 0.30 s | 0.51 s | 0.25 s |
+| 200 (40) | 1.26 s | 2.43 s | 1.56 s |
+| 400 (80) | 2.78 s | 5.19 s | 5.75 s |
+| 800 (160) | 6.87 s | 12.14 s | 23.67 s |
+
+Before the subscribers that a module lists became one `Group` in the lists of providers, 800
+subscribers took 29.6 s with `publish`, and 66.8 s with `publish-async`: compare revisions with
+`--library`.
 
 ## Output
 ```
