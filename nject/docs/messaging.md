@@ -170,7 +170,9 @@ provider with a `Lazy<T>` field can't, a provider with a `LazyLock<T>` can.
 
 Generic code requires `Publish<'p, 'e, E>`, whose `Output` and `Future` it can
 bound (ex: `Output = Result<(), MyError>`, `Future: Send`), and publishes with
-`Publish::publish(provider, &event)`. Rust can't yet prove `Send` a future written
+`Publish::publish(provider, &event)`. To run the subscribers without an
+executor, it requires `PublishNow<'p, 'e, E>`, and publishes with
+`provider.publish_now(&event)`. Rust can't yet prove `Send` a future written
 in generic code that owns the event it publishes, as when each type of a stored
 event is routed generically ([rust#100013](https://github.com/rust-lang/rust/issues/100013)).
 Publish from code knowing the event instead, ex: a `#[handler]` for each event,

@@ -70,7 +70,7 @@ where
 
 /// Publishes events of type `E`: implemented for the providers and scopes whose subscribers of `E`
 /// they can create. Available with the `messaging` feature. Generic code can require it, and
-/// publish with it:
+/// publish with it (see [`PublishNow`] to run the subscribers without an executor):
 ///
 /// ```rust
 /// use nject::{Publish, module, provider, subscriber};
@@ -123,6 +123,59 @@ where
     #[inline]
     fn publish(&'prov self, event: &'e E) -> Self::Future {
         publish::<P, E, P::List>(self, event)
+    }
+}
+
+/// Publishes events of type `E` now, without an executor: implemented for the providers and scopes
+/// whose subscribers of `E` are all sync. Available with the `messaging` feature. Generic code
+/// requires it to run a publish now, which the [`Future`](Publish::Future) of [`Publish`] can't:
+///
+/// ```rust
+/// use nject::{PublishNow, module, provider, subscriber};
+/// use std::cell::Cell;
+///
+/// struct Tick;
+///
+/// #[subscriber]
+/// fn count(_: &Tick, ticks: &Cell<u8>) {
+///     ticks.set(ticks.get() + 1);
+/// }
+///
+/// #[module]
+/// #[subscribe(count)]
+/// struct Clock;
+///
+/// #[provider]
+/// struct App(#[import] Clock, #[provide] Cell<u8>);
+///
+/// // Publishes, twice, any event whose subscribers are sync and can't fail.
+/// fn twice<'p, P, E>(provider: &'p P, event: &E)
+/// where
+///     P: for<'e> PublishNow<'p, 'e, E, Output = ()>,
+/// {
+///     provider.publish_now(event);
+///     provider.publish_now(event);
+/// }
+///
+/// let app = App(Clock, Cell::new(0));
+/// twice(&app, &Tick);
+/// assert_eq!(app.1.get(), 2);
+/// ```
+pub trait PublishNow<'prov, 'e, E>: Publish<'prov, 'e, E> {
+    /// Runs every subscriber of `event` now, like `publish(event).now()` on the provider: gives
+    /// `()`, or the first error of a subscriber that can fail.
+    fn publish_now(&'prov self, event: &'e E) -> Self::Output;
+}
+
+impl<'prov, 'e, P, E> PublishNow<'prov, 'e, E> for P
+where
+    P: Subscriptions<E> + 'prov,
+    P::List: Run<'prov, 'e, P, E> + RunNow<'prov, 'e, P, E>,
+    E: 'e,
+{
+    #[inline]
+    fn publish_now(&'prov self, event: &'e E) -> Self::Output {
+        <P::List as RunNow<'prov, 'e, P, E>>::run(self, event)
     }
 }
 

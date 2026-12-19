@@ -45,7 +45,7 @@ mod type_selection;
 mod view;
 
 #[cfg(feature = "messaging")]
-pub use event::{Publish, Publishing};
+pub use event::{Publish, PublishNow, Publishing};
 pub use lazy::Lazy;
 #[cfg(feature = "std")]
 pub use lazy::LazyLock;

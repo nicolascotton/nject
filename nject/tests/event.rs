@@ -635,7 +635,7 @@ fn a_public_provider_should_run_the_subscribers_of_private_modules() {
 
 mod generic {
     use super::*;
-    use nject::Publish;
+    use nject::{Publish, PublishNow};
     use std::pin::Pin;
 
     #[derive(Debug, PartialEq)]
@@ -670,6 +670,14 @@ mod generic {
     {
         Box::pin(Publish::publish(bus, event))
     }
+
+    /// Publishes an event of any type whose subscribers are sync, without an executor.
+    pub fn record<'p, P, E>(provider: &'p P, event: &E)
+    where
+        P: for<'e> PublishNow<'p, 'e, E, Output = ()>,
+    {
+        provider.publish_now(event);
+    }
 }
 
 #[test]
@@ -681,4 +689,20 @@ fn generic_code_should_publish_any_event_with_publish() {
 
     assert_eq!(outcome, Ok(()));
     assert_eq!(log.entries(), ["shipped"]);
+}
+
+#[test]
+fn generic_code_should_publish_any_event_now_with_publish_now() {
+    #[module]
+    #[subscribe(audit_renamed, count_renamed)]
+    struct Renames;
+    #[provider]
+    struct Provider(#[import] Renames, #[provide] Log, #[provide] Cell<u8>);
+
+    let provider = Provider(Renames, Log::default(), Cell::new(0));
+    generic::record(&provider, &Renamed("corn"));
+    generic::record(&provider, &42_u8);
+
+    assert_eq!(provider.1.entries(), ["renamed corn"]);
+    assert_eq!(provider.2.get(), 1);
 }
