@@ -84,14 +84,16 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         &modules,
         &provide_entries,
     );
+    let events_key = crate::subscribe::events_key(ident, false);
     let subscriptions_output = gen_subscriptions(
         &quote! { #ident<#(#generic_keys),*> },
         &generic_params,
         &where_predicates,
         &modules,
         &subscriptions,
+        &events_key,
     );
-    let subscriptions_check = crate::subscribe::check(&subscriptions);
+    let own_events = crate::subscribe::own_events(&events_key, &subscriptions);
     let scope_output = gen_scope_output(ScopeInput {
         visibility: &input.vis,
         ident,
@@ -136,7 +138,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
             #(#import_outputs)*
             #sources_output
             #subscriptions_output
-            #subscriptions_check
+            #own_events
             #owner_output
             #scope_output
         },

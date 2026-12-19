@@ -53,8 +53,10 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .iter()
         .map(|ty| crate::subscribe::module_list(ty, &subscription_event))
         .unzip();
-    let subscription_list = crate::subscribe::list(forwarded_lists, &own_subscriptions);
-    let subscription_check = crate::subscribe::check(&own_subscriptions);
+    let events_key = crate::subscribe::events_key(ident, true);
+    let subscription_list =
+        crate::subscribe::list(forwarded_lists, &own_subscriptions, &events_key);
+    let own_events = crate::subscribe::own_events(&events_key, &own_subscriptions);
     let subscription_impl = crate::subscribe::list_impl(
         quote!(Subscribers),
         &quote! { #ident<#(#generic_keys),*> },
@@ -418,7 +420,7 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #exports_tree_output
             #borrowable
             #subscription_impl
-            #subscription_check
+            #own_events
             impl<#(#generic_params,)* #provider_param> ::nject::__private::AsModule<#provider_param> for #ident<#(#generic_keys),*>
                 where #single_owner #where_predicates {
                 type Module = Self;

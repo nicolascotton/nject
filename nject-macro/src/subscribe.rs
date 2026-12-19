@@ -1,6 +1,10 @@
 //! `#[subscribe(..)]` on modules and providers: their subscribers, as lists of types (see
 //! `nject::__private::Subscribers` and `nject::__private::Subscriptions`).
 //!
+//! The subscribers a struct lists itself are a `Group` of the struct's hidden events struct (see
+//! `own_events`), so that the lists of providers stay small types: publishing reads a group's
+//! subscribers only if one of them subscribes to the event.
+//!
 //! Only with the `messaging` feature: without it, the attribute isn't bundled for the derives, so
 //! Rust reports it as unknown, and the lists aren't generated.
 
@@ -49,19 +53,16 @@ pub(crate) fn subscriptions(attrs: &[Attribute]) -> syn::Result<Vec<Path>> {
     Ok(paths)
 }
 
-/// The list of `lists` (types of lists), then of the subscribers `own`: balanced `Both`s, so that
-/// the depth of the types grows with the logarithm of their number.
+/// The list of `lists` (types of lists), then of the struct's own subscribers, if it lists any:
+/// the `Group` of its events struct `key` (see `own_events`). Balanced `Both`s, so that the depth
+/// of the types grows with the logarithm of their number.
 ///
 /// A list is never another list alone, a projection: given through a param bound to it (see
 /// `list_impl`), rustc couldn't prove the param `Sized` before normalizing the projection, which
 /// needs that param in turn. With `Nil`, which publishing leaves out, it is a `Both`.
-pub(crate) fn list(lists: Vec<TokenStream>, own: &[Path]) -> TokenStream {
-    let leaves = lists
-        .into_iter()
-        .chain(own.iter().map(|path| {
-            quote_spanned! {path.span()=> ::nject::__private::Sub<#path<'static>> }
-        }))
-        .collect::<Vec<_>>();
+pub(crate) fn list(lists: Vec<TokenStream>, own: &[Path], key: &syn::Ident) -> TokenStream {
+    let group = (!own.is_empty()).then(|| quote! { ::nject::__private::Group<#key> });
+    let leaves = lists.into_iter().chain(group).collect::<Vec<_>>();
     match (&leaves[..], own) {
         ([list], []) => quote! { ::nject::__private::Both<#list, ::nject::__private::Nil> },
         _ => tree(&leaves),
@@ -80,21 +81,41 @@ fn tree(leaves: &[TokenStream]) -> TokenStream {
     }
 }
 
-/// Checks, where they are listed, that the subscribers are functions marked `#[subscriber]`: else,
-/// publishing would report it.
-pub(crate) fn check(own: &[Path]) -> TokenStream {
+/// The hidden struct `key`, giving the events of the subscribers `own` in one array, and their list
+/// (see `nject::__private::Events`). Subscribers aren't generic: neither is it, even for a generic
+/// module or provider.
+///
+/// Computing the array also checks, where they are listed, that the subscribers are functions
+/// marked `#[subscriber]`: else, publishing would report it.
+pub(crate) fn own_events(key: &syn::Ident, own: &[Path]) -> TokenStream {
     if own.is_empty() || !cfg!(feature = "messaging") {
         return TokenStream::new();
     }
-    let checks = own.iter().map(|path| {
-        quote_spanned! {path.span()=> let _ = check::<#path<'static>>; }
+    let events = own.iter().map(|path| {
+        quote_spanned! {path.span()=> ::nject::__private::event_id::<#path<'static>>() }
     });
+    let subs = own
+        .iter()
+        .map(|path| quote_spanned! {path.span()=> ::nject::__private::Sub<#path<'static>> })
+        .collect::<Vec<_>>();
+    let list = tree(&subs);
     quote! {
-        const _: () = {
-            fn check<S: ::nject::__private::Subscription>() {}
-            #(#checks)*
-        };
+        #[doc(hidden)]
+        #[allow(non_camel_case_types, dead_code)]
+        pub struct #key;
+
+        impl ::nject::__private::Events for #key {
+            const EVENTS: &'static [::core::any::TypeId] = &[#(#events),*];
+            type List = #list;
+        }
     }
+}
+
+/// The events struct of the subscribers that the module (`module`) or the provider `ident` lists
+/// itself (see `own_events`). A struct that is both has one for each role.
+pub(crate) fn events_key(ident: &syn::Ident, module: bool) -> syn::Ident {
+    let role = if module { "module" } else { "provider" };
+    quote::format_ident!("__nject_{}_events_{}", role, ident)
 }
 
 /// The impl of `Subscribers` or `Subscriptions` (`list_trait`) for `self_type`, for every event

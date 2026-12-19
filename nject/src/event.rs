@@ -3,7 +3,8 @@
 //! A module lists its subscribers with `#[subscribe(..)]`, after those of the modules it forwards
 //! (`#[export] #[import]`): its `Subscribers`. A provider's list is the lists of its imports, in
 //! import order, then its own `#[subscribe]`s; a scope's adds its own imports after its provider's
-//! (`Subscriptions`). The lists are types (`Nil`, `Sub`, `Both`).
+//! (`Subscriptions`). The lists are types (`Nil`, `Sub`, `Both`), and the subscribers that a
+//! struct lists itself are a `Group`.
 //!
 //! Publishing walks the list at compile time. The subscribers of other events are left out of it
 //! (`Count`), and each subscriber's handler is created when its turn comes: the future holds the
@@ -15,6 +16,7 @@
 
 use crate::type_selection::{Bool, same};
 use crate::{Handler, Provider};
+use core::any::TypeId;
 use core::future::Future;
 use core::marker::{PhantomData, gca};
 use core::pin::Pin;
@@ -207,6 +209,79 @@ impl<E, S: Subscription> Count<E> for Sub<S> {
 
 impl<E, A: Count<E>, B: Count<E>> Count<E> for Both<A, B> {
     const COUNT: usize = A::COUNT + B::COUNT;
+}
+
+/// The subscribers that a module or provider lists itself (`#[subscribe]`): implemented by the
+/// macros for a hidden struct, which a `Group` names.
+#[doc(hidden)]
+pub trait Events {
+    /// The events of the subscribers, in order. It doesn't depend on the event published: rustc
+    /// computes it once.
+    const EVENTS: &'static [TypeId];
+    /// The subscribers (`Sub`, `Both`).
+    type List;
+}
+
+/// The event of the subscription `S`, for `Events::EVENTS`. Its bound reports the functions that
+/// aren't subscribers where they are listed.
+#[doc(hidden)]
+pub const fn event_id<S: Subscription>() -> TypeId {
+    core::mem::type_info::of::<S::Event>()
+}
+
+/// The subscribers that a module or provider lists itself, which `K` gives (see `Events`).
+///
+/// A provider's list names each group, rather than its subscribers: rustc solves the bounds of a
+/// publish over the type of the list, whose size would grow with the number of subscribers, and the
+/// time to publish each event with it. Counting the subscribers of an event compares it with the
+/// events of the group at once, and only the groups with subscribers of the event read their list.
+#[doc(hidden)]
+pub struct Group<K>(PhantomData<fn() -> K>);
+
+/// The number of `event`s in `events`.
+const fn count(events: &[TypeId], event: TypeId) -> usize {
+    let (mut i, mut count) = (0, 0);
+    while i < events.len() {
+        if events[i] == event {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
+impl<E, K: Events> Count<E> for Group<K> {
+    const COUNT: usize = count(K::EVENTS, core::mem::type_info::of::<E>());
+}
+
+impl<'prov, 'e, E, K: Events<List: Steps<'prov, 'e, E>>> Steps<'prov, 'e, E> for Group<K> {
+    type State = <K::List as Steps<'prov, 'e, E>>::State;
+    type Output = <K::List as Steps<'prov, 'e, E>>::Output;
+    #[inline(always)]
+    fn start() -> Self::State {
+        K::List::start()
+    }
+}
+
+impl<'prov, 'e, P, E, K: Events<List: Run<'prov, 'e, P, E>>> Run<'prov, 'e, P, E> for Group<K> {
+    #[inline(always)]
+    fn poll(
+        state: Pin<&mut Self::State>,
+        provider: &'prov P,
+        event: &'e E,
+        cx: &mut Context<'_>,
+    ) -> Poll<Self::Output> {
+        K::List::poll(state, provider, event, cx)
+    }
+}
+
+impl<'prov, 'e, P, E, K: Events<List: RunNow<'prov, 'e, P, E>>> RunNow<'prov, 'e, P, E>
+    for Group<K>
+{
+    #[inline(always)]
+    fn run(provider: &'prov P, event: &'e E) -> Self::Output {
+        K::List::run(provider, event)
+    }
 }
 
 const NONE<E, L: Count<E>>: bool = L::COUNT == 0;

@@ -24,9 +24,9 @@ help: the trait `nject::__private::Subscription` is not implemented for `handle`
 5 | #[handler]
   | ^^^^^^^^^^
   = note: `#[subscribe(..)]` lists functions marked `#[subscriber]`
-note: required by a bound in `check`
- --> tests/ui/messaging/subscribe_invalid.rs:8:1
+note: required by a bound in `nject::__private::event_id`
+ --> src/event.rs
   |
-8 | #[module]
-  | ^^^^^^^^^ required by this bound in `check`
-  = note: this error originates in the attribute macro `handler` which comes from the expansion of the derive macro `::nject::__private::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+  | pub const fn event_id<S: Subscription>() -> TypeId {
+  |                          ^^^^^^^^^^^^ required by this bound in `event_id`
+  = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -14,7 +14,7 @@ note: required because it appears within the type `App`
 16 | struct App(#[import] Ticks, #[provide] Cell<u8>);
    |                                        ^^^^^^^^ required by this field
    = note: required for `&App` to implement `Send`
-note: required because it appears within the type `Publishing<'_, '_, App, Tick, nject::__private::Both<nject::__private::Sub<tick<'static>>, nject::__private::Nil>, nject::__private::Slot<<tick<'_> as Handler<&Tick>>::Output>>`
+note: required because it appears within the type `Publishing<'_, '_, App, Tick, nject::__private::Both<nject::__private::Group<__nject_module_events_Ticks>, nject::__private::Nil>, nject::__private::Slot<<tick<'_> as Handler<&Tick>>::Output>>`
   --> src/event.rs
    |
    | pub struct Publishing<'prov, 'e, P, E, L, S> {

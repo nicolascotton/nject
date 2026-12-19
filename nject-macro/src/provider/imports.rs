@@ -64,13 +64,15 @@ pub(crate) fn gen_imports_for_import_attr(
 }
 
 /// The subscribers of a provider or scope (`self_type`, see `nject::__private::Subscriptions`): those
-/// of its imported `modules`, in import order, then the provider's own, `own`.
+/// of its imported `modules`, in import order, then the provider's own, `own`, whose events
+/// `events_key` gives (see `crate::subscribe::own_events`).
 pub(crate) fn gen_subscriptions(
     self_type: &proc_macro2::TokenStream,
     generic_params: &[&GenericParam],
     where_predicates: &proc_macro2::TokenStream,
     modules: &[ImportedModule],
     own: &[syn::Path],
+    events_key: &Ident,
 ) -> proc_macro2::TokenStream {
     let module_tys = modules.iter().map(|m| &m.ty);
     let event =
@@ -79,7 +81,7 @@ pub(crate) fn gen_subscriptions(
         .iter()
         .map(|m| crate::subscribe::module_list(&m.ty, &event))
         .unzip();
-    let list = crate::subscribe::list(lists, own);
+    let list = crate::subscribe::list(lists, own, events_key);
     crate::subscribe::list_impl(
         quote!(Subscriptions),
         self_type,
@@ -373,6 +375,7 @@ pub(super) fn gen_unified_scope_imports(
         where_predicates,
         &modules,
         subscriptions,
+        &crate::subscribe::events_key(root_ident, false),
     ));
     outputs.extend(gen_import_impls(
         &scope_type,
