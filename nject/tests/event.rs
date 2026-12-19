@@ -297,6 +297,32 @@ fn a_module_forwarded_by_two_imports_should_run_its_subscribers_twice() {
 }
 
 #[test]
+fn a_subscriber_should_get_the_dependencies_that_its_inject_attributes_give() {
+    #[subscriber]
+    fn tagged(event: &Renamed, log: &Log, #[inject("renamed to")] tag: &'static str) {
+        log.record(format!("{tag} {}", event.0));
+    }
+    #[subscriber]
+    async fn counted(
+        _: &Renamed,
+        log: &Log,
+        #[inject(|log: &Log| log.entries().len())] before: usize,
+    ) {
+        log.record(format!("{before} before"));
+    }
+    #[module]
+    #[subscribe(tagged, counted)]
+    struct Tagging;
+    #[provider]
+    struct Provider(#[import] Tagging, #[provide] Log);
+
+    let provider = Provider(Tagging, Log::default());
+    block_on(provider.publish(&Renamed("rye")));
+
+    assert_eq!(provider.1.entries(), ["renamed to rye", "1 before"]);
+}
+
+#[test]
 fn a_subscriber_without_dependencies_should_be_called_with_the_event() {
     struct Ping;
     #[subscriber]

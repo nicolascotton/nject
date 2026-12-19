@@ -297,6 +297,9 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Available with the `messaging` feature of `nject`.
 ///
+/// `#[inject(..)]` on an argument gives that dependency, as on the field of an `#[injectable]`
+/// struct: a value, or a closure whose typed arguments are dependencies.
+///
 /// The function stays as written, and can be private: `send` is the only other way to call it.
 /// The message is the type of its first argument, which must not borrow (ex: `String`, not
 /// `&str`), and is a type of the crate defining the handler. A message has one handler: a second
@@ -352,7 +355,8 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 ///
 /// A subscriber can be an `async fn`: `publish` returns a future, which runs each subscriber in
-/// turn when awaited, creating its dependencies when its turn comes. `now()` runs them only when
+/// turn when awaited, creating its dependencies when its turn comes. Like a handler's, they can be
+/// given by `#[inject(..)]` on their arguments. `now()` runs them only when
 /// they are all sync.
 ///
 /// A subscriber returns `()`, or `Result<(), E>` if it can fail: publishing then gives the first
@@ -391,6 +395,7 @@ fn function_attribute(attr: TokenStream, item: TokenStream, kind: handler::Kind)
     };
     let generated = handler::expand(&function, kind).unwrap_or_else(|e| {
         let error = e.to_compile_error();
+        let function = handler::without_injects(&function);
         quote! { #function #error }
     });
     quote! { #generated #attr_error }.into()

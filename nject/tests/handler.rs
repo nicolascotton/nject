@@ -196,6 +196,47 @@ fn a_handler_should_return_impl_trait() {
 }
 
 #[test]
+fn a_handler_should_get_the_dependencies_that_its_inject_attributes_give() {
+    struct Shout(&'static str);
+    #[handler]
+    fn shout(
+        message: Shout,
+        #[inject(3)] times: usize,
+        #[inject(|config: &Config| config.greeting.to_uppercase())] greeting: String,
+    ) -> String {
+        format!("{greeting}, {}{}", message.0, "!".repeat(times))
+    }
+    struct ShoutLater(&'static str);
+    #[handler]
+    async fn shout_later(
+        message: ShoutLater,
+        #[inject(|greeter: Greeter<'_>| greeter.greet("you"))] greeting: String,
+    ) -> String {
+        format!("{greeting} {}", message.0)
+    }
+
+    let app = app();
+    assert_eq!(app.send(Shout("Ada")), "HELLO, Ada!!!");
+    assert_eq!(block_on(app.send(ShoutLater("Ada"))), "Hello, you! Ada");
+}
+
+#[test]
+fn an_inject_attribute_should_name_the_lifetimes_of_the_handler() {
+    struct Spell;
+    // With two references, the output's lifetime can't be elided: it is named.
+    #[handler]
+    fn spell<'a>(
+        _: Spell,
+        #[inject(|config: &'a Config| config.greeting.as_bytes())] letters: &'a [u8],
+        config: &Config,
+    ) -> &'a [u8] {
+        &letters[..config.greeting.len()]
+    }
+
+    assert_eq!(app().send(Spell), b"Hello");
+}
+
+#[test]
 fn a_handler_should_bind_its_arguments_with_patterns() {
     struct Add(u8, u8);
     #[handler]

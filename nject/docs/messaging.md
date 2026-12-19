@@ -57,6 +57,34 @@ A handler can be an `async fn`: `send` then returns its future, which is `Send`
 when the dependencies allow it. The function stays as written, and can be private.
 Sending a message whose handler misses a dependency doesn't compile.
 
+`#[inject(..)]` on an argument gives that dependency, as on the field of an
+injectable struct: a value, or a closure whose typed arguments are dependencies.
+
+```rust
+use nject::{handler, provider};
+
+struct Config {
+    retries: u8,
+}
+
+struct Fetch(&'static str);
+
+#[handler]
+fn fetch(
+    message: Fetch,
+    #[inject(|config: &Config| config.retries + 1)] attempts: u8,
+    #[inject("GET")] method: &str,
+) -> String {
+    format!("{method} {} in up to {attempts} attempts", message.0)
+}
+
+#[provider]
+struct App(#[provide] Config);
+
+let app = App(Config { retries: 2 });
+assert_eq!(app.send(Fetch("/todos")), "GET /todos in up to 3 attempts");
+```
+
 A message has one handler, and must not borrow (ex: `String`, not `&str`). It is
 a type of the crate defining its handler, since `#[handler]` implements `Message`
 for it. A handler can't be generic over types. For a generic message, implement
@@ -155,7 +183,8 @@ assert_eq!(*app.2.0.borrow(), ["confirm 7", "reserve 7"]);
 ```
 
 `publish` returns a future. Awaited, it runs each subscriber in turn, the sync
-ones included, and creates a subscriber's dependencies when its turn comes. When
+ones included, and creates a subscriber's dependencies when its turn comes. Like
+a handler's, they can be given by `#[inject(..)]`. When
 every subscriber of the event is sync, `now()` runs them without an executor; with
 an async one, it doesn't compile.
 

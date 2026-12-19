@@ -31,6 +31,9 @@
 //! hidden in paths, to the borrow, as in the inputs of factories. The function's lifetime params
 //! are renamed to the borrow too: the function is called with every dependency borrowed from the
 //! same provider.
+//!
+//! `#[inject(..)]` on a dependency goes to its field, which the provider then creates with it, as
+//! on the field of any `#[injectable]` struct: the function keeps its other attributes.
 
 use crate::core::{fresh_ident, rename_lifetime};
 use proc_macro2::{Span, TokenStream};
@@ -115,6 +118,17 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     };
     let message = message?;
     let dependencies = arguments.collect::<syn::Result<Vec<_>>>()?;
+    if let Some(attr) = message.attrs.iter().find(|a| is_inject(a)) {
+        let message = match kind {
+            Kind::Handler => {
+                "`send` gives the message to its handler: it isn't injected. `#[inject(..)]` goes on the dependencies after it"
+            }
+            Kind::Subscriber => {
+                "`publish` gives the event to its subscribers: it isn't injected. `#[inject(..)]` goes on the dependencies after it"
+            }
+        };
+        return Err(syn::Error::new(attr.span(), message));
+    }
 
     // The message, or the event a subscriber borrows.
     let message_ty = match (kind, &*message.ty) {
@@ -161,13 +175,12 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     let borrow_name = borrow
         .as_ref()
         .map_or_else(|| "static".to_owned(), |l| l.ident.to_string());
-    let renamed = |ty: &Type| {
-        function_lifetimes
-            .iter()
-            .fold(ty.to_token_stream(), |ty, lifetime| {
-                rename_lifetime(ty, &lifetime.to_string(), &borrow_name)
-            })
+    let rename = |tokens: TokenStream| {
+        function_lifetimes.iter().fold(tokens, |tokens, lifetime| {
+            rename_lifetime(tokens, &lifetime.to_string(), &borrow_name)
+        })
     };
+    let renamed = |ty: &Type| rename(ty.to_token_stream());
 
     let fields = dependencies
         .iter()
@@ -175,6 +188,13 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         .map(|(i, dependency)| Field {
             name: field_name(dependency, i, &tokens),
             ty: renamed(&dependency.ty),
+            // Its value, given by `#[inject(..)]`, names the function's lifetimes as its type does.
+            injects: dependency
+                .attrs
+                .iter()
+                .filter(|a| is_inject(a))
+                .map(|a| rename(a.to_token_stream()))
+                .collect(),
         })
         .collect::<Vec<_>>();
     // What the function returns, as the impls write it, and whether it uses `impl Trait`.
@@ -216,6 +236,7 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         let (ty, borrow) = (&f.ty, &borrow);
         quote! { ::nject::__private::AtBorrow<#borrow, fn(&()) -> #ty> }
     });
+    let field_injects = fields.iter().map(|f| &f.injects);
     // A subscriber without dependencies still borrows the provider (see `borrow`).
     let phantom = (kind == Kind::Subscriber && fields.is_empty()).then(|| {
         let phantom = fresh_ident(format_ident!("nject_borrow"), &tokens);
@@ -224,7 +245,7 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             #phantom: ::core::marker::PhantomData<&#borrow ()>,
         }
     });
-    let struct_body = quote! { { #(#field_names: #field_types,)* #phantom } };
+    let struct_body = quote! { { #(#(#field_injects)* #field_names: #field_types,)* #phantom } };
     let handler_lifetime = Lifetime::new("'prov", Span::call_site());
     let handler_ty = match &borrow {
         Some(_) => quote! { #name<#handler_lifetime> },
@@ -304,6 +325,7 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             }
         }
     };
+    let function = without_injects(function);
     Ok(quote! {
         #function
 
@@ -317,6 +339,24 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
 struct Field {
     name: Ident,
     ty: TokenStream,
+    /// Its `#[inject(..)]` attributes, if the provider creates it with them.
+    injects: Vec<TokenStream>,
+}
+
+fn is_inject(attr: &Attribute) -> bool {
+    attr.path().is_ident("inject")
+}
+
+/// The function, without the `#[inject(..)]` of its arguments, which go to the fields of its struct:
+/// an argument can't have an attribute macro.
+pub(crate) fn without_injects(function: &ItemFn) -> ItemFn {
+    let mut function = function.clone();
+    for argument in &mut function.sig.inputs {
+        if let FnArg::Typed(argument) = argument {
+            argument.attrs.retain(|a| !is_inject(a));
+        }
+    }
+    function
 }
 
 /// The field holding a dependency: named like its argument, or by its position if the argument
