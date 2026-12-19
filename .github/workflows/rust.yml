@@ -55,6 +55,6 @@ jobs:
         # A publish holds the futures of its async subscribers in storage of its own, with `unsafe`
         # code: Miri checks its tests for undefined behavior, with both aliasing models.
         run: |
-          rustup component add miri
+          rustup component add miri rust-src
           cargo miri test -p nject --features messaging --test event --test handler
           MIRIFLAGS=-Zmiri-tree-borrows cargo miri test -p nject --features messaging --test event --test handler
