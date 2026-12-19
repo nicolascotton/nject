@@ -2,12 +2,12 @@
 
 use nject::{inject, injectable, module, provider, subscriber};
 use std::cell::Cell;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 
-/// Runs a future to completion. The futures of these tests never wait, so polling them until
-/// they are ready doesn't spin.
+/// Runs a future to completion. The futures of these tests wait at most once at a time (see
+/// `wait`), so polling them until they are ready doesn't spin.
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
@@ -20,6 +20,22 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 fn assert_send<T: Send>(value: T) -> T {
     value
+}
+
+/// Waits once: pending when first polled, after waking its task, then ready.
+fn wait() -> impl Future<Output = ()> {
+    struct WaitOnce(bool);
+    impl Future for WaitOnce {
+        type Output = ();
+        fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+            if std::mem::replace(&mut self.0, true) {
+                return Poll::Ready(());
+            }
+            context.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+    WaitOnce(false)
 }
 
 /// What the subscribers did, in order.
@@ -369,6 +385,160 @@ fn now_should_stop_at_the_first_error() {
 
     assert_eq!(provider.publish(&Pay).now(), Err(Declined));
     assert!(provider.1.entries().is_empty());
+}
+
+mod waiting {
+    use super::*;
+
+    #[derive(Debug, PartialEq)]
+    pub struct Failed;
+
+    /// An event whose subscriber `failing` fails if `0` is `true`.
+    pub struct Step(pub bool);
+
+    #[subscriber]
+    fn before(_: &Step, log: &Log) -> Result<(), Failed> {
+        log.record("before");
+        Ok(())
+    }
+
+    #[subscriber]
+    async fn slow(_: &Step, log: &Log) -> Result<(), Failed> {
+        log.record("slow starts");
+        wait().await;
+        log.record("slow ends");
+        Ok(())
+    }
+
+    #[subscriber]
+    fn between(_: &Step, log: &Log) -> Result<(), Failed> {
+        log.record("between");
+        Ok(())
+    }
+
+    #[subscriber]
+    async fn failing(step: &Step, log: &Log) -> Result<(), Failed> {
+        log.record("failing starts");
+        wait().await;
+        log.record("failing ends");
+        if step.0 { Err(Failed) } else { Ok(()) }
+    }
+
+    #[subscriber]
+    fn after(_: &Step, log: &Log) -> Result<(), Failed> {
+        log.record("after");
+        Ok(())
+    }
+
+    pub struct Held;
+
+    /// Records when it is dropped.
+    struct Guard<'a>(&'a Log);
+
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.record("dropped");
+        }
+    }
+
+    #[subscriber]
+    async fn hold(_: &Held, log: &Log) {
+        let _guard = Guard(log);
+        wait().await;
+        log.record("released");
+    }
+
+    #[subscriber]
+    fn next(_: &Held, log: &Log) {
+        log.record("next");
+    }
+
+    #[module]
+    #[subscribe(before, slow, hold)]
+    pub struct First;
+
+    #[module]
+    #[subscribe(between, failing, after, next)]
+    pub struct Second;
+
+    #[provider]
+    pub struct Provider(
+        #[import] pub First,
+        #[import] pub Second,
+        #[provide] pub Log,
+    );
+
+    pub fn provider() -> Provider {
+        Provider(First, Second, Log::default())
+    }
+}
+
+#[test]
+fn publishing_should_resume_the_subscribers_that_wait_running_each_once() {
+    let provider = waiting::provider();
+    let mut publishing = pin!(provider.publish(&waiting::Step(false)));
+    let mut context = Context::from_waker(Waker::noop());
+
+    assert!(publishing.as_mut().poll(&mut context).is_pending());
+    assert_eq!(provider.2.entries(), ["before", "slow starts"]);
+
+    assert!(publishing.as_mut().poll(&mut context).is_pending());
+    assert_eq!(
+        provider.2.entries(),
+        [
+            "before",
+            "slow starts",
+            "slow ends",
+            "between",
+            "failing starts"
+        ]
+    );
+
+    assert_eq!(publishing.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+    assert_eq!(
+        provider.2.entries(),
+        [
+            "before",
+            "slow starts",
+            "slow ends",
+            "between",
+            "failing starts",
+            "failing ends",
+            "after"
+        ]
+    );
+}
+
+#[test]
+fn publishing_should_stop_at_an_error_given_after_waiting() {
+    let provider = waiting::provider();
+
+    let outcome = block_on(provider.publish(&waiting::Step(true)));
+
+    assert_eq!(outcome, Err(waiting::Failed));
+    assert_eq!(
+        provider.2.entries(),
+        [
+            "before",
+            "slow starts",
+            "slow ends",
+            "between",
+            "failing starts",
+            "failing ends"
+        ]
+    );
+}
+
+#[test]
+fn dropping_a_publish_should_drop_the_future_of_the_subscriber_waiting() {
+    let provider = waiting::provider();
+    let mut context = Context::from_waker(Waker::noop());
+    {
+        let mut publishing = pin!(provider.publish(&waiting::Held));
+        assert!(publishing.as_mut().poll(&mut context).is_pending());
+    }
+
+    assert_eq!(provider.2.entries(), ["dropped"]);
 }
 
 #[test]
