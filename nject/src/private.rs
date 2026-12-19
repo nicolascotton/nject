@@ -4,6 +4,12 @@
 #[cfg(feature = "messaging")]
 pub use crate::__nject_opaque as opaque;
 use crate::Provider;
+#[cfg(feature = "messaging")]
+pub use crate::event::{
+    Both, Combine, Count, JoinRun, JoinRunNow, JoinSteps, LeafRun, LeafRunNow, LeafSteps, Nil,
+    Outcome, Run, RunNow, Slot, Steps, Stop, Sub, Subscribers, Subscription, Subscriptions, Then,
+    publish,
+};
 pub use crate::init_context::{
     Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,
     import,

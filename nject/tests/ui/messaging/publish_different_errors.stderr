@@ -1,0 +1,119 @@
+error[E0277]: the subscribers of an event fail with different errors: `Result<(), MailError>` and `Result<(), AuditError>`
+  --> tests/ui/messaging/publish_different_errors.rs:37:27
+   |
+37 |     let _ = App(Accounts).publish(&Signup).now();
+   |                           ^^^^^^^ published here
+   |
+   = help: the trait `nject::__private::Combine<Result<(), AuditError>>` is not implemented for `Result<(), MailError>`
+   = note: publishing gives the first error: the subscribers of an event that can fail return the same `Result<(), E>`
+help: `Result<(), E>` implements trait `nject::__private::Combine<B>`
+  --> src/event.rs
+   |
+   | impl<E> Combine<()> for Result<(), E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nject::__private::Combine<()>`
+...
+   | impl<E> Combine<Result<(), E>> for Result<(), E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `nject::__private::Combine<Result<(), E>>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<false>)` to implement `nject::__private::JoinSteps<'_, '_, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>`
+   = note: required for `nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>` to implement `nject::__private::Steps<'_, '_, Signup>`
+   = note: 2 redundant requirements hidden
+   = note: required for `nject::__private::Both<nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>, nject::__private::Nil>` to implement `nject::__private::Steps<'_, '_, Signup>`
+
+error[E0277]: the trait bound `(nject::__private::Bool<false>, nject::__private::Bool<false>): nject::__private::JoinRun<'_, '_, App, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>` is not satisfied
+  --> tests/ui/messaging/publish_different_errors.rs:37:35
+   |
+37 |     let _ = App(Accounts).publish(&Signup).now();
+   |                           ------- ^^^^^^^ unsatisfied trait bound
+   |                           |
+   |                           required by a bound introduced by this call
+   |
+   = help: the trait `nject::__private::JoinRun<'_, '_, App, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>` is not implemented for `(nject::__private::Bool<false>, nject::__private::Bool<false>)`
+help: the trait `nject::__private::JoinRun<'_, '_, P, E, A, B>` is conditionally implemented for `(nject::__private::Bool<false>, nject::__private::Bool<false>)`
+  --> src/event.rs
+   |
+   | / impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
+   | | where
+   | |     A: Run<'prov, 'e, P, E>,
+   | |     B: Run<'prov, 'e, P, E>,
+   | |     A::Output: Combine<B::Output>,
+   | |                ------------------ unsatisfied requirement introduced here: `<_ as nject::__private::Steps<'_, '_, _>>::Output: nject::__private::Combine<<_ as nject::__private::Steps<'_, '_, _>>::Output>`
+   | |     A::Output: Stop<<A::Output as Combine<B::Output>>::Output>,
+   | |                ----------------------------------------------- unsatisfied requirement introduced here: `<_ as nject::__private::Steps<'_, '_, _>>::Output: nject::__private::Stop<<<_ as nject::__private::Steps<'_, '_, _>>::Output as nject::__private::Combine<<_ as nject::__private::Steps<'_, '_, _>>::Output>>::Output>`
+   | |     B::Output: Stop<<A::Output as Combine<B::Output>>::Output>,
+   | |________________-----------------------------------------------^
+   |                  |
+   |                  unsatisfied requirement introduced here: `<_ as nject::__private::Steps<'_, '_, _>>::Output: nject::__private::Stop<<<_ as nject::__private::Steps<'_, '_, _>>::Output as nject::__private::Combine<<_ as nject::__private::Steps<'_, '_, _>>::Output>>::Output>`
+   = note: required for `nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>` to implement `nject::__private::Run<'_, '_, App, Signup>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<true>)` to implement `nject::__private::JoinRun<'_, '_, App, Signup, nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>, nject::__private::Nil>`
+   = note: 1 redundant requirement hidden
+   = note: required for `nject::__private::Both<nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>, nject::__private::Nil>` to implement `nject::__private::Run<'_, '_, App, Signup>`
+note: required by a bound in `App::publish`
+  --> tests/ui/messaging/publish_different_errors.rs:30:1
+   |
+30 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::publish`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `now` exists for struct `Publishing<'_, '_, App, Signup, nject::__private::Both<nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Sub<audit<'static>>>, nject::__private::Nil>, _>`, but its trait bounds were not satisfied
+  --> tests/ui/messaging/publish_different_errors.rs:37:44
+   |
+37 |     let _ = App(Accounts).publish(&Signup).now();
+   |                                            ^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $RUST/core/src/result.rs
+   |
+   | pub enum Result<T, E> {
+   | --------------------- doesn't satisfy `_: Combine<Result<(), AuditError>>`
+   |
+  ::: src/event.rs
+   |
+   | pub struct Both<A, B>(PhantomData<fn() -> (A, B)>);
+   | --------------------- doesn't satisfy `<_ as Steps<'_, '_, Signup>>::Output = _`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Result<(), MailError>: nject::__private::Combine<Result<(), AuditError>>`
+           which is required by `<nject::__private::Both<nject::__private::Both<nject::__private::Sub<welcome<'_>>, nject::__private::Sub<audit<'_>>>, nject::__private::Nil> as nject::__private::Steps<'_, '_, Signup>>::Output = _`
+
+error[E0277]: a subscriber returns `()` or `Result<(), E>`, not `u8`
+  --> tests/ui/messaging/publish_different_errors.rs:38:36
+   |
+38 |     let _ = Counter(Stats).publish(&Signup).now();
+   |                            ------- ^^^^^^^ returned by a subscriber of this event
+   |                            |
+   |                            required by a bound introduced by this call
+   |
+   = help: the trait `nject::__private::Outcome` is not implemented for `u8`
+help: the following other types implement trait `nject::__private::Outcome`
+  --> src/event.rs
+   |
+   | impl Outcome for () {
+   | ^^^^^^^^^^^^^^^^^^^ `()`
+...
+   | impl<E> Outcome for Result<(), E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Result<(), E>`
+   = note: required for `(nject::__private::Bool<true>, nject::__private::Bool<false>)` to implement `nject::__private::LeafRun<'_, '_, Counter, Signup, count<'static>>`
+   = note: required for `nject::__private::Sub<count<'static>>` to implement `nject::__private::Run<'_, '_, Counter, Signup>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<true>)` to implement `nject::__private::JoinRun<'_, '_, Counter, Signup, nject::__private::Sub<count<'static>>, nject::__private::Nil>`
+   = note: 1 redundant requirement hidden
+   = note: required for `nject::__private::Both<nject::__private::Sub<count<'static>>, nject::__private::Nil>` to implement `nject::__private::Run<'_, '_, Counter, Signup>`
+note: required by a bound in `Counter::publish`
+  --> tests/ui/messaging/publish_different_errors.rs:33:1
+   |
+33 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `Counter::publish`
+   = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `now` exists for struct `Publishing<'_, '_, Counter, Signup, nject::__private::Both<nject::__private::Sub<count<'static>>, nject::__private::Nil>, _>`, but its trait bounds were not satisfied
+  --> tests/ui/messaging/publish_different_errors.rs:38:45
+   |
+38 |     let _ = Counter(Stats).publish(&Signup).now();
+   |                                             ^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: src/event.rs
+   |
+   | pub struct Both<A, B>(PhantomData<fn() -> (A, B)>);
+   | --------------------- doesn't satisfy `<_ as Steps<'_, '_, Signup>>::Output = _`
+   |
+   = note: the following trait bounds were not satisfied:
+           `u8: nject::__private::Outcome`
+           which is required by `<nject::__private::Both<nject::__private::Sub<count<'_>>, nject::__private::Nil> as nject::__private::Steps<'_, '_, Signup>>::Output = _`

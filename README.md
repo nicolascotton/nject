@@ -154,12 +154,15 @@ shared between threads.
 With the `messaging` feature, mark a function `#[handler]` to make it handle the
 message it takes first. A provider's `send(message)` creates the function's other
 arguments, then calls it, and returns what it returns: a future, for an `async fn`.
-See [messaging][messaging].
+
+An event can have any number of `#[subscriber]` functions, which modules list with
+`#[subscribe(..)]`: `publish(&event)` runs those of the imported modules, in import
+order. See [messaging][messaging].
 
 ## Further reading
 
 - [Guide][guide] · Factories, trait objects, `All<T>`, `Previous<T>`, scopes, and lifetimes
-- [Messaging][messaging] · Send messages to the functions handling them, with the `messaging` feature
+- [Messaging][messaging] · Send messages and publish events to functions, with the `messaging` feature
 - [Axum][axum] and [Actix Web][actix] · Inject services into request handlers
 - [Leptos][leptos] · Share a provider across components
 - [Publish/subscribe][pubsub] · Dispatch a message to multiple subscribers

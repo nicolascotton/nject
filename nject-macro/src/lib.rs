@@ -14,6 +14,7 @@ mod nested;
 mod partial;
 mod provider;
 mod source;
+mod subscribe;
 use crate::core::{DeriveInput, ensure_unreserved_lifetimes, item_with_error, with_lint_attrs};
 use init::handle_init;
 use inject::handle_inject;
@@ -203,7 +204,7 @@ pub fn provider(attr: TokenStream, item: TokenStream) -> TokenStream {
         "provider",
         quote! { #[derive(::nject::__private::ProviderHelperAttr)] },
         "__nject_sources",
-        &["provide", "scope", "lazy"],
+        subscribe::bundled(&["provide", "scope", "lazy"]),
     )
 }
 
@@ -257,7 +258,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         "module",
         quote! { #[derive(::nject::__private::ModuleHelperAttr)] #[allow(clippy::duplicated_attributes)] },
         "__nject_exports",
-        &["export", "lazy"],
+        subscribe::bundled(&["export", "lazy"]),
     )
 }
 
@@ -305,20 +306,87 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[cfg(feature = "messaging")]
 #[proc_macro_attribute]
 pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let attr_error = reject_args(attr, "handler", None);
+    function_attribute(attr, item, handler::Kind::Handler)
+}
+
+/// Make a function a subscriber of the event it takes first, by reference: a provider's `publish`
+/// method calls it, along with the other subscribers of the event, and creates its other
+/// arguments, its dependencies, like the inputs of a factory. Available with the `messaging`
+/// feature of `nject`.
+///
+/// Register subscribers on a module or a provider with `#[subscribe(..)]`. Publishing runs the
+/// subscribers of the provider's imports, in import order, then its own. A module gives the
+/// subscribers of the modules it imports only when it forwards them (`#[export] #[import]`).
+/// ```rust
+/// use nject::{module, provider, subscriber};
+/// use std::cell::RefCell;
+///
+/// struct Log(RefCell<Vec<String>>);
+///
+/// struct Signup(&'static str);
+///
+/// #[subscriber]
+/// fn welcome(event: &Signup, log: &Log) {
+///     log.0.borrow_mut().push(format!("welcome {}", event.0));
+/// }
+///
+/// #[subscriber]
+/// fn audit(event: &Signup, log: &Log) {
+///     log.0.borrow_mut().push(format!("audit {}", event.0));
+/// }
+///
+/// #[module]
+/// #[subscribe(welcome, audit)]
+/// struct Accounts;
+///
+/// #[provider]
+/// struct App(#[import] Accounts, #[provide] Log);
+///
+/// let app = App(Accounts, Log(RefCell::new(Vec::new())));
+/// // Every subscriber is sync: `now()` runs them without an executor.
+/// app.publish(&Signup("ada")).now();
+/// assert_eq!(*app.1.0.borrow(), ["welcome ada", "audit ada"]);
+/// ```
+///
+/// A subscriber can be an `async fn`: `publish` returns a future, which runs each subscriber in
+/// turn when awaited, creating its dependencies when its turn comes. `now()` runs them only when
+/// they are all sync.
+///
+/// A subscriber returns `()`, or `Result<(), E>` if it can fail: publishing then gives the first
+/// error, and the next subscribers don't run. The subscribers of an event that can fail return the
+/// same error type. The function stays as written, and can be private. The event must not borrow
+/// (ex: `String`, not `&str`). A subscriber can't be generic over types, nor take `self`.
+#[cfg(feature = "messaging")]
+#[proc_macro_attribute]
+pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
+    function_attribute(attr, item, handler::Kind::Subscriber)
+}
+
+/// `#[handler]` or `#[subscriber]`, on `item`.
+#[cfg(feature = "messaging")]
+fn function_attribute(attr: TokenStream, item: TokenStream, kind: handler::Kind) -> TokenStream {
+    let name = match kind {
+        handler::Kind::Handler => "handler",
+        handler::Kind::Subscriber => "subscriber",
+    };
+    let attr_error = reject_args(attr, name, None);
     let function = match syn::parse::<syn::ItemFn>(item.clone()) {
         Ok(function) => function,
         Err(_) => {
             let item: proc_macro2::TokenStream = item.into();
-            let error = syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "`#[handler]` goes on a function, taking the message it handles first",
-            )
-            .to_compile_error();
+            let message = match kind {
+                handler::Kind::Handler => {
+                    "`#[handler]` goes on a function, taking the message it handles first"
+                }
+                handler::Kind::Subscriber => {
+                    "`#[subscriber]` goes on a function, taking the event it subscribes to first"
+                }
+            };
+            let error = syn::Error::new(proc_macro2::Span::call_site(), message).to_compile_error();
             return quote! { #item #attr_error #error }.into();
         }
     };
-    let generated = handler::handle_handler(&function).unwrap_or_else(|e| {
+    let generated = handler::expand(&function, kind).unwrap_or_else(|e| {
         let error = e.to_compile_error();
         quote! { #function #error }
     });

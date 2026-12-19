@@ -1,22 +1,19 @@
-use nject::{injectable, module};
+use super::{FirstMessage, SecondMessage};
+use nject::{injectable, module, subscriber};
 
-#[injectable]
-struct Subscriber;
-impl super::Subscriber<super::FirstMessage> for Subscriber {
-    fn handle(&self, _msg: &super::FirstMessage) -> Result<(), String> {
-        println!("2: Handling first message");
-        Ok(())
-    }
+#[subscriber]
+fn on_first(_: &FirstMessage) -> Result<(), String> {
+    println!("2: Handling first message");
+    Ok(())
 }
-impl super::Subscriber<super::SecondMessage> for Subscriber {
-    fn handle(&self, _msg: &super::SecondMessage) -> Result<(), String> {
-        println!("2: Handling second message");
-        Ok(())
-    }
+
+#[subscriber]
+fn on_second(_: &SecondMessage) -> Result<(), String> {
+    println!("2: Handling second message");
+    Ok(())
 }
 
 #[injectable]
 #[module]
-#[export(&'prov dyn super::Subscriber<super::FirstMessage>, &self.0)]
-#[export(&'prov dyn super::Subscriber<super::SecondMessage>, &self.0)]
-pub struct SecondModule(Subscriber);
+#[subscribe(on_first, on_second)]
+pub struct SecondModule;

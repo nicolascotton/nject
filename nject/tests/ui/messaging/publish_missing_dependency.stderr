@@ -1,0 +1,49 @@
+error[E0277]: `&Mailer` cannot be provided by `App`
+  --> tests/ui/messaging/publish_missing_dependency.rs:17:35
+   |
+17 |     let _ = App(Accounts).publish(&Signup);
+   |                           ------- ^^^^^^^ `&Mailer` is not provided by `App`
+   |                           |
+   |                           required by a bound introduced by this call
+   |
+   = help: the trait `nject::__private::Resolve<'_, App, nject::__private::Dep<&Mailer>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>` is not implemented for `&Mailer`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+   = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
+help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
+  --> tests/ui/messaging/publish_missing_dependency.rs:7:10
+   |
+ 7 |   async fn welcome(_: &Signup, _mailer: &Mailer) {}
+   |            ^^^^^^^ `welcome<'h>` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
+   |
+  ::: src/type_selection.rs
+   |
+   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
+   | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
+   | |______________________________________________________________________________________________________^ `&'prov (dyn Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
+   |
+  ::: src/init_context.rs
+   |
+   | / impl<'p: 'out, 'out, M, S: Lookup<N, Module = M>, R, const N: usize>
+   | |     Resolve<'p, WithModules<S>, R, (Bool<true>, Entry<N, true>, Bool<false>, At<0>)> for &'out M
+   | |________________________________________________________________________________________________^ `&'out M` implements `nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, true>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+note: required for `welcome<'_>` to implement `nject::__private::Resolve<'_, App, nject::__private::Dep<welcome<'_>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+  --> tests/ui/messaging/publish_missing_dependency.rs:7:10
+   |
+ 7 | async fn welcome(_: &Signup, _mailer: &Mailer) {}
+   |          ^^^^^^^ type parameter would need to implement `nject::__private::Resolve<'_, App, nject::__private::Dep<welcome<'_>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+note: required for `App` to implement `Provider<'_, welcome<'_>>`
+  --> tests/ui/messaging/publish_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, welcome<'_>>`
+   = note: required for `(nject::__private::Bool<true>, nject::__private::Bool<true>)` to implement `nject::__private::LeafRun<'_, '_, App, Signup, welcome<'static>>`
+   = note: required for `nject::__private::Sub<welcome<'static>>` to implement `nject::__private::Run<'_, '_, App, Signup>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<true>)` to implement `nject::__private::JoinRun<'_, '_, App, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Nil>`
+   = note: 1 redundant requirement hidden
+   = note: required for `nject::__private::Both<nject::__private::Sub<welcome<'static>>, nject::__private::Nil>` to implement `nject::__private::Run<'_, '_, App, Signup>`
+note: required by a bound in `App::publish`
+  --> tests/ui/messaging/publish_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::publish`
+   = note: this error originates in the derive macro `::nject::__private::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

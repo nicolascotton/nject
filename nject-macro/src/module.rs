@@ -45,6 +45,25 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // generic args (ex: `T` and `u8` exported by a `Module<T>`).
     let slot = fresh_ident(format_ident!("NjectSlot"), &tokens);
     let children = crate::nested::children(input, &provider_param, &slot, &requested)?;
+    // Its subscribers: those of the children it forwards, then its own.
+    let own_subscriptions = crate::subscribe::subscriptions(&input.attrs)?;
+    let subscription_event = crate::subscribe::event_param(&tokens);
+    let (forwarded_lists, forwarded_bounds): (Vec<_>, Vec<_>) = children
+        .forwarded
+        .iter()
+        .map(|ty| crate::subscribe::module_list(ty, &subscription_event))
+        .unzip();
+    let subscription_list = crate::subscribe::list(forwarded_lists, &own_subscriptions);
+    let subscription_check = crate::subscribe::check(&own_subscriptions);
+    let subscription_impl = crate::subscribe::list_impl(
+        quote!(Subscribers),
+        &quote! { #ident<#(#generic_keys),*> },
+        &generic_params,
+        &subscription_event,
+        &forwarded_bounds,
+        &where_predicates,
+        &subscription_list,
+    );
     // Each nested module has a normal and an eager forwarding key.
     let first = 2 * children.count + 1;
     let provider_ty = quote! { #provider_param };
@@ -398,6 +417,8 @@ pub(crate) fn handle_module(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #(#export_outputs)*
             #exports_tree_output
             #borrowable
+            #subscription_impl
+            #subscription_check
             impl<#(#generic_params,)* #provider_param> ::nject::__private::AsModule<#provider_param> for #ident<#(#generic_keys),*>
                 where #single_owner #where_predicates {
                 type Module = Self;
@@ -555,6 +576,12 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
     let generic_params = input.generic_params();
     let generic_keys = input.generic_keys();
     let where_predicates = input.where_predicates();
+    let empty_subscribers = crate::subscribe::empty_impl(
+        quote!(Subscribers),
+        &quote! { #ident<#(#generic_keys),*> },
+        &generic_params,
+        &where_predicates,
+    );
     quote! {
         impl<#(#generic_params),*> ::nject::__private::BorrowableModule for #ident<#(#generic_keys),*>
             where #where_predicates {}
@@ -564,6 +591,8 @@ pub(crate) fn gen_fallback_impls(input: &DeriveInput) -> TokenStream2 {
         {
             const LAST: usize = 0;
         }
+
+        #empty_subscribers
 
         impl<#(#generic_params,)* #provider_param> ::nject::__private::AsModule<#provider_param> for #ident<#(#generic_keys),*>
             where #where_predicates

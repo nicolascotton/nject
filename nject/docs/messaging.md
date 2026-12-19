@@ -1,7 +1,8 @@
 # Messaging
 
 With the `messaging` feature, a provider sends messages to the functions handling
-them, and creates their dependencies.
+them, publishes events to the functions subscribing to them, and creates their
+dependencies.
 
 ```toml
 [dependencies]
@@ -9,6 +10,7 @@ nject = { path = "../nject/nject", features = ["messaging"] }
 ```
 
 - [Handle messages](#handle-messages)
+- [Publish events](#publish-events)
 - [Troubleshooting](#troubleshooting)
 
 ## Handle messages
@@ -103,9 +105,87 @@ async fn save(message: Save, _work: &Work) -> u8 {
 let _saved = App.run(Save(42));
 ```
 
+## Publish events
+
+An event can have any number of subscribers. Mark each with `#[subscriber]`: it
+takes the event first, by reference, and its other arguments are dependencies,
+like the inputs of a factory. List the subscribers on the module they belong to,
+or on the provider, with `#[subscribe(..)]`.
+
+`publish(&event)` runs the subscribers of the imported modules, in import order,
+then the provider's own. Only the subscribers of that event run: they are found
+at compile time, without a registry, and nothing is boxed.
+
+```rust
+use nject::{module, provider, subscriber};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Log(RefCell<Vec<String>>);
+
+struct OrderPlaced(u32);
+
+#[subscriber]
+fn confirm(event: &OrderPlaced, log: &Log) {
+    log.0.borrow_mut().push(format!("confirm {}", event.0));
+}
+
+#[subscriber]
+fn reserve(event: &OrderPlaced, log: &Log) -> Result<(), String> {
+    log.0.borrow_mut().push(format!("reserve {}", event.0));
+    Ok(())
+}
+
+#[module]
+#[subscribe(confirm)]
+struct Mail;
+
+#[module]
+#[subscribe(reserve)]
+struct Stock;
+
+#[provider]
+struct App(#[import] Mail, #[import] Stock, #[provide] Log);
+
+let app = App(Mail, Stock, Log::default());
+assert_eq!(app.publish(&OrderPlaced(7)).now(), Ok(()));
+assert_eq!(*app.2.0.borrow(), ["confirm 7", "reserve 7"]);
+```
+
+`publish` returns a future. Awaited, it runs each subscriber in turn, the sync
+ones included, and creates a subscriber's dependencies when its turn comes. When
+every subscriber of the event is sync, `now()` runs them without an executor; with
+an async one, it doesn't compile.
+
+Publishing gives `()`, or the first error: after a subscriber returning
+`Result<(), E>` fails, the next ones don't run. The subscribers of an event that
+can fail return the same error type.
+
+A module gives the subscribers of the modules it imports only when it forwards
+them with `#[export] #[import]`, as it does their exports. A scope runs the
+subscribers of its provider's imports, then of its own imports, then the
+provider's own. Since the future creates the dependencies from the provider, it
+can be sent between threads only if the provider can be shared between them: a
+provider with a `Lazy<T>` field can't, a provider with a `LazyLock<T>` can.
+
+Generic code requires `Publish<'p, 'e, E>`, whose `Output` and `Future` it can
+bound (ex: `Output = Result<(), MyError>`, `Future: Send`), and publishes with
+`Publish::publish(provider, &event)`. Rust can't yet prove `Send` a future written
+in generic code that owns the event it publishes, as when each type of a stored
+event is routed generically ([rust#100013](https://github.com/rust-lang/rust/issues/100013)).
+Publish from code knowing the event instead, ex: a `#[handler]` for each event,
+which the generic code sends.
+
 ## Troubleshooting
 
 **“Conflicting implementations of trait `Message`.”** Two `#[handler]` functions take
 the same message type: a message has one handler. To run several functions for a
-message, give it a handler that calls them, or iterate over the values of a trait
-exported by modules with `iter()`.
+message, publish it as an event, with a `#[subscriber]` for each.
+
+**“The subscribers of an event fail with different errors.”** Publishing gives the
+first error of the subscribers of an event, so those that can fail return the same
+`Result<(), E>`. Give them a shared error type (ex: an enum, or a boxed error).
+
+**“… is an async subscriber of the event: it can't run in `now()`.”** `now()` runs
+the subscribers without an executor, so they must all be sync. Await the publish
+instead.

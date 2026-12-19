@@ -63,6 +63,34 @@ pub(crate) fn gen_imports_for_import_attr(
     Ok((outputs, modules))
 }
 
+/// The subscribers of a provider or scope (`self_type`, see `nject::__private::Subscriptions`): those
+/// of its imported `modules`, in import order, then the provider's own, `own`.
+pub(crate) fn gen_subscriptions(
+    self_type: &proc_macro2::TokenStream,
+    generic_params: &[&GenericParam],
+    where_predicates: &proc_macro2::TokenStream,
+    modules: &[ImportedModule],
+    own: &[syn::Path],
+) -> proc_macro2::TokenStream {
+    let module_tys = modules.iter().map(|m| &m.ty);
+    let event =
+        crate::subscribe::event_param(&quote! { #self_type #(#generic_params)* #(#module_tys)* });
+    let (lists, bounds): (Vec<_>, Vec<_>) = modules
+        .iter()
+        .map(|m| crate::subscribe::module_list(&m.ty, &event))
+        .unzip();
+    let list = crate::subscribe::list(lists, own);
+    crate::subscribe::list_impl(
+        quote!(Subscriptions),
+        self_type,
+        generic_params,
+        &event,
+        &bounds,
+        where_predicates,
+        &list,
+    )
+}
+
 /// The `nject::__private::ImportAt` impls of a provider or scope (`self_type`), iterating over the
 /// exports of its imports, keyed by field number from 1 so generic or overlapping imports never
 /// conflict in coherence.
@@ -283,6 +311,8 @@ pub(super) struct GenUnifiedScopeImportsInput<'a> {
     pub(super) root_import_attr_indexes: &'a [usize],
     pub(super) scope_fields: &'a [&'a Field],
     pub(super) scope_import_field_indexes: &'a [usize],
+    /// The root's own subscribers (`#[subscribe]`).
+    pub(super) subscriptions: &'a [syn::Path],
 }
 
 /// The `nject::__private::ImportAt` impls of a scope, for its root's imports then its own, with the
@@ -300,6 +330,7 @@ pub(super) fn gen_unified_scope_imports(
         root_import_attr_indexes,
         scope_fields,
         scope_import_field_indexes,
+        subscriptions,
     }: GenUnifiedScopeImportsInput<'_>,
 ) -> syn::Result<(Vec<proc_macro2::TokenStream>, Vec<ImportedModule>)> {
     // The root's modules use its aliases (see `gen_imports_for_import_attr`), the scope's own
@@ -336,6 +367,13 @@ pub(super) fn gen_unified_scope_imports(
         });
     }
     let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+    outputs.push(gen_subscriptions(
+        &scope_type,
+        scope_generic_params,
+        where_predicates,
+        &modules,
+        subscriptions,
+    ));
     outputs.extend(gen_import_impls(
         &scope_type,
         scope_generic_params,

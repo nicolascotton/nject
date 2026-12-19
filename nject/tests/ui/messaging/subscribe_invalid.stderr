@@ -1,0 +1,32 @@
+error: `#[subscribe(..)]` lists functions marked `#[subscriber]`: `#[subscribe(on_signup, on_login)]`
+  --> tests/ui/messaging/subscribe_invalid.rs:13:1
+   |
+13 | #[subscribe()]
+   | ^^^^^^^^^^^^^^
+
+error[E0107]: struct takes 0 lifetime arguments but 1 lifetime argument was supplied
+ --> tests/ui/messaging/subscribe_invalid.rs:9:13
+  |
+8 | #[module]
+  | --------- this derive macro might not support items with generic parameters
+9 | #[subscribe(handle)]
+  |             ^^^^^^
+
+error[E0277]: `handle` is not a subscriber
+ --> tests/ui/messaging/subscribe_invalid.rs:9:13
+  |
+9 | #[subscribe(handle)]
+  |             ^^^^^^ listed by `#[subscribe]`
+  |
+help: the trait `nject::__private::Subscription` is not implemented for `handle`
+ --> tests/ui/messaging/subscribe_invalid.rs:5:1
+  |
+5 | #[handler]
+  | ^^^^^^^^^^
+  = note: `#[subscribe(..)]` lists functions marked `#[subscriber]`
+note: required by a bound in `check`
+ --> tests/ui/messaging/subscribe_invalid.rs:8:1
+  |
+8 | #[module]
+  | ^^^^^^^^^ required by this bound in `check`
+  = note: this error originates in the attribute macro `handler` which comes from the expansion of the derive macro `::nject::__private::ModuleHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

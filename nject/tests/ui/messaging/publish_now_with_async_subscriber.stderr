@@ -1,0 +1,35 @@
+error[E0277]: `notify<'_>` is an async subscriber of the event: it can't run in `now()`
+  --> tests/ui/messaging/publish_now_with_async_subscriber.rs:19:36
+   |
+19 |     App(Accounts).publish(&Signup).now();
+   |                                    ^^^ a subscriber of this event is async
+   |
+   = help: the trait `nject::__private::LeafRunNow<'_, '_, App, Signup, notify<'_>>` is not implemented for `(nject::__private::Bool<true>, nject::__private::Bool<true>)`
+   = note: await the publish to run async subscribers
+help: the following other types implement trait `nject::__private::LeafRunNow<'prov, 'e, P, E, S>`
+  --> src/event.rs
+   |
+   |   impl<'prov, 'e, P, E, S, Async> LeafRunNow<'prov, 'e, P, E, S> for (Bool<false>, Async) {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(nject::__private::Bool<false>, Async)` implements `nject::__private::LeafRunNow<'_, '_, P, E, S>`
+...
+   | / impl<'prov, 'e, P, S: Subscription> LeafRunNow<'prov, 'e, P, S::Event, S>
+   | |     for (Bool<true>, Bool<false>)
+   | | where
+   | |     S::Event: 'e,
+   | |     P: Provider<'prov, S::Handler<'prov>>,
+   | |     S::Handler<'prov>: Handler<&'e S::Event>,
+   | |     <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
+   | |__________________________________________________________________^ `(nject::__private::Bool<true>, nject::__private::Bool<false>)` implements `nject::__private::LeafRunNow<'_, '_, P, <S as nject::__private::Subscription>::Event, S>`
+   = note: required for `nject::__private::Sub<notify<'_>>` to implement `nject::__private::RunNow<'_, '_, App, Signup>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<false>)` to implement `nject::__private::JoinRunNow<'_, '_, App, Signup, nject::__private::Sub<welcome<'_>>, nject::__private::Sub<notify<'_>>>`
+   = note: 3 redundant requirements hidden
+   = note: required for `nject::__private::Both<nject::__private::Both<nject::__private::Sub<welcome<'_>>, nject::__private::Sub<notify<'_>>>, nject::__private::Nil>` to implement `nject::__private::RunNow<'_, '_, App, Signup>`
+note: required by a bound in `Publishing::<'prov, 'e, P, E, L, S>::now`
+  --> src/event.rs
+   |
+   | impl<'prov, 'e, P, E, L, S> Publishing<'prov, 'e, P, E, L, S> {
+...
+   |     pub fn now(self) -> <L as Steps<'prov, 'e, E>>::Output
+   |     where
+   |         L: RunNow<'prov, 'e, P, E>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Publishing::<'prov, 'e, P, E, L, S>::now`

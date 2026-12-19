@@ -1,0 +1,514 @@
+#![cfg(feature = "messaging")]
+
+use nject::{inject, injectable, module, provider, subscriber};
+use std::cell::Cell;
+use std::pin::pin;
+use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
+
+/// Runs a future to completion. The futures of these tests never wait, so polling them until
+/// they are ready doesn't spin.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+    }
+}
+
+fn assert_send<T: Send>(value: T) -> T {
+    value
+}
+
+/// What the subscribers did, in order.
+#[derive(Default)]
+struct Log(Mutex<Vec<String>>);
+
+impl Log {
+    fn record(&self, entry: impl Into<String>) {
+        self.0.lock().unwrap().push(entry.into());
+    }
+
+    fn entries(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// A dependency recording when it is created.
+#[inject(|log: &'a Log| { log.record("created"); Self(log) })]
+struct Created<'a>(#[allow(dead_code)] &'a Log);
+
+struct Index;
+
+struct TodoCreated(&'static str);
+struct TodoDeleted;
+
+#[subscriber]
+async fn log_created(event: &TodoCreated, log: &Log, _: Created<'_>) {
+    log.record(format!("log {}", event.0));
+}
+
+#[subscriber]
+fn audit_created(TodoCreated(title): &TodoCreated, log: &Log, _: Created<'_>) {
+    log.record(format!("audit {title}"));
+}
+
+#[subscriber]
+async fn log_deleted(_: &TodoDeleted, log: &Log) {
+    log.record("log deleted");
+}
+
+#[subscriber]
+async fn index_created(event: &TodoCreated, log: &Log, _: &Index, _: Created<'_>) {
+    log.record(format!("index {}", event.0));
+}
+
+#[injectable]
+#[module]
+#[subscribe(log_created, audit_created, log_deleted)]
+struct TodoModule;
+
+#[injectable]
+#[module]
+#[subscribe(index_created)]
+struct SearchModule;
+
+#[provider]
+#[scope(#[arg] &'scope Log)]
+#[scope(#[import] TodoModule)]
+#[scope(#[import] SearchModule)]
+struct App(#[provide] Index);
+
+#[test]
+fn publishing_should_run_the_subscribers_of_the_imports_in_order_creating_each_on_its_turn() {
+    let log = Log::default();
+    let scope = App(Index).scope(&log);
+
+    block_on(scope.publish(&TodoCreated("milk")));
+
+    assert_eq!(
+        log.entries(),
+        [
+            "created",
+            "log milk",
+            "created",
+            "audit milk",
+            "created",
+            "index milk"
+        ]
+    );
+}
+
+#[test]
+fn publishing_should_create_no_handler_until_the_future_is_polled() {
+    let log = Log::default();
+    let scope = App(Index).scope(&log);
+
+    let publishing = scope.publish(&TodoCreated("milk"));
+    assert!(log.entries().is_empty());
+
+    block_on(publishing);
+    assert_eq!(log.entries().len(), 6);
+}
+
+#[test]
+fn publishing_should_run_only_the_subscribers_of_the_event() {
+    let log = Log::default();
+    let scope = App(Index).scope(&log);
+
+    block_on(scope.publish(&TodoDeleted));
+
+    assert_eq!(log.entries(), ["log deleted"]);
+}
+
+#[test]
+fn publishing_an_event_without_subscribers_should_run_nothing() {
+    let log = Log::default();
+    let scope = App(Index).scope(&log);
+
+    let () = block_on(scope.publish(&42_u8));
+    let () = scope.publish(&42_u8).now();
+
+    assert!(log.entries().is_empty());
+}
+
+#[test]
+fn the_publishing_future_should_be_send_when_the_dependencies_are_sync() {
+    let log = Log::default();
+    let app = App(Index);
+    let scope = app.scope(&log);
+
+    block_on(assert_send(scope.publish(&TodoCreated("milk"))));
+
+    assert_eq!(log.entries().len(), 6);
+}
+
+struct Renamed(&'static str);
+
+#[subscriber]
+fn audit_renamed(event: &Renamed, log: &Log) {
+    log.record(format!("renamed {}", event.0));
+}
+
+#[subscriber]
+fn count_renamed(_: &Renamed, count: &Cell<u8>) {
+    count.set(count.get() + 1);
+}
+
+#[test]
+fn now_should_run_sync_subscribers_without_an_executor() {
+    #[module]
+    #[subscribe(audit_renamed, count_renamed)]
+    struct Renames;
+    #[provider]
+    struct Sync(#[import] Renames, #[provide] Log, #[provide] Cell<u8>);
+
+    let provider = Sync(Renames, Log::default(), Cell::new(0));
+    provider.publish(&Renamed("bread")).now();
+
+    assert_eq!(provider.1.entries(), ["renamed bread"]);
+    assert_eq!(provider.2.get(), 1);
+}
+
+#[test]
+fn a_provider_should_run_its_own_subscribers_after_those_of_its_imports() {
+    #[module]
+    #[subscribe(audit_renamed)]
+    struct Imported;
+    #[subscriber]
+    fn own(_: &Renamed, log: &Log) {
+        log.record("own");
+    }
+    #[provider]
+    #[subscribe(own)]
+    struct Owner(#[import] Imported, #[provide] Log);
+
+    let owner = Owner(Imported, Log::default());
+    owner.publish(&Renamed("jam")).now();
+
+    assert_eq!(owner.1.entries(), ["renamed jam", "own"]);
+}
+
+#[test]
+fn a_scope_should_run_its_provider_imports_then_its_own_then_the_provider_subscribers() {
+    #[module]
+    #[subscribe(audit_renamed)]
+    struct Root;
+    #[injectable]
+    #[module]
+    #[subscribe(scoped)]
+    struct Scoped;
+    #[subscriber]
+    fn scoped(_: &Renamed, log: &Log) {
+        log.record("scope import");
+    }
+    #[subscriber]
+    fn own(_: &Renamed, log: &Log) {
+        log.record("provider");
+    }
+    #[provider]
+    #[subscribe(own)]
+    #[scope(#[arg] &'scope Log)]
+    #[scope(#[import] Scoped)]
+    struct Provider(#[import] Root);
+
+    let log = Log::default();
+    Provider(Root).scope(&log).publish(&Renamed("tea")).now();
+
+    assert_eq!(log.entries(), ["renamed tea", "scope import", "provider"]);
+}
+
+#[test]
+fn a_module_should_give_the_subscribers_of_its_imports_only_when_it_forwards_them() {
+    #[module]
+    #[subscribe(audit_renamed)]
+    struct Forwarded;
+    #[module]
+    #[subscribe(count_renamed)]
+    struct Kept;
+    #[subscriber]
+    fn own(_: &Renamed, log: &Log) {
+        log.record("own");
+    }
+    #[module]
+    #[subscribe(own)]
+    struct Parent(
+        #[import] Kept,
+        #[import]
+        #[export]
+        Forwarded,
+    );
+    #[provider]
+    struct Provider(#[import] Parent, #[provide] Log, #[provide] Cell<u8>);
+
+    let provider = Provider(Parent(Kept, Forwarded), Log::default(), Cell::new(0));
+    provider.publish(&Renamed("salt")).now();
+
+    assert_eq!(provider.1.entries(), ["renamed salt", "own"]);
+    assert_eq!(
+        provider.2.get(),
+        0,
+        "the subscriber of a module that isn't forwarded"
+    );
+}
+
+#[test]
+fn a_subscriber_without_dependencies_should_be_called_with_the_event() {
+    struct Ping;
+    #[subscriber]
+    fn ping(_: &Ping) {}
+    #[subscriber]
+    async fn pong(_: &Ping) {}
+    #[module]
+    #[subscribe(ping, pong)]
+    struct Pings;
+    #[provider]
+    struct Provider(#[import] Pings);
+
+    block_on(Provider(Pings).publish(&Ping));
+}
+
+#[test]
+#[allow(elided_lifetimes_in_paths)]
+fn a_sync_subscriber_should_accept_lifetimes_hidden_in_paths() {
+    #[subscriber]
+    fn hidden(event: &Renamed, _: Created) {
+        let _ = event;
+    }
+    #[module]
+    #[subscribe(hidden)]
+    struct Hidden;
+    #[provider]
+    struct Provider(#[import] Hidden, #[provide] Log);
+
+    let provider = Provider(Hidden, Log::default());
+    provider.publish(&Renamed("oil")).now();
+
+    assert_eq!(provider.1.entries(), ["created"]);
+}
+
+mod failures {
+    use super::*;
+
+    #[derive(Debug, PartialEq)]
+    pub struct Failed(pub &'static str);
+
+    pub struct Order(pub bool);
+
+    #[subscriber]
+    fn first(_: &Order, log: &Log) {
+        log.record("first");
+    }
+
+    #[subscriber]
+    async fn check(order: &Order, log: &Log) -> Result<(), Failed> {
+        log.record("check");
+        if order.0 {
+            Ok(())
+        } else {
+            Err(Failed("check"))
+        }
+    }
+
+    #[subscriber]
+    fn last(_: &Order, log: &Log) -> Result<(), Failed> {
+        log.record("last");
+        Ok(())
+    }
+
+    #[module]
+    #[subscribe(first, check, last)]
+    pub struct Orders;
+
+    #[provider]
+    pub struct Provider(#[import] pub Orders, #[provide] pub Log);
+}
+
+#[test]
+fn publishing_should_give_ok_when_every_subscriber_succeeds() {
+    let provider = failures::Provider(failures::Orders, Log::default());
+
+    let outcome = block_on(provider.publish(&failures::Order(true)));
+
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(provider.1.entries(), ["first", "check", "last"]);
+}
+
+#[test]
+fn publishing_should_stop_at_the_first_error() {
+    let provider = failures::Provider(failures::Orders, Log::default());
+
+    let outcome = block_on(provider.publish(&failures::Order(false)));
+
+    assert_eq!(outcome, Err(failures::Failed("check")));
+    assert_eq!(provider.1.entries(), ["first", "check"]);
+}
+
+#[test]
+fn now_should_stop_at_the_first_error() {
+    struct Pay;
+    #[derive(Debug, PartialEq)]
+    struct Declined;
+    #[subscriber]
+    fn decline(_: &Pay) -> Result<(), Declined> {
+        Err(Declined)
+    }
+    #[subscriber]
+    fn after(_: &Pay, log: &Log) {
+        log.record("after");
+    }
+    #[module]
+    #[subscribe(decline, after)]
+    struct Payments;
+    #[provider]
+    struct Provider(#[import] Payments, #[provide] Log);
+
+    let provider = Provider(Payments, Log::default());
+
+    assert_eq!(provider.publish(&Pay).now(), Err(Declined));
+    assert!(provider.1.entries().is_empty());
+}
+
+#[test]
+fn a_subscriber_should_borrow_dependencies_that_are_not_sync() {
+    struct Tick;
+    #[subscriber]
+    async fn tick(_: &Tick, count: &Cell<u8>) {
+        count.set(count.get() + 1);
+    }
+    #[module]
+    #[subscribe(tick)]
+    struct Ticks;
+    #[provider]
+    struct Provider(#[import] Ticks, #[provide] Cell<u8>);
+
+    let provider = Provider(Ticks, Cell::new(0));
+    block_on(provider.publish(&Tick));
+    block_on(provider.publish(&Tick));
+
+    assert_eq!(provider.1.get(), 2);
+}
+
+#[test]
+fn a_struct_both_module_and_provider_should_run_its_subscribers_in_either_role() {
+    #[subscriber]
+    fn both(_: &Renamed, count: &Cell<u8>) {
+        count.set(count.get() + 1);
+    }
+    #[provider]
+    #[module]
+    #[subscribe(both)]
+    struct Dual(
+        #[provide]
+        #[export]
+        Cell<u8>,
+    );
+    #[provider]
+    struct Importer(#[import] Dual);
+
+    let dual = Dual(Cell::new(0));
+    dual.publish(&Renamed("as a provider")).now();
+    assert_eq!(dual.0.get(), 1);
+
+    let importer = Importer(Dual(Cell::new(0)));
+    importer.publish(&Renamed("as a module")).now();
+    assert_eq!(importer.0.0.get(), 1);
+}
+
+mod visibility {
+    use nject::{module, provider, subscriber};
+    use std::cell::Cell;
+
+    /// A public event, whose subscribers are in private modules.
+    pub struct Visited;
+
+    #[subscriber]
+    fn visit(_: &Visited, count: &Cell<u8>) {
+        count.set(count.get() + 1);
+    }
+
+    #[module]
+    #[subscribe(visit)]
+    struct Private;
+
+    /// A public module forwarding a private one.
+    #[module]
+    pub struct Forwarding(
+        #[import]
+        #[export]
+        Private,
+    );
+
+    /// A public provider importing a private module, and one forwarding it.
+    #[provider]
+    pub struct Public(
+        #[import] Private,
+        #[import] Forwarding,
+        #[provide] pub Cell<u8>,
+    );
+
+    pub fn public() -> Public {
+        Public(Private, Forwarding(Private), Cell::new(0))
+    }
+}
+
+#[test]
+fn a_public_provider_should_run_the_subscribers_of_private_modules() {
+    let provider = visibility::public();
+
+    provider.publish(&visibility::Visited).now();
+
+    assert_eq!(provider.2.get(), 2);
+}
+
+mod generic {
+    use super::*;
+    use nject::Publish;
+    use std::pin::Pin;
+
+    #[derive(Debug, PartialEq)]
+    pub struct Failed;
+
+    pub struct Shipped;
+
+    #[subscriber]
+    async fn ship(_: &Shipped, log: &Log) -> Result<(), Failed> {
+        log.record("shipped");
+        Ok(())
+    }
+
+    #[injectable]
+    #[module]
+    #[subscribe(ship)]
+    pub struct Shipping;
+
+    #[provider]
+    #[scope(#[arg] &'scope Log)]
+    #[scope(#[import] Shipping)]
+    pub struct Bus;
+
+    pub type Handling<'b> = Pin<Box<dyn Future<Output = Result<(), Failed>> + Send + 'b>>;
+
+    /// Publishes an event of any type on the bus, as a boxed future that can be sent between
+    /// threads, like a relay routing stored events.
+    pub fn route<'b, E: Sync + 'b>(bus: &'b BusScope<'b>, event: &'b E) -> Handling<'b>
+    where
+        BusScope<'b>: Publish<'b, 'b, E, Output = Result<(), Failed>>,
+        <BusScope<'b> as Publish<'b, 'b, E>>::Future: Send,
+    {
+        Box::pin(Publish::publish(bus, event))
+    }
+}
+
+#[test]
+fn generic_code_should_publish_any_event_with_publish() {
+    let log = Log::default();
+    let scope = generic::Bus.scope(&log);
+
+    let outcome = block_on(generic::route(&scope, &generic::Shipped));
+
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(log.entries(), ["shipped"]);
+}

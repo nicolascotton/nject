@@ -1,32 +1,23 @@
-use nject::{Iterable, init, injectable, provider};
+use nject::{init, injectable, provider};
 use pubsub::first::FirstModule;
 use pubsub::second::SecondModule;
-use pubsub::{FirstMessage, SecondMessage, Subscriber};
+use pubsub::{FirstMessage, SecondMessage};
 
 #[injectable]
 #[provider]
 struct Publisher(#[import] FirstModule, #[import] SecondModule);
 
-impl Publisher {
-    fn publish<'prov, Message>(&'prov self, msg: &'prov Message) -> Result<(), String>
-    where
-        Self: Iterable<'prov, &'prov dyn Subscriber<Message>>,
-    {
-        for sub in self.iter() {
-            sub.handle(msg)?;
-        }
-        Ok(())
-    }
-}
-
 fn main() {
     let publisher: Publisher = init!();
 
+    // The subscribers are sync: `now()` runs them, in import order.
     publisher
         .publish(&FirstMessage)
+        .now()
         .expect("Failed to publish first message");
 
     publisher
         .publish(&SecondMessage)
+        .now()
         .expect("Failed to publish second message");
 }

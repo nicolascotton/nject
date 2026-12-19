@@ -4,7 +4,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-nject.workspace = true
+nject = { workspace = true, features = ["messaging"] }
 
 [lints]
 workspace = true

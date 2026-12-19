@@ -12,6 +12,7 @@ use crate::factory::{Argument, Kind};
 use crate::lazy::LazyField;
 pub(crate) use body::replace_self;
 use body::view_self;
+use imports::gen_subscriptions;
 pub(crate) use imports::{gen_imports_for_import_attr, import_indexes};
 use proc_macro2::Span;
 use quote::{ToTokens, format_ident, quote};
@@ -49,6 +50,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         .iter()
         .filter(|a| a.path().is_ident("scope"))
         .collect::<Vec<_>>();
+    let subscriptions = crate::subscribe::subscriptions(&input.attrs)?;
     crate::core::validate_attrs::<FieldFactoryExpr>(
         provide_attrs
             .iter()
@@ -82,6 +84,14 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         &modules,
         &provide_entries,
     );
+    let subscriptions_output = gen_subscriptions(
+        &quote! { #ident<#(#generic_keys),*> },
+        &generic_params,
+        &where_predicates,
+        &modules,
+        &subscriptions,
+    );
+    let subscriptions_check = crate::subscribe::check(&subscriptions);
     let scope_output = gen_scope_output(ScopeInput {
         visibility: &input.vis,
         ident,
@@ -94,6 +104,7 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         lazy_fields: &lazy_fields,
         provide_input_attr: &provide_input_attr,
         scope_input_attr: &scope_attr,
+        subscriptions: &subscriptions,
     })?;
 
     // The provider's impl of `Provider` for every type comes with its sources.
@@ -124,6 +135,8 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
             #core_output
             #(#import_outputs)*
             #sources_output
+            #subscriptions_output
+            #subscriptions_check
             #owner_output
             #scope_output
         },
@@ -148,13 +161,21 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
         &[],
     );
     let methods = gen_methods(ident, &generic_params, &generic_keys, &where_predicates);
+    let empty_subscriptions = crate::subscribe::empty_impl(
+        quote!(Subscriptions),
+        &provider_type,
+        &generic_params,
+        &where_predicates,
+    );
     quote! {
         #sources
         #methods
+        #empty_subscriptions
     }
 }
 
-/// The `provide` and `iter` methods of a provider or scope, and `send` with the `messaging` feature.
+/// The `provide` and `iter` methods of a provider or scope, and `send` and `publish` with the
+/// `messaging` feature.
 fn gen_methods(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -211,7 +232,7 @@ fn gen_methods(
     }
 }
 
-/// The `send` method of a provider or scope, with the `messaging` feature.
+/// The `send` and `publish` methods of a provider or scope, with the `messaging` feature.
 #[cfg(feature = "messaging")]
 fn gen_messaging(
     ident: &Ident,
@@ -224,6 +245,14 @@ fn gen_messaging(
         &quote! { #(#generic_params)* },
     );
     let handler = quote! { <#message as ::nject::Message>::Handler<'prov> };
+    let names = quote! { #(#generic_params)* };
+    let event = fresh_ident(format_ident!("NjectEvent"), &names);
+    let event_borrow = syn::Lifetime::new(
+        &format!("'{}", fresh_ident(format_ident!("nject_event"), &names)),
+        Span::call_site(),
+    );
+    let list = quote! { <Self as ::nject::__private::Subscriptions<#event>>::List };
+    let steps = quote! { ::nject::__private::Steps<'prov, #event_borrow, #event> };
     quote! {
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
@@ -246,11 +275,31 @@ fn gen_messaging(
                 let handler = <Self as ::nject::Provider<'prov, #handler>>::provide(self);
                 ::nject::Handler::handle(handler, message)
             }
+
+            /// Publishes an event to its subscribers, the functions marked `#[subscriber]` that
+            /// the imported modules and the provider list with `#[subscribe]`: those of the
+            /// imports, in import order, then the provider's own.
+            ///
+            /// Returns a future: awaited, it runs each subscriber in turn, creating its
+            /// dependencies when its turn comes. Run it with `now()` when every subscriber of the
+            /// event is sync. It gives `()`, or the first error of a subscriber returning
+            /// `Result<(), E>`, after which the next ones don't run.
+            #[inline]
+            pub fn publish<'prov, #event_borrow, #event>(
+                &'prov self,
+                event: &#event_borrow #event,
+            ) -> ::nject::Publishing<'prov, #event_borrow, Self, #event, #list, <#list as #steps>::State>
+            where
+                Self: ::nject::__private::Subscriptions<#event>,
+                #list: ::nject::__private::Run<'prov, #event_borrow, Self, #event>,
+            {
+                ::nject::__private::publish::<'prov, #event_borrow, Self, #event, #list>(self, event)
+            }
         }
     }
 }
 
-/// Without the `messaging` feature, providers don't get `send`.
+/// Without the `messaging` feature, providers get neither `send` nor `publish`.
 #[cfg(not(feature = "messaging"))]
 fn gen_messaging(
     _: &Ident,

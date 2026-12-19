@@ -43,13 +43,39 @@ use syn::{
     Type, TypeParamBound,
 };
 
-pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
+/// What the attribute makes of the function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `#[handler]`: the handler of the message it takes first.
+    Handler,
+    /// `#[subscriber]`: a subscriber of the event it takes first, by reference.
+    Subscriber,
+}
+
+impl Kind {
+    /// The function, in error messages.
+    fn noun(self) -> &'static str {
+        match self {
+            Kind::Handler => "handler",
+            Kind::Subscriber => "subscriber",
+        }
+    }
+}
+
+pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     let name = &signature.ident;
+    let noun = kind.noun();
     if let Safety::Unsafe(token) = &signature.safety {
+        let caller = match kind {
+            Kind::Handler => "send",
+            Kind::Subscriber => "publish",
+        };
         return Err(syn::Error::new(
             token.span(),
-            "a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body",
+            format!(
+                "a {noun} can't be `unsafe`: `{caller}` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body"
+            ),
         ));
     }
     if let Some(param) = signature
@@ -58,27 +84,48 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
         .iter()
         .find(|p| !matches!(p, GenericParam::Lifetime(_)))
     {
-        return Err(syn::Error::new(
-            param.span(),
-            "a handler can only be generic over lifetimes: `send` finds it from the type of its message, which must be known. To handle a generic message, implement `nject::Message` and `nject::Handler` by hand",
-        ));
+        let message = match kind {
+            Kind::Handler => {
+                "a handler can only be generic over lifetimes: `send` finds it from the type of its message, which must be known. To handle a generic message, implement `nject::Message` and `nject::Handler` by hand"
+            }
+            Kind::Subscriber => {
+                "a subscriber can only be generic over lifetimes: `publish` finds it from the type of its event, which must be known"
+            }
+        };
+        return Err(syn::Error::new(param.span(), message));
     }
     let mut arguments = signature.inputs.iter().map(|argument| match argument {
         FnArg::Typed(argument) => Ok(argument),
         FnArg::Receiver(receiver) => Err(syn::Error::new(
             receiver.span(),
-            "`#[handler]` goes on a free function, which can't take `self`",
+            format!("`#[{noun}]` goes on a free function, which can't take `self`"),
         )),
     });
     let Some(message) = arguments.next() else {
-        return Err(syn::Error::new(
-            signature.paren_token.span.join(),
-            "a handler takes its message first: `fn handle(message: Message, dependency: &Dependency, ...)`",
-        ));
+        let message = match kind {
+            Kind::Handler => {
+                "a handler takes its message first: `fn handle(message: Message, dependency: &Dependency, ...)`"
+            }
+            Kind::Subscriber => {
+                "a subscriber takes its event first, by reference: `fn on_event(event: &Event, dependency: &Dependency, ...)`"
+            }
+        };
+        return Err(syn::Error::new(signature.paren_token.span.join(), message));
     };
     let message = message?;
     let dependencies = arguments.collect::<syn::Result<Vec<_>>>()?;
 
+    // The message, or the event a subscriber borrows.
+    let message_ty = match (kind, &*message.ty) {
+        (Kind::Handler, ty) => ty,
+        (Kind::Subscriber, Type::Reference(r)) if r.mutability.is_none() => &*r.elem,
+        (Kind::Subscriber, ty) => {
+            return Err(syn::Error::new(
+                ty.span(),
+                "a subscriber takes its event by shared reference, which every subscriber of the event gets: `event: &Event`",
+            ));
+        }
+    };
     let function_lifetimes = signature
         .generics
         .params
@@ -88,20 +135,23 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
             _ => None,
         })
         .collect::<Vec<_>>();
-    ensure_owned_message(&message.ty, &function_lifetimes)?;
+    ensure_owned_message(message_ty, &function_lifetimes, kind)?;
     for dependency in &dependencies {
         if let Some(span) = impl_trait(&dependency.ty) {
             return Err(syn::Error::new(
                 span,
-                "a handler's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)",
+                format!(
+                    "a {noun}'s dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)"
+                ),
             ));
         }
     }
 
-    // The provider borrow: the lifetime of the struct, when it has dependencies. Without any, the
-    // function borrows nothing: its lifetimes can only be `'static`.
+    // The provider borrow: the lifetime of the struct, when it has dependencies. Without any, a
+    // handler borrows nothing: its lifetimes can only be `'static`. A subscriber's struct always
+    // has it, so that its module names it the same way (`subscriber<'static>`).
     let tokens = function.to_token_stream();
-    let borrow = (!dependencies.is_empty()).then(|| {
+    let borrow = (kind == Kind::Subscriber || !dependencies.is_empty()).then(|| {
         Lifetime::new(
             &format!("'{}", fresh_ident(format_ident!("h"), &tokens)),
             Span::call_site(),
@@ -126,7 +176,6 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
             ty: renamed(&dependency.ty),
         })
         .collect::<Vec<_>>();
-    let field_names = fields.iter().map(|f| &f.name).collect::<Vec<_>>();
     // What the function returns, as the impls write it, and whether it uses `impl Trait`.
     let (returned, opaque) = match &signature.output {
         ReturnType::Default => (quote! { () }, false),
@@ -146,46 +195,43 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
         Some(param) => param.to_token_stream(),
         None => returned,
     };
+    // The call, giving its value as the param (see `nject::__private::Itself`).
+    let given = |call: TokenStream| match (&output_param, signature.asyncness) {
+        (None, _) => call,
+        (Some(_), None) => quote! { ::nject::__private::Itself::itself(#call) },
+        (Some(_), Some(_)) => quote! { ::nject::__private::Returned::new(#call) },
+    };
     let output = match signature.asyncness {
         Some(token) => quote_spanned! {token.span()=>
             ::nject::__private::opaque!(::core::future::Future<Output = #returned>)
         },
         None => returned,
     };
-    // The call, giving its value as the param.
-    let call = quote! { #name(message, #(self.#field_names),*) };
-    let call = match (&output_param, signature.asyncness) {
-        (None, _) => call,
-        (Some(_), None) => quote! { ::nject::__private::Itself::itself(#call) },
-        (Some(_), Some(_)) => quote! { ::nject::__private::Returned::new(#call) },
-    };
 
     let attrs = shared_attrs(&function.attrs);
-    let message_ty = &message.ty;
     let struct_params = borrow.as_ref().map(|b| quote! { <#b> });
+    let field_names = fields.iter().map(|f| &f.name).collect::<Vec<_>>();
     let field_types = fields.iter().map(|f| {
         let (ty, borrow) = (&f.ty, &borrow);
         quote! { ::nject::__private::AtBorrow<#borrow, fn(&()) -> #ty> }
     });
-    let struct_body = quote! { { #(#field_names: #field_types,)* } };
+    // A subscriber without dependencies still borrows the provider (see `borrow`).
+    let phantom = (kind == Kind::Subscriber && fields.is_empty()).then(|| {
+        let phantom = fresh_ident(format_ident!("nject_borrow"), &tokens);
+        quote! {
+            #[inject(::core::marker::PhantomData)]
+            #phantom: ::core::marker::PhantomData<&#borrow ()>,
+        }
+    });
+    let struct_body = quote! { { #(#field_names: #field_types,)* #phantom } };
     let handler_lifetime = Lifetime::new("'prov", Span::call_site());
     let handler_ty = match &borrow {
         Some(_) => quote! { #name<#handler_lifetime> },
         None => quote! { #name },
     };
-    // A second handler of the same message is a conflicting `Message` impl: reported on the type of
-    // its message.
-    let message_impl = quote_spanned! {message_ty.span()=>
-        impl ::nject::Message for #message_ty
-    };
-    let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
-    let handler_header = match &borrow {
-        Some(b) => {
-            quote! { impl<#b #comma #output_param> ::nject::Handler<#message_ty> for #name<#b> #output_bound }
-        }
-        None => {
-            quote! { impl<#output_param> ::nject::Handler<#message_ty> for #name #output_bound }
-        }
+    let struct_ty = match &borrow {
+        Some(b) => quote! { #name<#b> },
+        None => quote! { #name },
     };
 
     // The struct takes the span of the function's name, which errors about creating it point to.
@@ -196,25 +242,70 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
         #[::nject::injectable]
         pub struct #name #struct_params #struct_body
     };
+    let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
+    let handler_call = given(quote! { #name(message, #(self.#field_names),*) });
+    let subscriber_call = given(quote! { #name(event, #(self.#field_names),*) });
+    let impls = match kind {
+        Kind::Handler => {
+            // A second handler of the same message is a conflicting `Message` impl: reported on
+            // the type of its message.
+            let message_impl = quote_spanned! {message_ty.span()=>
+                impl ::nject::Message for #message_ty
+            };
+            quote! {
+                #(#attrs)*
+                #message_impl {
+                    type Handler<#handler_lifetime> = #handler_ty;
+                }
+
+                #(#attrs)*
+                impl<#borrow #comma #output_param> ::nject::Handler<#message_ty> for #struct_ty #output_bound {
+                    type Output = #output;
+
+                    #[inline]
+                    fn handle(self, message: #message_ty) -> Self::Output {
+                        #handler_call
+                    }
+                }
+            }
+        }
+        Kind::Subscriber => {
+            let event = Lifetime::new(
+                &format!("'{}", fresh_ident(format_ident!("e"), &tokens)),
+                Span::call_site(),
+            );
+            let is_async = signature.asyncness.is_some();
+            // The event through a param bound to it, so that a private event doesn't make the
+            // public struct's impl name it (see `nject::__private::Itself`).
+            let event_param = fresh_ident(format_ident!("NjectEvent"), &tokens);
+            quote! {
+                #(#attrs)*
+                impl<#borrow, #event, #output_param> ::nject::Handler<&#event #message_ty> for #struct_ty #output_bound {
+                    type Output = #output;
+
+                    #[inline]
+                    fn handle(self, event: &#event #message_ty) -> Self::Output {
+                        #subscriber_call
+                    }
+                }
+
+                #(#attrs)*
+                impl<#event_param> ::nject::__private::Subscription for #name<'static>
+                    where #message_ty: ::nject::__private::Itself<Itself = #event_param>
+                {
+                    type Event = #event_param;
+                    type Handler<#handler_lifetime> = #handler_ty;
+                    const ASYNC: bool = #is_async;
+                }
+            }
+        }
+    };
     Ok(quote! {
         #function
 
         #item
 
-        #(#attrs)*
-        #message_impl {
-            type Handler<#handler_lifetime> = #handler_ty;
-        }
-
-        #(#attrs)*
-        #handler_header {
-            type Output = #output;
-
-            #[inline]
-            fn handle(self, message: #message_ty) -> Self::Output {
-                #call
-            }
-        }
+        #impls
     })
 }
 
@@ -320,12 +411,17 @@ fn impl_trait(ty: &Type) -> Option<Span> {
 /// A message can't borrow: its type can't use the function's lifetimes, nor elided ones (except in
 /// function pointers and `Fn(..)` arguments, which elide their own). Lifetimes hidden in paths are
 /// reported by Rust, on the `nject::Message` impl. It can't be `impl Trait` either.
-fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident]) -> syn::Result<()> {
+fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident], kind: Kind) -> syn::Result<()> {
     if let Some(span) = impl_trait(ty) {
-        return Err(syn::Error::new(
-            span,
-            "a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message, which must be known",
-        ));
+        let message = match kind {
+            Kind::Handler => {
+                "a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message, which must be known"
+            }
+            Kind::Subscriber => {
+                "a subscriber's event can't be `impl Trait`: `publish` finds the subscribers from the type of the event, which must be known"
+            }
+        };
+        return Err(syn::Error::new(span, message));
     }
     struct Borrows<'a> {
         function_lifetimes: &'a [Ident],
@@ -365,11 +461,16 @@ fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident]) -> syn::Result<
         found: None,
     };
     borrows.visit_type(ty);
+    let message = match kind {
+        Kind::Handler => {
+            "a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`"
+        }
+        Kind::Subscriber => {
+            "a subscriber's event can't borrow, other than the reference the subscriber takes it by. Use an owned type (ex: `String` rather than `&str`), or `'static`"
+        }
+    };
     match borrows.found {
-        Some(span) => Err(syn::Error::new(
-            span,
-            "a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`",
-        )),
+        Some(span) => Err(syn::Error::new(span, message)),
         None => Ok(()),
     }
 }

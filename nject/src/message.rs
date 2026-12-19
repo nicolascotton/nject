@@ -83,7 +83,8 @@ pub trait Handler<M> {
 
 /// `Self`, as an associated type. A type is given through a param bound to it, so that the public
 /// impls giving it don't name it: it can name private types (ex: the output of a handler of a public
-/// message), which an associated type of a public impl can't (E0446). Bounds can.
+/// message, the event of a subscriber, the modules of a list of subscribers), which an associated
+/// type of a public impl can't (E0446). Bounds can.
 ///
 /// Such a type must not be a projection alone: rustc couldn't prove the param `Sized` before
 /// normalizing the projection, which can need that param in turn.

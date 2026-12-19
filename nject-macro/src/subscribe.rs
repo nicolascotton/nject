@@ -1,0 +1,165 @@
+//! `#[subscribe(..)]` on modules and providers: their subscribers, as lists of types (see
+//! `nject::__private::Subscribers` and `nject::__private::Subscriptions`).
+//!
+//! Only with the `messaging` feature: without it, the attribute isn't bundled for the derives, so
+//! Rust reports it as unknown, and the lists aren't generated.
+
+use proc_macro2::TokenStream;
+use quote::{quote, quote_spanned};
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{Attribute, Path, Token};
+
+/// The struct attributes that `#[module]` or `#[provider]` bundles for its derive (see
+/// `DeriveInput::pack_attrs`): `names`, and `subscribe` with the `messaging` feature.
+pub(crate) fn bundled(names: &'static [&'static str]) -> &'static [&'static str] {
+    if !cfg!(feature = "messaging") {
+        return names;
+    }
+    match names {
+        ["provide", "scope", "lazy"] => &["provide", "scope", "lazy", "subscribe"],
+        ["export", "lazy"] => &["export", "lazy", "subscribe"],
+        _ => unreachable!("the bundles of `#[module]` and `#[provider]`"),
+    }
+}
+
+/// The bundles of a struct that is both a module and a provider (see `DeriveInput::pack_attrs`): the
+/// attribute macro running first takes `#[subscribe]` into its own.
+const BUNDLES: [&str; 2] = ["__nject_exports", "__nject_sources"];
+
+/// The subscribers that `#[subscribe(..)]` lists, in the order written, wherever the attribute is:
+/// on the struct, or in the bundle of either role.
+pub(crate) fn subscriptions(attrs: &[Attribute]) -> syn::Result<Vec<Path>> {
+    let mut paths = Vec::new();
+    for attr in attrs {
+        if attr.path().is_ident("subscribe") {
+            let list = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
+            if list.is_empty() {
+                return Err(syn::Error::new(
+                    attr.span(),
+                    "`#[subscribe(..)]` lists functions marked `#[subscriber]`: `#[subscribe(on_signup, on_login)]`",
+                ));
+            }
+            paths.extend(list);
+        } else if BUNDLES.iter().any(|b| attr.path().is_ident(b)) {
+            let bundled = attr.parse_args_with(Attribute::parse_outer)?;
+            paths.extend(subscriptions(&bundled)?);
+        }
+    }
+    Ok(paths)
+}
+
+/// The list of `lists` (types of lists), then of the subscribers `own`: balanced `Both`s, so that
+/// the depth of the types grows with the logarithm of their number.
+///
+/// A list is never another list alone, a projection: given through a param bound to it (see
+/// `list_impl`), rustc couldn't prove the param `Sized` before normalizing the projection, which
+/// needs that param in turn. With `Nil`, which publishing leaves out, it is a `Both`.
+pub(crate) fn list(lists: Vec<TokenStream>, own: &[Path]) -> TokenStream {
+    let leaves = lists
+        .into_iter()
+        .chain(own.iter().map(|path| {
+            quote_spanned! {path.span()=> ::nject::__private::Sub<#path<'static>> }
+        }))
+        .collect::<Vec<_>>();
+    match (&leaves[..], own) {
+        ([list], []) => quote! { ::nject::__private::Both<#list, ::nject::__private::Nil> },
+        _ => tree(&leaves),
+    }
+}
+
+fn tree(leaves: &[TokenStream]) -> TokenStream {
+    match leaves {
+        [] => quote! { ::nject::__private::Nil },
+        [leaf] => leaf.clone(),
+        _ => {
+            let (left, right) = leaves.split_at(leaves.len() / 2);
+            let (left, right) = (tree(left), tree(right));
+            quote! { ::nject::__private::Both<#left, #right> }
+        }
+    }
+}
+
+/// Checks, where they are listed, that the subscribers are functions marked `#[subscriber]`: else,
+/// publishing would report it.
+pub(crate) fn check(own: &[Path]) -> TokenStream {
+    if own.is_empty() || !cfg!(feature = "messaging") {
+        return TokenStream::new();
+    }
+    let checks = own.iter().map(|path| {
+        quote_spanned! {path.span()=> let _ = check::<#path<'static>>; }
+    });
+    quote! {
+        const _: () = {
+            fn check<S: ::nject::__private::Subscription>() {}
+            #(#checks)*
+        };
+    }
+}
+
+/// The impl of `Subscribers` or `Subscriptions` (`list_trait`) for `self_type`, for every event
+/// `event`, giving `list` through a param bound to it (see `nject::__private::Itself`).
+pub(crate) fn list_impl(
+    list_trait: TokenStream,
+    self_type: &TokenStream,
+    generic_params: &[&syn::GenericParam],
+    event: &syn::Ident,
+    bounds: &[TokenStream],
+    where_predicates: &TokenStream,
+    list: &TokenStream,
+) -> TokenStream {
+    if !cfg!(feature = "messaging") {
+        return TokenStream::new();
+    }
+    let names = quote! { #self_type #(#generic_params)* #list };
+    let param = crate::core::fresh_ident(quote::format_ident!("NjectList"), &names);
+    quote! {
+        impl<#(#generic_params,)* #event, #param> ::nject::__private::#list_trait<#event> for #self_type
+            where #list: ::nject::__private::Itself<Itself = #param>, #(#bounds)* #where_predicates
+        {
+            type List = #param;
+        }
+    }
+}
+
+/// The impl of `Subscribers` (`list_trait`) or `Subscriptions` without subscribers, for `self_type`:
+/// what a module or provider whose attributes are invalid gets, so that publishing adds no
+/// misleading errors.
+pub(crate) fn empty_impl(
+    list_trait: TokenStream,
+    self_type: &TokenStream,
+    generic_params: &[&syn::GenericParam],
+    where_predicates: &TokenStream,
+) -> TokenStream {
+    if !cfg!(feature = "messaging") {
+        return TokenStream::new();
+    }
+    let event = event_param(&quote! { #self_type #(#generic_params)* });
+    quote! {
+        impl<#(#generic_params,)* #event> ::nject::__private::#list_trait<#event> for #self_type
+            where #where_predicates
+        {
+            type List = ::nject::__private::Nil;
+        }
+    }
+}
+
+/// The param of the event in the impls of `Subscribers` and `Subscriptions`, not shadowing a name
+/// of `tokens`.
+pub(crate) fn event_param(tokens: &TokenStream) -> syn::Ident {
+    crate::core::fresh_ident(quote::format_ident!("NjectEvent"), tokens)
+}
+
+/// The list of the imported module `ty`, for the event `event`: its `Subscribers`, and their bounds.
+pub(crate) fn module_list(ty: &TokenStream, event: &syn::Ident) -> (TokenStream, TokenStream) {
+    let as_module = quote! { ::nject::__private::AsModule<#event> };
+    let module = quote! { <#ty as #as_module>::Module };
+    let subscribers = quote! { ::nject::__private::Subscribers<#event> };
+    (
+        quote! { <#module as #subscribers>::List },
+        quote! {
+            #ty: #as_module,
+            #module: #subscribers,
+        },
+    )
+}

@@ -59,6 +59,8 @@ pub(super) struct ScopeInput<'a> {
     pub(super) lazy_fields: &'a [Option<LazyField>],
     pub(super) provide_input_attr: &'a [TypedFactory],
     pub(super) scope_input_attr: &'a [&'a syn::Attribute],
+    /// The provider's own subscribers (`#[subscribe]`), which its scopes run too.
+    pub(super) subscriptions: &'a [syn::Path],
 }
 
 pub(super) fn gen_scope_output(
@@ -74,6 +76,7 @@ pub(super) fn gen_scope_output(
         lazy_fields,
         provide_input_attr,
         scope_input_attr,
+        subscriptions,
     }: ScopeInput<'_>,
 ) -> syn::Result<proc_macro2::TokenStream> {
     if scope_input_attr.is_empty() {
@@ -200,6 +203,7 @@ pub(super) fn gen_scope_output(
             root_import_attr_indexes: import_attr_indexes,
             scope_fields,
             scope_import_field_indexes: &scope_import_field_indexes,
+            subscriptions,
         })?;
         let provide_scope = ProvideScope {
             root_path: &root_path,

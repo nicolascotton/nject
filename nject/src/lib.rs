@@ -28,6 +28,8 @@ use traversal::{Always, Flow, Until};
 #[doc(hidden)]
 #[path = "private.rs"]
 pub mod __private;
+#[cfg(feature = "messaging")]
+mod event;
 mod init_context;
 mod lazy;
 mod lookup;
@@ -42,13 +44,15 @@ mod traversal;
 mod type_selection;
 mod view;
 
+#[cfg(feature = "messaging")]
+pub use event::{Publish, Publishing};
 pub use lazy::Lazy;
 #[cfg(feature = "std")]
 pub use lazy::LazyLock;
 #[cfg(feature = "messaging")]
 pub use message::{Handler, Message};
 #[cfg(all(feature = "macro", feature = "messaging"))]
-pub use nject_macro::handler;
+pub use nject_macro::{handler, subscriber};
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
 
