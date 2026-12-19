@@ -758,29 +758,29 @@ impl<'prov, 'e, P, E, S, Async> LeafRunNow<'prov, 'e, P, E, S> for (Bool<false>,
 
 // A sync subscriber: one step, before it runs.
 
-impl<'prov, 'e, S: Subscription> LeafSteps<'prov, 'e, S::Event, S> for (Bool<true>, Bool<false>)
+impl<'prov, 'e, E, S: Subscription> LeafSteps<'prov, 'e, E, S> for (Bool<true>, Bool<false>)
 where
-    S::Event: 'e,
-    S::Handler<'prov>: Handler<&'e S::Event>,
-    <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
+    E: 'e,
+    S::Handler<'prov>: Handler<&'e E>,
+    <S::Handler<'prov> as Handler<&'e E>>::Output: Outcome,
 {
     type State = Call;
-    type Output = <S::Handler<'prov> as Handler<&'e S::Event>>::Output;
+    type Output = <S::Handler<'prov> as Handler<&'e E>>::Output;
 }
 
-impl<'prov, 'e, P, S: Subscription> LeafRun<'prov, 'e, P, S::Event, S> for (Bool<true>, Bool<false>)
+impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S> for (Bool<true>, Bool<false>)
 where
-    S::Event: 'e,
+    E: 'e,
     P: Provider<'prov, S::Handler<'prov>>,
-    S::Handler<'prov>: Handler<&'e S::Event>,
-    <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
+    S::Handler<'prov>: Handler<&'e E>,
+    <S::Handler<'prov> as Handler<&'e E>>::Output: Outcome,
 {
     #[inline]
     unsafe fn poll(
         _: *mut Call,
         step: &mut usize,
         provider: &'prov P,
-        event: &'e S::Event,
+        event: &'e E,
         _: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         if *step != 0 {
@@ -792,50 +792,49 @@ where
     }
 }
 
-impl<'prov, 'e, P, S: Subscription> LeafRunNow<'prov, 'e, P, S::Event, S>
-    for (Bool<true>, Bool<false>)
+impl<'prov, 'e, P, E, S: Subscription> LeafRunNow<'prov, 'e, P, E, S> for (Bool<true>, Bool<false>)
 where
-    S::Event: 'e,
+    E: 'e,
     P: Provider<'prov, S::Handler<'prov>>,
-    S::Handler<'prov>: Handler<&'e S::Event>,
-    <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
+    S::Handler<'prov>: Handler<&'e E>,
+    <S::Handler<'prov> as Handler<&'e E>>::Output: Outcome,
 {
     #[inline]
-    fn run(provider: &'prov P, event: &'e S::Event) -> Self::Output {
+    fn run(provider: &'prov P, event: &'e E) -> Self::Output {
         provider.provide().handle(event)
     }
 }
 
 // An async subscriber: two steps, before it runs, and while its future runs.
 
-impl<'prov, 'e, S: Subscription> LeafSteps<'prov, 'e, S::Event, S> for (Bool<true>, Bool<true>)
+impl<'prov, 'e, E, S: Subscription> LeafSteps<'prov, 'e, E, S> for (Bool<true>, Bool<true>)
 where
-    S::Event: 'e,
-    S::Handler<'prov>: Handler<&'e S::Event>,
-    <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Future,
-    <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output: Outcome,
+    E: 'e,
+    S::Handler<'prov>: Handler<&'e E>,
+    <S::Handler<'prov> as Handler<&'e E>>::Output: Future,
+    <<S::Handler<'prov> as Handler<&'e E>>::Output as Future>::Output: Outcome,
 {
-    type State = Await<<S::Handler<'prov> as Handler<&'e S::Event>>::Output>;
-    type Output = <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output;
+    type State = Await<<S::Handler<'prov> as Handler<&'e E>>::Output>;
+    type Output = <<S::Handler<'prov> as Handler<&'e E>>::Output as Future>::Output;
 }
 
-impl<'prov, 'e, P, S: Subscription> LeafRun<'prov, 'e, P, S::Event, S> for (Bool<true>, Bool<true>)
+impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S> for (Bool<true>, Bool<true>)
 where
-    S::Event: 'e,
+    E: 'e,
     P: Provider<'prov, S::Handler<'prov>>,
-    S::Handler<'prov>: Handler<&'e S::Event>,
-    <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Future,
-    <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output: Outcome,
+    S::Handler<'prov>: Handler<&'e E>,
+    <S::Handler<'prov> as Handler<&'e E>>::Output: Future,
+    <<S::Handler<'prov> as Handler<&'e E>>::Output as Future>::Output: Outcome,
 {
     #[inline]
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
         provider: &'prov P,
-        event: &'e S::Event,
+        event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        let future = storage.cast::<<S::Handler<'prov> as Handler<&'e S::Event>>::Output>();
+        let future = storage.cast::<<S::Handler<'prov> as Handler<&'e E>>::Output>();
         if *step == 0 {
             // The handler, and its dependencies, are created when its turn comes.
             let handler: S::Handler<'prov> = provider.provide();

@@ -10,16 +10,15 @@ help: the following other types implement trait `nject::__private::LeafRunNow<'p
   --> src/event.rs
    |
    |   impl<'prov, 'e, P, E, S, Async> LeafRunNow<'prov, 'e, P, E, S> for (Bool<false>, Async) {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(nject::__private::Bool<false>, Async)` implements `nject::__private::LeafRunNow<'_, '_, P, E, S>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(nject::__private::Bool<false>, Async)`
 ...
-   | / impl<'prov, 'e, P, S: Subscription> LeafRunNow<'prov, 'e, P, S::Event, S>
-   | |     for (Bool<true>, Bool<false>)
+   | / impl<'prov, 'e, P, E, S: Subscription> LeafRunNow<'prov, 'e, P, E, S> for (Bool<true>, Bool<false>)
    | | where
-   | |     S::Event: 'e,
+   | |     E: 'e,
    | |     P: Provider<'prov, S::Handler<'prov>>,
-   | |     S::Handler<'prov>: Handler<&'e S::Event>,
-   | |     <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
-   | |__________________________________________________________________^ `(nject::__private::Bool<true>, nject::__private::Bool<false>)` implements `nject::__private::LeafRunNow<'_, '_, P, <S as nject::__private::Subscription>::Event, S>`
+   | |     S::Handler<'prov>: Handler<&'e E>,
+   | |     <S::Handler<'prov> as Handler<&'e E>>::Output: Outcome,
+   | |___________________________________________________________^ `(nject::__private::Bool<true>, nject::__private::Bool<false>)`
    = note: required for `nject::__private::Sub<notify<'static>>` to implement `nject::__private::RunNow<'_, '_, App, Signup>`
    = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<false>)` to implement `nject::__private::JoinRunNow<'_, '_, App, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Sub<notify<'static>>>`
    = note: 4 redundant requirements hidden

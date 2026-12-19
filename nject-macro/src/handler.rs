@@ -317,23 +317,27 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
                 Span::call_site(),
             );
             let is_async = signature.asyncness.is_some();
+            // The event can borrow: the struct handles it at any lifetimes, and the subscription
+            // names it at `'static`, since publishing compares events without their lifetimes.
+            let (event_ty, event_lifetimes, static_event) =
+                event_lifetimes(message_ty, &function_lifetimes, &tokens);
             // The event through a param bound to it, so that a private event doesn't make the
             // public struct's impl name it (see `nject::__private::Itself`).
             let event_param = fresh_ident(format_ident!("NjectEvent"), &tokens);
             quote! {
                 #(#attrs)*
-                impl<#borrow, #event, #output_param> ::nject::Handler<&#event #message_ty> for #struct_ty #output_bound {
+                impl<#borrow, #event, #(#event_lifetimes,)* #output_param> ::nject::Handler<&#event #event_ty> for #struct_ty #output_bound {
                     type Output = #output;
 
                     #[inline]
-                    fn handle(self, event: &#event #message_ty) -> Self::Output {
+                    fn handle(self, event: &#event #event_ty) -> Self::Output {
                         #subscriber_call
                     }
                 }
 
                 #(#attrs)*
                 impl<#event_param> ::nject::__private::Subscription for #name<'static>
-                    where #message_ty: ::nject::__private::Itself<Itself = #event_param>
+                    where #static_event: ::nject::__private::Itself<Itself = #event_param>
                 {
                     type Event = #event_param;
                     type Handler<#handler_lifetime> = #handler_ty;
@@ -489,6 +493,85 @@ impl VisitMut for Opaque {
     }
 }
 
+/// The event a subscriber borrows (`ty`), with the lifetimes it can have: its elided lifetimes, and
+/// the function's lifetime params, which the caller chooses. Gives the event with a fresh lifetime
+/// param for each (the same for each use of a function's lifetime), those params, and the event
+/// with `'static` for each, which publishing compares with others: without their lifetimes.
+/// Function pointers and `Fn(..)` arguments keep their own elision. Lifetimes hidden in paths
+/// (ex: `Renamed` for `Renamed<'a>`) are reported by Rust, on the impls.
+fn event_lifetimes(
+    ty: &Type,
+    function_lifetimes: &[Ident],
+    tokens: &TokenStream,
+) -> (Type, Vec<Lifetime>, Type) {
+    struct Lifetimes<'a> {
+        function_lifetimes: &'a [Ident],
+        tokens: &'a TokenStream,
+        /// The fresh params, and the function's lifetime each stands for, if any.
+        fresh: Vec<(Lifetime, Option<Ident>)>,
+        /// Replaces each lifetime with `'static`, rather than a fresh param.
+        to_static: bool,
+    }
+    impl Lifetimes<'_> {
+        fn replace(&mut self, of: Option<&Ident>, span: Span) -> Lifetime {
+            if self.to_static {
+                return Lifetime::new("'static", span);
+            }
+            if let Some(of) = of
+                && let Some((fresh, _)) = self.fresh.iter().find(|(_, f)| f.as_ref() == Some(of))
+            {
+                return fresh.clone();
+            }
+            let name = fresh_ident(format_ident!("ev{}", self.fresh.len()), self.tokens);
+            let fresh = Lifetime::new(&format!("'{name}"), Span::call_site());
+            self.fresh.push((fresh.clone(), of.cloned()));
+            Lifetime {
+                apostrophe: span,
+                ..fresh
+            }
+        }
+    }
+    impl VisitMut for Lifetimes<'_> {
+        fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
+            if r.lifetime.is_none() {
+                r.lifetime = Some(self.replace(None, r.and_token.span()));
+            }
+            visit_mut::visit_type_reference_mut(self, r);
+        }
+        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+            if lifetime.ident == "_" {
+                *lifetime = self.replace(None, lifetime.span());
+            } else if self.function_lifetimes.contains(&lifetime.ident) {
+                let of = lifetime.ident.clone();
+                *lifetime = self.replace(Some(&of), lifetime.span());
+            }
+        }
+        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+        fn visit_parenthesized_generic_arguments_mut(
+            &mut self,
+            _: &mut syn::ParenthesizedGenericArguments,
+        ) {
+        }
+    }
+    let mut lifetimes = Lifetimes {
+        function_lifetimes,
+        tokens,
+        fresh: Vec::new(),
+        to_static: false,
+    };
+    let mut event = ty.clone();
+    lifetimes.visit_type_mut(&mut event);
+    let mut static_event = ty.clone();
+    Lifetimes {
+        to_static: true,
+        fresh: Vec::new(),
+        ..lifetimes
+    }
+    .visit_type_mut(&mut static_event);
+    let params = lifetimes.fresh.into_iter().map(|(l, _)| l).collect();
+    (event, params, static_event)
+}
+
 /// The span of the first `impl Trait` in a type.
 fn impl_trait(ty: &Type) -> Option<Span> {
     struct Find(Option<Span>);
@@ -504,7 +587,8 @@ fn impl_trait(ty: &Type) -> Option<Span> {
 
 /// A message can't borrow: its type can't use the function's lifetimes, nor elided ones (except in
 /// function pointers and `Fn(..)` arguments, which elide their own). Lifetimes hidden in paths are
-/// reported by Rust, on the `nject::Message` impl. It can't be `impl Trait` either.
+/// reported by Rust, on the `nject::Message` impl. Neither it nor an event can be `impl Trait`; an
+/// event can borrow (see `event_lifetimes`).
 fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident], kind: Kind) -> syn::Result<()> {
     if let Some(span) = impl_trait(ty) {
         let message = match kind {
@@ -516,6 +600,9 @@ fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident], kind: Kind) -> 
             }
         };
         return Err(syn::Error::new(span, message));
+    }
+    if kind == Kind::Subscriber {
+        return Ok(());
     }
     struct Borrows<'a> {
         function_lifetimes: &'a [Ident],
@@ -555,14 +642,7 @@ fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident], kind: Kind) -> 
         found: None,
     };
     borrows.visit_type(ty);
-    let message = match kind {
-        Kind::Handler => {
-            "a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`"
-        }
-        Kind::Subscriber => {
-            "a subscriber's event can't borrow, other than the reference the subscriber takes it by. Use an owned type (ex: `String` rather than `&str`), or `'static`"
-        }
-    };
+    let message = "a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`";
     match borrows.found {
         Some(span) => Err(syn::Error::new(span, message)),
         None => Ok(()),

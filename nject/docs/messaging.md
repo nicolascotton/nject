@@ -192,6 +192,36 @@ Publishing gives `()`, or the first error: after a subscriber returning
 `Result<(), E>` fails, the next ones don't run. The subscribers of an event that
 can fail return the same error type.
 
+An event can borrow what it describes. Its subscribers write its lifetimes, and
+get it whatever they are: publishing compares events without their lifetimes.
+
+```rust
+use nject::{module, provider, subscriber};
+use std::cell::RefCell;
+
+struct Renamed<'a> {
+    old: &'a str,
+    new: &'a str,
+}
+
+#[subscriber]
+fn audit(event: &Renamed<'_>, log: &RefCell<Vec<String>>) {
+    log.borrow_mut().push(format!("{} -> {}", event.old, event.new));
+}
+
+#[module]
+#[subscribe(audit)]
+struct Todos;
+
+#[provider]
+struct App(#[import] Todos, #[provide] RefCell<Vec<String>>);
+
+let app = App(Todos, RefCell::new(Vec::new()));
+let (old, new) = (String::from("milk"), String::from("oat milk"));
+app.publish(&Renamed { old: &old, new: &new }).now();
+assert_eq!(*app.1.borrow(), ["milk -> oat milk"]);
+```
+
 A module gives the subscribers of the modules it imports only when it forwards
 them with `#[export] #[import]`, as it does their exports. Listing a subscriber
 twice doesn't compile, but a module that two imports forward gives its
@@ -207,9 +237,10 @@ bound (ex: `Output = Result<(), MyError>`, `Future: Send`), and publishes with
 executor, it requires `PublishNow<'p, 'e, E>`, and publishes with
 `provider.publish_now(&event)`. Rust can't yet prove `Send` a future written
 in generic code that owns the event it publishes, as when each type of a stored
-event is routed generically ([rust#100013](https://github.com/rust-lang/rust/issues/100013)).
-Publish from code knowing the event instead, ex: a `#[handler]` for each event,
-which the generic code sends.
+event is routed generically ([rust#100013](https://github.com/rust-lang/rust/issues/100013)),
+nor one awaiting, in generic code, the publish of an event that borrows. Publish
+from code knowing the event instead, ex: a `#[handler]` for each event, which the
+generic code sends.
 
 ## Troubleshooting
 

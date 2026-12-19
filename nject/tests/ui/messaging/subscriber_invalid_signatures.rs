@@ -1,7 +1,6 @@
 use nject::subscriber;
 
 struct Event;
-struct Borrowing<'a>(&'a str);
 
 #[subscriber]
 fn by_value(_: Event) {}
@@ -17,9 +16,6 @@ fn generic<T>(_: &Event, _: T) {}
 
 #[subscriber]
 unsafe fn not_safe(_: &Event) {}
-
-#[subscriber]
-fn borrowing_event<'a>(_: &Borrowing<'a>) {}
 
 #[subscriber]
 fn opaque_dependency(_: &Event, _: impl Sized) {}

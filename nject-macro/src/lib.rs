@@ -361,8 +361,9 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// A subscriber returns `()`, or `Result<(), E>` if it can fail: publishing then gives the first
 /// error, and the next subscribers don't run. The subscribers of an event that can fail return the
-/// same error type. The function stays as written, and can be private. The event must not borrow
-/// (ex: `String`, not `&str`). A subscriber can't be generic over types, nor take `self`.
+/// same error type. The function stays as written, and can be private. The event can borrow: write
+/// its lifetimes (ex: `event: &Renamed<'_>`). A subscriber can't be generic over types, nor take
+/// `self`.
 #[cfg(feature = "messaging")]
 #[proc_macro_attribute]
 pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {

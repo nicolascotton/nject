@@ -732,6 +732,64 @@ fn a_public_provider_should_run_the_subscribers_of_private_modules() {
     assert_eq!(provider.2.get(), 2);
 }
 
+mod borrowed {
+    use super::*;
+
+    /// An event borrowing what it describes.
+    pub struct Renamed<'a> {
+        pub old: &'a str,
+        pub new: &'a str,
+    }
+
+    #[subscriber]
+    fn audit(event: &Renamed<'_>, log: &Log) {
+        log.record(format!("{} -> {}", event.old, event.new));
+    }
+
+    #[subscriber]
+    async fn index<'a>(event: &Renamed<'a>, log: &Log) -> Result<(), &'static str> {
+        wait().await;
+        log.record(format!("index {}", event.new));
+        Ok(())
+    }
+
+    /// An event whose type argument borrows.
+    pub struct Tagged<T>(pub T);
+
+    #[subscriber]
+    fn tag(event: &Tagged<&str>, log: &Log) {
+        log.record(format!("tag {}", event.0));
+    }
+
+    #[module]
+    #[subscribe(audit, index, tag)]
+    pub struct Names;
+
+    #[provider]
+    pub struct Provider(#[import] pub Names, #[provide] pub Log);
+}
+
+#[test]
+fn subscribers_should_get_the_events_that_borrow() {
+    let provider = borrowed::Provider(borrowed::Names, Log::default());
+    let (old, new) = (String::from("milk"), String::from("oat milk"));
+    let renamed = borrowed::Renamed {
+        old: &old,
+        new: &new,
+    };
+    let tag = String::from("dairy");
+
+    let outcome = block_on(assert_send(provider.publish(&renamed)));
+    provider.publish(&borrowed::Tagged(tag.as_str())).now();
+    provider.publish(&borrowed::Tagged(&42_u8)).now();
+
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(
+        provider.1.entries(),
+        ["milk -> oat milk", "index oat milk", "tag dairy"]
+    );
+}
+
 mod generic {
     use super::*;
     use nject::{Publish, PublishNow};
