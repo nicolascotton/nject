@@ -1,5 +1,5 @@
 error[E0119]: conflicting implementations of trait `Message` for type `Greet`
- --> tests/ui/handler_duplicate.rs:8:1
+ --> tests/ui/messaging/handler_duplicate.rs:8:1
   |
 5 | #[handler]
   | ---------- first implementation here

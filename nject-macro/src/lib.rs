@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 mod core;
 mod factory;
+#[cfg(feature = "messaging")]
 mod handler;
 mod init;
 mod inject;
@@ -292,6 +293,8 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # let _ = future;
 /// ```
 ///
+/// Available with the `messaging` feature of `nject`.
+///
 /// The function stays as written, and can be private: `send` is the only other way to call it.
 /// The message is the type of its first argument, which must not borrow (ex: `String`, not
 /// `&str`). A message has one handler: a second function taking the same type doesn't compile.
@@ -299,6 +302,7 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// The attribute adds a struct named like the function, holding its dependencies: it is hidden,
 /// and errors about creating a dependency point to it.
+#[cfg(feature = "messaging")]
 #[proc_macro_attribute]
 pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
     let attr_error = reject_args(attr, "handler", None);

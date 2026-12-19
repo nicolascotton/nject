@@ -1,3 +1,5 @@
+#![cfg(feature = "messaging")]
+
 use nject::{Handler, Message, Provider, handler, injectable, module, provider};
 use std::cell::RefCell;
 use std::fmt::Display;

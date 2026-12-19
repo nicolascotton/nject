@@ -1,5 +1,5 @@
 error[E0277]: `&Config` cannot be provided by `App`
-  --> tests/ui/handler_missing_dependency.rs:14:14
+  --> tests/ui/messaging/handler_missing_dependency.rs:14:14
    |
 14 |     App.send(Greet);
    |         ---- ^^^^^ `&Config` is not provided by `App`
@@ -10,7 +10,7 @@ error[E0277]: `&Config` cannot be provided by `App`
    = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
    = note: `__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it
 help: the following other types implement trait `nject::__private::Resolve<'p, P, R, K>`
-  --> tests/ui/handler_missing_dependency.rs:8:4
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
    |
  8 |   fn greet(_: Greet, _config: &Config) {}
    |      ^^^^^ `greet<'h>` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
@@ -27,18 +27,18 @@ help: the following other types implement trait `nject::__private::Resolve<'p, P
    | |     Resolve<'p, WithModules<S>, R, (Bool<true>, Entry<N, true>, Bool<false>, At<0>)> for &'out M
    | |________________________________________________________________________________________________^ `&'out M` implements `nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, true>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `greet<'_>` to implement `nject::__private::Resolve<'_, App, nject::__private::Dep<greet<'_>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-  --> tests/ui/handler_missing_dependency.rs:8:4
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
    |
  8 | fn greet(_: Greet, _config: &Config) {}
    |    ^^^^^ type parameter would need to implement `nject::__private::Resolve<'_, App, nject::__private::Dep<greet<'_>>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
    = note: required for `greet<'_>` to implement `Injectable<'_, App>`
 note: required for `App` to implement `Provider<'_, greet<'_>>`
-  --> tests/ui/handler_missing_dependency.rs:10:1
+  --> tests/ui/messaging/handler_missing_dependency.rs:10:1
    |
 10 | #[provider]
    | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, greet<'_>>`
 note: required by a bound in `App::send`
-  --> tests/ui/handler_missing_dependency.rs:10:1
+  --> tests/ui/messaging/handler_missing_dependency.rs:10:1
    |
 10 | #[provider]
    | ^^^^^^^^^^^ required by this bound in `App::send`

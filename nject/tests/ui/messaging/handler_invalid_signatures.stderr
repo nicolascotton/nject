@@ -1,59 +1,59 @@
 error: a handler takes its message first: `fn handle(message: Message, dependency: &Dependency, ...)`
- --> tests/ui/handler_invalid_signatures.rs:7:19
+ --> tests/ui/messaging/handler_invalid_signatures.rs:7:19
   |
 7 | fn without_message() {}
   |                   ^^
 
 error: a handler can only be generic over lifetimes: `send` finds it from the type of its message, which must be known. To handle a generic message, implement `nject::Message` and `nject::Handler` by hand
-  --> tests/ui/handler_invalid_signatures.rs:10:12
+  --> tests/ui/messaging/handler_invalid_signatures.rs:10:12
    |
 10 | fn generic<T>(_: Message, _: T) {}
    |            ^
 
 error: a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
-  --> tests/ui/handler_invalid_signatures.rs:13:1
+  --> tests/ui/messaging/handler_invalid_signatures.rs:13:1
    |
 13 | unsafe fn not_safe(_: Message) {}
    | ^^^^^^
 
 error: a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`
-  --> tests/ui/handler_invalid_signatures.rs:16:16
+  --> tests/ui/messaging/handler_invalid_signatures.rs:16:16
    |
 16 | fn borrowed(_: &Message) {}
    |                ^
 
 error: a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`
-  --> tests/ui/handler_invalid_signatures.rs:19:32
+  --> tests/ui/messaging/handler_invalid_signatures.rs:19:32
    |
 19 | fn borrowed_for<'a>(_: Option<&'a Message>) {}
    |                                ^^
 
 error: a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message, which must be known
-  --> tests/ui/handler_invalid_signatures.rs:22:22
+  --> tests/ui/messaging/handler_invalid_signatures.rs:22:22
    |
 22 | fn opaque_message(_: impl Sized) {}
    |                      ^^^^
 
 error: a handler's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)
-  --> tests/ui/handler_invalid_signatures.rs:25:37
+  --> tests/ui/messaging/handler_invalid_signatures.rs:25:37
    |
 25 | fn opaque_dependency(_: Message, _: impl Sized) {}
    |                                     ^^^^
 
 error: `#[handler]` does not take arguments
-  --> tests/ui/handler_invalid_signatures.rs:27:11
+  --> tests/ui/messaging/handler_invalid_signatures.rs:27:11
    |
 27 | #[handler(Message)]
    |           ^^^^^^^
 
 error: `#[handler]` goes on a free function, which can't take `self`
-  --> tests/ui/handler_invalid_signatures.rs:34:15
+  --> tests/ui/messaging/handler_invalid_signatures.rs:34:15
    |
 34 |     fn method(&self, _: Message) {}
    |               ^^^^^
 
 error: `#[handler]` goes on a function, taking the message it handles first
-  --> tests/ui/handler_invalid_signatures.rs:37:1
+  --> tests/ui/messaging/handler_invalid_signatures.rs:37:1
    |
 37 | #[handler]
    | ^^^^^^^^^^

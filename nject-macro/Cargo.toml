@@ -10,13 +10,18 @@ repository.workspace = true
 [lib]
 proc-macro = true
 
+[features]
+# `#[handler]`, and the `send` method of providers: see `nject`'s feature of the same name.
+messaging = []
+
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
 syn = { workspace = true, features = ["full", "visit", "visit-mut"] }
 
 [dev-dependencies]
-nject.workspace = true
+# The doc tests of `#[handler]` need `nject`'s `messaging` too: they run against this copy of it.
+nject = { workspace = true, features = ["messaging"] }
 
 [lints]
 workspace = true

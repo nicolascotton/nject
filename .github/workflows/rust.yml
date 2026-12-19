@@ -26,7 +26,11 @@ jobs:
       # nightly changing them fails here. Review and update them with
       # `TRYBUILD=overwrite cargo test --test ui`.
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo test --verbose --all-features
+      # Without the opt-in `messaging` feature. Only for `nject`: the doc tests of `nject-macro`
+      # enable it, through its dev-dependency on `nject`, for every package they are built with.
+      - name: Run tests with the default features
+        run: cargo test --verbose -p nject
       - name: Build examples
         run: cargo build --workspace --bins --verbose
       - name: Check without default features
@@ -36,9 +40,14 @@ jobs:
         run: |
           rustup target add thumbv6m-none-eabi
           cargo check -p nject --lib --target thumbv6m-none-eabi --no-default-features --features macro
+          cargo check -p nject --lib --target thumbv6m-none-eabi --no-default-features --features macro,messaging
       - name: Check documentation
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --all-features
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # The tests enable `messaging` (see the tests with the default features): the libraries and
+        # binaries alone are linted without it.
+        run: |
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo clippy --workspace -- -D warnings

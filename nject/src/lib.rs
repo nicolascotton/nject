@@ -9,12 +9,13 @@
     generic_const_items,
     gca_const_items,
     gca_min_const_items,
-    try_trait_v2,
-    // Lets `#[handler]` name the future of an `async fn` in the crate defining it, without that
-    // crate enabling `impl_trait_in_assoc_type` (see `__nject_opaque`).
-    allow_internal_unstable
+    try_trait_v2
 )]
-#![allow(incomplete_features, internal_features)]
+// Lets `#[handler]` name the future of an `async fn` in the crate defining it, without that crate
+// enabling `impl_trait_in_assoc_type` (see `__nject_opaque`).
+#![cfg_attr(feature = "messaging", feature(allow_internal_unstable))]
+#![allow(incomplete_features)]
+#![cfg_attr(feature = "messaging", allow(internal_features))]
 
 #[cfg(feature = "std")]
 extern crate std;
@@ -30,6 +31,7 @@ pub mod __private;
 mod init_context;
 mod lazy;
 mod lookup;
+#[cfg(feature = "messaging")]
 mod message;
 mod nested;
 mod partial;
@@ -43,15 +45,23 @@ mod view;
 pub use lazy::Lazy;
 #[cfg(feature = "std")]
 pub use lazy::LazyLock;
+#[cfg(feature = "messaging")]
 pub use message::{Handler, Message};
+#[cfg(all(feature = "macro", feature = "messaging"))]
+pub use nject_macro::handler;
 #[cfg(feature = "macro")]
-pub use nject_macro::{handler, init, inject, injectable, module, provider};
+pub use nject_macro::{init, inject, injectable, module, provider};
 
 /// Runs the examples of the guide as doc tests. Its links are written for GitHub, so it isn't
 /// part of the documentation.
 #[cfg(doctest)]
 #[doc = include_str!("../docs/guide.md")]
 pub struct Guide;
+
+/// Runs the examples of the messaging guide as doc tests, with the `messaging` feature.
+#[cfg(all(doctest, feature = "messaging"))]
+#[doc = include_str!("../docs/messaging.md")]
+pub struct Messaging;
 
 /// Provide a value for a specified type. Implemented by `#[provider]`, for the types it can provide
 /// (ex: the values given by its `#[provide]` attributes).

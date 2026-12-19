@@ -4,7 +4,8 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-/// A message: a value that a provider's `send` method gives to its [`Handler`].
+/// A message: a value that a provider's `send` method gives to its [`Handler`]. Available with the
+/// `messaging` feature.
 ///
 /// `#[handler]` implements it for the type that a function takes first, with that function as its
 /// handler:
@@ -69,7 +70,8 @@ pub trait Message: Sized {
 }
 
 /// Handles messages of type `M` (see [`Message`]): `#[handler]` implements it for a struct holding
-/// the dependencies of the handling function, which a provider creates.
+/// the dependencies of the handling function, which a provider creates. Available with the
+/// `messaging` feature.
 pub trait Handler<M> {
     /// What handling a message gives: the return type of the handling function, which is a future
     /// for an `async fn`.

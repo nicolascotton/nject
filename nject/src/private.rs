@@ -1,6 +1,7 @@
 //! The items that the generated code names, or that compile errors show.
 //! They are not part of the public API: they can change in any release.
 
+#[cfg(feature = "messaging")]
 pub use crate::__nject_opaque as opaque;
 use crate::Provider;
 pub use crate::init_context::{
@@ -9,6 +10,7 @@ pub use crate::init_context::{
 };
 pub use crate::lazy::{Cache, LazyLeaf, OwnerOf, OwnerView};
 pub use crate::lookup::{Record, Records, Table};
+#[cfg(feature = "messaging")]
 pub use crate::message::{Itself, Returned};
 pub use crate::nested::{
     Active, ChooseTree, Context, EagerChild, EagerVia, Local, LocalValues, Mounted, Phase, ReExport,
@@ -49,6 +51,7 @@ pub use nject_macro::{
 /// `OfBorrow`), at the borrow `'prov`. `#[handler]` writes the dependencies and the output of a
 /// handler with it: their elided lifetimes, including those hidden in paths (ex: `View` for a
 /// `View<'a>`), borrow the provider, as in factory inputs.
+#[cfg(feature = "messaging")]
 #[doc(hidden)]
 pub type AtBorrow<'prov, F> = <F as OfBorrow<&'prov ()>>::Value;
 

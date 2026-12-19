@@ -154,7 +154,7 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
     }
 }
 
-/// The `provide`, `iter` and `send` methods of a provider or scope.
+/// The `provide` and `iter` methods of a provider or scope, and `send` with the `messaging` feature.
 fn gen_methods(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -162,11 +162,7 @@ fn gen_methods(
     where_predicates: &proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
     let requested = fresh_ident(format_ident!("Njecty"), &quote! { #(#generic_params)* });
-    let message = fresh_ident(
-        format_ident!("NjectMessage"),
-        &quote! { #(#generic_params)* },
-    );
-    let handler = quote! { <#message as ::nject::Message>::Handler<'prov> };
+    let messaging = gen_messaging(ident, generic_params, generic_keys, where_predicates);
     quote! {
         impl<#(#generic_params),*> ::nject::__private::Phase for #ident<#(#generic_keys),*> where #where_predicates {
             type Ready = ::nject::__private::Bool<true>;
@@ -211,6 +207,24 @@ fn gen_methods(
             }
         }
 
+        #messaging
+    }
+}
+
+/// The `send` method of a provider or scope, with the `messaging` feature.
+#[cfg(feature = "messaging")]
+fn gen_messaging(
+    ident: &Ident,
+    generic_params: &[&GenericParam],
+    generic_keys: &[proc_macro2::TokenStream],
+    where_predicates: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    let message = fresh_ident(
+        format_ident!("NjectMessage"),
+        &quote! { #(#generic_params)* },
+    );
+    let handler = quote! { <#message as ::nject::Message>::Handler<'prov> };
+    quote! {
         impl<#(#generic_params),*> #ident<#(#generic_keys),*>
         where #where_predicates
         {
@@ -234,6 +248,17 @@ fn gen_methods(
             }
         }
     }
+}
+
+/// Without the `messaging` feature, providers don't get `send`.
+#[cfg(not(feature = "messaging"))]
+fn gen_messaging(
+    _: &Ident,
+    _: &[&GenericParam],
+    _: &[proc_macro2::TokenStream],
+    _: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    proc_macro2::TokenStream::new()
 }
 
 /// A value given by a `#[provide]`: its type, and the body creating it (`self` is the provider),

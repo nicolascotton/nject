@@ -151,32 +151,15 @@ shared between threads.
 
 ## Handle messages
 
-Mark a function `#[handler]` to make it handle the message it takes first.
-`send()` creates its other arguments, then calls it. A handler can be `async`:
-`send()` then returns its future.
-
-```rust
-use nject::{handler, provider};
-
-struct Greet(&'static str);
-
-#[handler]
-fn greet(message: Greet, greeting: &String) -> String {
-    format!("{greeting}, {}!", message.0)
-}
-
-#[provider]
-struct App(#[provide] String);
-
-fn main() {
-    let app = App("Hello".into());
-    assert_eq!(app.send(Greet("Ada")), "Hello, Ada!");
-}
-```
+With the `messaging` feature, mark a function `#[handler]` to make it handle the
+message it takes first. A provider's `send(message)` creates the function's other
+arguments, then calls it, and returns what it returns: a future, for an `async fn`.
+See [messaging][messaging].
 
 ## Further reading
 
-- [Guide][guide] · Factories, trait objects, `All<T>`, `Previous<T>`, scopes, lifetimes, and message handlers
+- [Guide][guide] · Factories, trait objects, `All<T>`, `Previous<T>`, scopes, and lifetimes
+- [Messaging][messaging] · Send messages to the functions handling them, with the `messaging` feature
 - [Axum][axum] and [Actix Web][actix] · Inject services into request handlers
 - [Leptos][leptos] · Share a provider across components
 - [Publish/subscribe][pubsub] · Dispatch a message to multiple subscribers
@@ -185,6 +168,7 @@ fn main() {
 [MIT license][license]
 
 [guide]: nject/docs/guide.md
+[messaging]: nject/docs/messaging.md
 [axum]: examples/axum
 [actix]: examples/actix
 [leptos]: examples/leptos
