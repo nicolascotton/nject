@@ -73,6 +73,19 @@ fn provide_with_module_with_dyn_dep_should_export_its_members_correctly() {
     assert_eq!(dep.greet(), sub::GreeterOne.greet());
 }
 
+#[test]
+fn provide_with_module_with_dyn_dep_and_auto_trait_should_export_its_members_correctly() {
+    // Given
+    #[injectable]
+    #[provider]
+    struct Provider(#[import] sub::DynSendDepModule);
+    let provider: Provider = init!();
+    // When
+    let dep = provider.provide::<&(dyn Greeter + Send)>();
+    // Then
+    assert_eq!(dep.greet(), sub::GreeterOne.greet());
+}
+
 #[injectable]
 #[module]
 #[export(Rc<i32>, self.0.clone())]
@@ -788,6 +801,13 @@ mod sub {
     #[module]
     pub struct DynDepModule {
         #[export(dyn Greeter)]
+        dyn_dep: GreeterOne,
+    }
+
+    #[injectable]
+    #[module]
+    pub struct DynSendDepModule {
+        #[export(dyn Greeter + Send)]
         dyn_dep: GreeterOne,
     }
 

@@ -90,6 +90,20 @@ fn provide_with_scoped_dyn_type_should_give_corresponding_value() {
 }
 
 #[test]
+fn provide_with_scoped_dyn_type_and_auto_trait_should_give_corresponding_value() {
+    // Given
+    #[provider]
+    #[scope(#[provide(dyn IntegerOwner + Send)] Integer)]
+    struct Root;
+
+    let scope = Root.scope();
+    // When
+    let value = scope.provide::<&(dyn IntegerOwner + Send)>();
+    // Then
+    assert_eq!(value.value(), 123);
+}
+
+#[test]
 fn provide_with_scoped_type_should_give_corresponding_value() {
     // Given
     #[derive(PartialEq, Debug)]
