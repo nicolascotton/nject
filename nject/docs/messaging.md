@@ -223,9 +223,11 @@ assert_eq!(*app.1.borrow(), ["milk -> oat milk"]);
 ```
 
 A module gives the subscribers of the modules it imports only when it forwards
-them with `#[export] #[import]`, as it does their exports. Listing a subscriber
-twice doesn't compile, but a module that two imports forward gives its
-subscribers twice: they run twice for each event. A scope runs the
+them with `#[export] #[import]`, as it does their exports. A module's subscribers
+run once for each event, at the first place the imports give them, even when
+several imports forward the module, or the provider imports it twice: the
+provider creates their dependencies, so running them again would repeat them.
+Listing a subscriber twice doesn't compile. A scope runs the
 subscribers of its provider's imports, then of its own imports, then the
 provider's own. Since the future creates the dependencies from the provider, it
 can be sent between threads only if the provider can be shared between them: a

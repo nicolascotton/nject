@@ -271,7 +271,8 @@ fn a_module_should_give_the_subscribers_of_its_imports_only_when_it_forwards_the
 }
 
 #[test]
-fn a_module_forwarded_by_two_imports_should_run_its_subscribers_twice() {
+fn a_module_that_several_imports_give_should_run_its_subscribers_once_at_its_first_place() {
+    #[injectable]
     #[module]
     #[subscribe(audit_renamed)]
     struct Shared;
@@ -281,19 +282,45 @@ fn a_module_forwarded_by_two_imports_should_run_its_subscribers_twice() {
         #[export]
         Shared,
     );
+    #[subscriber]
+    fn middle(_: &Renamed, log: &Log) {
+        log.record("middle");
+    }
+    #[module]
+    #[subscribe(middle)]
+    struct Middle;
     #[module]
     struct Right(
         #[import]
         #[export]
         Shared,
     );
+    // `Shared` through two imports, around another.
     #[provider]
-    struct Provider(#[import] Left, #[import] Right, #[provide] Log);
+    struct Diamond(
+        #[import] Left,
+        #[import] Middle,
+        #[import] Right,
+        #[provide] Log,
+    );
+    // `Shared` imported twice.
+    #[provider]
+    struct Twice(#[import] Shared, #[import] Shared, #[provide] Log);
+    // `Shared` imported by the provider, and again by its scope.
+    #[provider]
+    #[scope(#[import] Shared)]
+    struct Scoped(#[import] Shared, #[provide] Log);
 
-    let provider = Provider(Left(Shared), Right(Shared), Log::default());
-    provider.publish(&Renamed("rice")).now();
+    let diamond = Diamond(Left(Shared), Middle, Right(Shared), Log::default());
+    diamond.publish(&Renamed("rice")).now();
+    let twice = Twice(Shared, Shared, Log::default());
+    twice.publish(&Renamed("rice")).now();
+    let scoped = Scoped(Shared, Log::default());
+    scoped.scope().publish(&Renamed("rice")).now();
 
-    assert_eq!(provider.2.entries(), ["renamed rice", "renamed rice"]);
+    assert_eq!(diamond.3.entries(), ["renamed rice", "middle"]);
+    assert_eq!(twice.2.entries(), ["renamed rice"]);
+    assert_eq!(scoped.1.entries(), ["renamed rice"]);
 }
 
 #[test]
@@ -729,7 +756,8 @@ fn a_public_provider_should_run_the_subscribers_of_private_modules() {
 
     provider.publish(&visibility::Visited).now();
 
-    assert_eq!(provider.2.get(), 2);
+    // Once: both imports give the same private module.
+    assert_eq!(provider.2.get(), 1);
 }
 
 mod borrowed {

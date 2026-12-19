@@ -4,7 +4,7 @@
 //! (`#[export] #[import]`): its `Subscribers`. A provider's list is the lists of its imports, in
 //! import order, then its own `#[subscribe]`s; a scope's adds its own imports after its provider's
 //! (`Subscriptions`). The lists are types (`Nil`, `Sub`, `Both`), and the subscribers that a
-//! struct lists itself are a `Group`.
+//! struct lists itself are a `Group`, which a provider's list has once (`Dedup`).
 //!
 //! Publishing walks the list at compile time. The subscribers of other events are left out of it
 //! (`Count`), and each subscriber's handler is created when its turn comes: the future holds the
@@ -386,6 +386,91 @@ impl<'prov, 'e, P, E, K: Events<List: RunNow<'prov, 'e, P, E>>> RunNow<'prov, 'e
     fn run(provider: &'prov P, event: &'e E) -> Self::Output {
         K::List::run(provider, event)
     }
+}
+
+/// A list with each group once, at its first place: a module that several imports forward (ex:
+/// `Shared`, forwarded by `Left` and `Right`), or that a provider imports twice, gives its
+/// subscribers once. Its subscribers' dependencies come from the provider, not from the module, so
+/// another place would run them again, with the same dependencies.
+///
+/// A provider's or scope's list is made of `Both`, `Group` and `Nil`: the subscribers of a group
+/// are in its own list. Computed once for a provider: its lists are the same for every event.
+#[doc(hidden)]
+pub trait Dedup {
+    type Output;
+}
+
+impl Dedup for Nil {
+    type Output = Nil;
+}
+
+impl<K> Dedup for Group<K> {
+    type Output = Group<K>;
+}
+
+impl<A: Dedup, B: Except<A>> Dedup for Both<A, B>
+where
+    B::Output: Dedup,
+{
+    type Output = Both<A::Output, <B::Output as Dedup>::Output>;
+}
+
+/// The list without the groups of `A`.
+#[doc(hidden)]
+pub trait Except<A> {
+    type Output;
+}
+
+impl<L> Except<Nil> for L {
+    type Output = L;
+}
+
+impl<L: WithoutGroup<K>, K> Except<Group<K>> for L {
+    type Output = L::Output;
+}
+
+impl<L: Except<A>, A, B> Except<Both<A, B>> for L
+where
+    L::Output: Except<B>,
+{
+    type Output = <L::Output as Except<B>>::Output;
+}
+
+/// The list without `Group<K>`.
+#[doc(hidden)]
+pub trait WithoutGroup<K> {
+    type Output;
+}
+
+impl<K> WithoutGroup<K> for Nil {
+    type Output = Nil;
+}
+
+impl<K, A: WithoutGroup<K>, B: WithoutGroup<K>> WithoutGroup<K> for Both<A, B> {
+    type Output = Both<A::Output, B::Output>;
+}
+
+const SAME_GROUP<K, G>: bool = same::<K, G>();
+
+impl<K, G> WithoutGroup<K> for Group<G>
+where
+    Bool<{ gca!(SAME_GROUP::<K, G>) }>: KeepGroup<G>,
+{
+    type Output = <Bool<{ gca!(SAME_GROUP::<K, G>) }> as KeepGroup<G>>::Output;
+}
+
+/// `Group<G>`, unless it is the group left out (`Bool<true>`).
+#[doc(hidden)]
+pub trait KeepGroup<G> {
+    type Output;
+}
+
+impl<G> KeepGroup<G> for Bool<true> {
+    type Output = Nil;
+}
+
+impl<G> KeepGroup<G> for Bool<false> {
+    type Output = Group<G>;
 }
 
 const NONE<E, L: Count<E>>: bool = L::COUNT == 0;

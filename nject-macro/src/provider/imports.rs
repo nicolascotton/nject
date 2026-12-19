@@ -77,11 +77,21 @@ pub(crate) fn gen_subscriptions(
     let module_tys = modules.iter().map(|m| &m.ty);
     let event =
         crate::subscribe::event_param(&quote! { #self_type #(#generic_params)* #(#module_tys)* });
-    let (lists, bounds): (Vec<_>, Vec<_>) = modules
+    let (lists, mut bounds): (Vec<_>, Vec<_>) = modules
         .iter()
         .map(|m| crate::subscribe::module_list(&m.ty, &event))
         .unzip();
-    let list = crate::subscribe::list(lists, own, events_key);
+    let list = crate::subscribe::raw_list(lists, own, events_key);
+    // Each module's subscribers once, at their first place (see `nject::__private::Dedup`): a
+    // bound, which rustc checks where an event is published, like those of the imports. In a
+    // `Both`: a list is never a projection alone (see `crate::subscribe::list`).
+    bounds.push(quote! { #list: ::nject::__private::Dedup, });
+    let list = quote! {
+        ::nject::__private::Both<
+            <#list as ::nject::__private::Dedup>::Output,
+            ::nject::__private::Nil,
+        >
+    };
     crate::subscribe::list_impl(
         quote!(Subscriptions),
         self_type,

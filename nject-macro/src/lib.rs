@@ -322,7 +322,8 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Register subscribers on a module or a provider with `#[subscribe(..)]`: a subscriber that none
 /// lists never runs. Publishing runs the subscribers of the provider's imports, in import order,
 /// then its own. A module gives the subscribers of the modules it imports only when it forwards
-/// them (`#[export] #[import]`).
+/// them (`#[export] #[import]`). They run once, at the first place the imports give them, even when
+/// several imports forward the module.
 /// ```rust
 /// use nject::{module, provider, subscriber};
 /// use std::cell::RefCell;

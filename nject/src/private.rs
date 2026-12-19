@@ -6,9 +6,10 @@ pub use crate::__nject_opaque as opaque;
 use crate::Provider;
 #[cfg(feature = "messaging")]
 pub use crate::event::{
-    Await, Both, Call, Combine, Count, Either, Events, Group, JoinRun, JoinRunNow, JoinSteps,
-    LeafRun, LeafRunNow, LeafSteps, Machine, Nil, Outcome, Run, RunNow, Skip, Steps, Stop, Storage,
-    Sub, Subscribers, Subscription, Subscriptions, distinct, event_id, publish, subscriber_id,
+    Await, Both, Call, Combine, Count, Dedup, Either, Events, Except, Group, JoinRun, JoinRunNow,
+    JoinSteps, KeepGroup, LeafRun, LeafRunNow, LeafSteps, Machine, Nil, Outcome, Run, RunNow, Skip,
+    Steps, Stop, Storage, Sub, Subscribers, Subscription, Subscriptions, WithoutGroup, distinct,
+    event_id, publish, subscriber_id,
 };
 pub use crate::init_context::{
     Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,

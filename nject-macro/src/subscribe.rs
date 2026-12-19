@@ -97,12 +97,16 @@ fn listed(attrs: &[Attribute], paths: &mut Vec<Path>) -> syn::Result<()> {
 /// `list_impl`), rustc couldn't prove the param `Sized` before normalizing the projection, which
 /// needs that param in turn. With `Nil`, which publishing leaves out, it is a `Both`.
 pub(crate) fn list(lists: Vec<TokenStream>, own: &[Path], key: &syn::Ident) -> TokenStream {
-    let group = (!own.is_empty()).then(|| quote! { ::nject::__private::Group<#key> });
-    let leaves = lists.into_iter().chain(group).collect::<Vec<_>>();
-    match (&leaves[..], own) {
+    match (&lists[..], own) {
         ([list], []) => quote! { ::nject::__private::Both<#list, ::nject::__private::Nil> },
-        _ => tree(&leaves),
+        _ => raw_list(lists, own, key),
     }
+}
+
+/// `list`, which can be another list alone: for a list that is part of another type.
+pub(crate) fn raw_list(lists: Vec<TokenStream>, own: &[Path], key: &syn::Ident) -> TokenStream {
+    let group = (!own.is_empty()).then(|| quote! { ::nject::__private::Group<#key> });
+    tree(&lists.into_iter().chain(group).collect::<Vec<_>>())
 }
 
 fn tree(leaves: &[TokenStream]) -> TokenStream {
