@@ -818,6 +818,99 @@ fn subscribers_should_get_the_events_that_borrow() {
     );
 }
 
+mod generic_events {
+    use super::*;
+    use nject::PublishNow;
+
+    pub struct User(pub &'static str);
+    pub struct Order(pub u32);
+
+    /// Each instance of a generic event is an event of its own.
+    pub struct Created<T>(pub T);
+
+    /// A lifetime, and a type param.
+    pub struct Moved<'a, T> {
+        pub from: &'a str,
+        pub item: T,
+    }
+
+    /// A const param.
+    pub struct Page<const N: usize>(pub [u8; N]);
+
+    #[subscriber]
+    fn user_created(event: &Created<User>, log: &Log) {
+        log.record(format!("user {}", event.0.0));
+    }
+
+    #[subscriber]
+    async fn order_created(event: &Created<Order>, log: &Log) {
+        log.record(format!("order {}", event.0.0));
+    }
+
+    #[subscriber]
+    fn user_moved(event: &Moved<'_, User>, log: &Log) {
+        log.record(format!("{} moved from {}", event.item.0, event.from));
+    }
+
+    #[subscriber]
+    fn page_of_two(event: &Page<2>, log: &Log) {
+        log.record(format!("page {:?}", event.0));
+    }
+
+    #[module]
+    #[subscribe(user_created, order_created, user_moved, page_of_two)]
+    pub struct Events;
+
+    #[provider]
+    pub struct Provider(#[import] pub Events, #[provide] pub Log);
+
+    /// Generic code publishing any `Created<T>`.
+    pub fn announce<'p, T>(provider: &'p Provider, item: T)
+    where
+        Provider: for<'e> PublishNow<'p, 'e, Created<T>, Output = ()>,
+    {
+        provider.publish_now(&Created(item));
+    }
+}
+
+#[test]
+fn each_instance_of_a_generic_event_should_run_its_own_subscribers() {
+    use generic_events::*;
+    let provider = Provider(Events, Log::default());
+    let from = String::from("aisle 3");
+
+    provider.publish(&Created(User("ada"))).now();
+    block_on(provider.publish(&Created(Order(7))));
+    provider.publish(&Created(3_u8)).now();
+    provider
+        .publish(&Moved {
+            from: &from,
+            item: User("ada"),
+        })
+        .now();
+    provider
+        .publish(&Moved {
+            from: &from,
+            item: Order(7),
+        })
+        .now();
+    provider.publish(&Page([1, 2])).now();
+    provider.publish(&Page([1, 2, 3])).now();
+    announce(&provider, User("bob"));
+    announce(&provider, 4_u8);
+
+    assert_eq!(
+        provider.1.entries(),
+        [
+            "user ada",
+            "order 7",
+            "ada moved from aisle 3",
+            "page [1, 2]",
+            "user bob"
+        ]
+    );
+}
+
 mod generic {
     use super::*;
     use nject::{Publish, PublishNow};
