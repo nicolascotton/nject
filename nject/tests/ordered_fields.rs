@@ -533,6 +533,35 @@ fn field_should_decorate_the_source_of_its_type_given_by_a_field_before_it() {
 }
 
 #[test]
+fn field_should_get_a_dyn_trait_with_an_auto_trait_given_by_a_field_before_it() {
+    // Given
+    trait Greeter {
+        fn greet(&self) -> &'static str;
+    }
+    struct Hello;
+    impl Greeter for Hello {
+        fn greet(&self) -> &'static str {
+            "hello"
+        }
+    }
+    struct Greeting(&'static str);
+    #[injectable]
+    #[provider]
+    struct App {
+        #[provide(dyn Greeter + Send)]
+        #[inject(Hello)]
+        hello: Hello,
+        #[provide]
+        #[inject(|greeter: &(dyn Greeter + Send)| Greeting(greeter.greet()))]
+        greeting: Greeting,
+    }
+    // When
+    let app: App = init!();
+    // Then
+    assert_eq!(app.provide::<&Greeting>().0, "hello");
+}
+
+#[test]
 fn fields_after_the_sources_should_get_the_long_references_of_the_provider_creating_the_struct() {
     // Given
     struct Config(u8);

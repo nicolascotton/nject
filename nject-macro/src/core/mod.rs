@@ -785,7 +785,22 @@ impl FieldFactoryExpr {
             Type::Reference(r) => *r.elem,
             ty => ty,
         };
+        let ty = match has_bounds(&ty) {
+            true => syn::parse_quote! { (#ty) },
+            false => ty,
+        };
         (quote! { #reference #ty }, quote! { #borrow #path })
+    }
+}
+
+/// Whether `ty` is a trait object with several bounds (ex: `dyn Trait + Send`), which needs
+/// parentheses after `&`: `&` binds tighter than `+`. Rust doesn't keep the invisible group of a
+/// `macro_rules!` fragment around it.
+fn has_bounds(ty: &Type) -> bool {
+    match ty {
+        Type::TraitObject(t) => t.bounds.len() > 1,
+        Type::Group(g) => has_bounds(&g.elem),
+        _ => false,
     }
 }
 

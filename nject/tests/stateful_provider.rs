@@ -123,6 +123,60 @@ fn provide_with_provide_attr_on_ref_field_with_specified_dyn_trait_should_give_c
 }
 
 #[test]
+fn provide_with_provide_attr_on_fields_with_dyn_trait_and_auto_trait_should_give_corresponding_refs()
+ {
+    // Given
+    #[provider]
+    struct Provider<'a>(
+        #[provide(dyn Greeter + Send)] GreeterOne,
+        #[provide(dyn Greeter + Send)] &'a GreeterTwo,
+    );
+    let provider = Provider(GreeterOne, &GreeterTwo);
+    // When
+    let greetings = provider
+        .iter::<&(dyn Greeter + Send)>()
+        .map(|g| g.greet())
+        .collect::<Vec<_>>();
+    // Then
+    assert_eq!(greetings, ["Greeting One", "Greeting Two"]);
+}
+
+#[test]
+fn provide_with_provide_attr_on_field_with_dyn_trait_and_lifetime_should_give_corresponding_ref() {
+    // Given
+    struct Borrowed<'a>(&'a str);
+    impl Greeter for Borrowed<'_> {
+        fn greet(&self) -> String {
+            self.0.into()
+        }
+    }
+    #[provider]
+    struct Provider<'a>(#[provide(dyn Greeter + 'a)] Borrowed<'a>);
+    let provider = Provider(Borrowed("Borrowed"));
+    // When
+    let value: &dyn Greeter = provider.provide();
+    // Then
+    assert_eq!(value.greet(), "Borrowed");
+}
+
+#[test]
+fn provide_with_provide_attr_on_field_with_dyn_trait_from_macro_fragment_should_give_corresponding_ref()
+ {
+    // Given
+    macro_rules! provider_of {
+        ($ty:ty) => {
+            #[provider]
+            struct Provider(#[provide($ty)] GreeterOne);
+        };
+    }
+    provider_of!(dyn Greeter + Send);
+    // When
+    let value: &(dyn Greeter + Send) = Provider(GreeterOne).provide();
+    // Then
+    assert_eq!(value.greet(), "Greeting One");
+}
+
+#[test]
 fn provide_with_value_factory_should_give_corresponding_factory() {
     // Given
     #[injectable]
