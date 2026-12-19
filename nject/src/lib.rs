@@ -9,9 +9,12 @@
     generic_const_items,
     gca_const_items,
     gca_min_const_items,
-    try_trait_v2
+    try_trait_v2,
+    // Lets `#[handler]` name the future of an `async fn` in the crate defining it, without that
+    // crate enabling `impl_trait_in_assoc_type` (see `__nject_opaque`).
+    allow_internal_unstable
 )]
-#![allow(incomplete_features)]
+#![allow(incomplete_features, internal_features)]
 
 #[cfg(feature = "std")]
 extern crate std;
@@ -27,6 +30,7 @@ pub mod __private;
 mod init_context;
 mod lazy;
 mod lookup;
+mod message;
 mod nested;
 mod partial;
 mod resolve;
@@ -39,8 +43,9 @@ mod view;
 pub use lazy::Lazy;
 #[cfg(feature = "std")]
 pub use lazy::LazyLock;
+pub use message::{Handler, Message};
 #[cfg(feature = "macro")]
-pub use nject_macro::{init, inject, injectable, module, provider};
+pub use nject_macro::{handler, init, inject, injectable, module, provider};
 
 /// Runs the examples of the guide as doc tests. Its links are written for GitHub, so it isn't
 /// part of the documentation.

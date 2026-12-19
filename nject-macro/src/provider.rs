@@ -154,7 +154,7 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
     }
 }
 
-/// The `provide` and `iter` methods of a provider or scope.
+/// The `provide`, `iter` and `send` methods of a provider or scope.
 fn gen_methods(
     ident: &Ident,
     generic_params: &[&GenericParam],
@@ -162,6 +162,11 @@ fn gen_methods(
     where_predicates: &proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
     let requested = fresh_ident(format_ident!("Njecty"), &quote! { #(#generic_params)* });
+    let message = fresh_ident(
+        format_ident!("NjectMessage"),
+        &quote! { #(#generic_params)* },
+    );
+    let handler = quote! { <#message as ::nject::Message>::Handler<'prov> };
     quote! {
         impl<#(#generic_params),*> ::nject::__private::Phase for #ident<#(#generic_keys),*> where #where_predicates {
             type Ready = ::nject::__private::Bool<true>;
@@ -203,6 +208,29 @@ fn gen_methods(
             where Self: ::nject::Iterable<'prov, #requested>
             {
                 ::nject::Iter::new(self)
+            }
+        }
+
+        impl<#(#generic_params),*> #ident<#(#generic_keys),*>
+        where #where_predicates
+        {
+            /// Sends a message to its handler, the function marked `#[handler]` that takes it
+            /// first: creates the function's other arguments, its dependencies, then calls it.
+            /// Returns what the function returns: a future, for an `async fn`.
+            ///
+            /// Generic code can require the provider to create the handler of a message `M` with
+            /// a bound: `Self: nject::Provider<'prov, <M as nject::Message>::Handler<'prov>>`.
+            #[inline]
+            pub fn send<'prov, #message>(
+                &'prov self,
+                message: #message,
+            ) -> <#handler as ::nject::Handler<#message>>::Output
+            where
+                #message: ::nject::Message,
+                Self: ::nject::Provider<'prov, #handler>,
+            {
+                let handler = <Self as ::nject::Provider<'prov, #handler>>::provide(self);
+                ::nject::Handler::handle(handler, message)
             }
         }
     }

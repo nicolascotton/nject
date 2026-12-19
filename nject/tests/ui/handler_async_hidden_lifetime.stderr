@@ -1,0 +1,10 @@
+error[E0726]: implicit elided lifetime not allowed here
+  --> tests/ui/handler_async_hidden_lifetime.rs:11:36
+   |
+11 | async fn greet(_: Greet, _greeter: Greeter) {}
+   |                                    ^^^^^^^ expected lifetime parameter
+   |
+help: indicate the anonymous lifetime
+   |
+11 | async fn greet(_: Greet, _greeter: Greeter<'_>) {}
+   |                                           ++++

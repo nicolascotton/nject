@@ -149,9 +149,34 @@ fn main() {
 so both scopes borrow it. `Lazy<T>` is single-threaded; use `LazyLock<T>` for a provider
 shared between threads.
 
+## Handle messages
+
+Mark a function `#[handler]` to make it handle the message it takes first.
+`send()` creates its other arguments, then calls it. A handler can be `async`:
+`send()` then returns its future.
+
+```rust
+use nject::{handler, provider};
+
+struct Greet(&'static str);
+
+#[handler]
+fn greet(message: Greet, greeting: &String) -> String {
+    format!("{greeting}, {}!", message.0)
+}
+
+#[provider]
+struct App(#[provide] String);
+
+fn main() {
+    let app = App("Hello".into());
+    assert_eq!(app.send(Greet("Ada")), "Hello, Ada!");
+}
+```
+
 ## Further reading
 
-- [Guide][guide] · Factories, trait objects, `All<T>`, `Previous<T>`, scopes, and lifetimes
+- [Guide][guide] · Factories, trait objects, `All<T>`, `Previous<T>`, scopes, lifetimes, and message handlers
 - [Axum][axum] and [Actix Web][actix] · Inject services into request handlers
 - [Leptos][leptos] · Share a provider across components
 - [Publish/subscribe][pubsub] · Dispatch a message to multiple subscribers

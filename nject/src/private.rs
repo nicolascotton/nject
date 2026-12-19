@@ -1,6 +1,7 @@
 //! The items that the generated code names, or that compile errors show.
 //! They are not part of the public API: they can change in any release.
 
+pub use crate::__nject_opaque as opaque;
 use crate::Provider;
 pub use crate::init_context::{
     Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,
@@ -42,6 +43,13 @@ pub use crate::view::{
 pub use nject_macro::{
     InjectableHelperAttr, ModuleHelperAttr, ProviderHelperAttr, ScopeHelperAttr,
 };
+
+/// A type written as a function of the provider borrow `F` (ex: `fn(&()) -> &Config`, see
+/// `OfBorrow`), at the borrow `'prov`. `#[handler]` writes the dependencies and the output of a
+/// handler with it: their elided lifetimes, including those hidden in paths (ex: `View` for a
+/// `View<'a>`), borrow the provider, as in factory inputs.
+#[doc(hidden)]
+pub type AtBorrow<'prov, F> = <F as OfBorrow<&'prov ()>>::Value;
 
 /// Creates the value of the `Key`-th export of a module (`At<N>` from 1), in the order they are
 /// written: on its struct, then on its fields.

@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 mod core;
 mod factory;
+mod handler;
 mod init;
 mod inject;
 mod injectable;
@@ -257,6 +258,67 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         "__nject_exports",
         &["export", "lazy"],
     )
+}
+
+/// Make a function the handler of the message it takes first: a provider's `send` method calls it
+/// with the message, and creates its other arguments, its dependencies, like the inputs of a
+/// factory. It returns what the function returns.
+/// ```rust
+/// use nject::{handler, injectable, provider};
+///
+/// struct Ledger(i64);
+///
+/// struct Deposit(i64);
+///
+/// #[handler]
+/// fn deposit(message: Deposit, ledger: &Ledger) -> i64 {
+///     ledger.0 + message.0
+/// }
+///
+/// struct Balance;
+///
+/// // Asynchronous handlers work the same way: `send` returns their future.
+/// #[handler]
+/// async fn balance(_: Balance, ledger: &Ledger) -> i64 {
+///     ledger.0
+/// }
+///
+/// #[provider]
+/// struct App(#[provide] Ledger);
+///
+/// let app = App(Ledger(100));
+/// assert_eq!(app.send(Deposit(20)), 120);
+/// let future = app.send(Balance);
+/// # let _ = future;
+/// ```
+///
+/// The function stays as written, and can be private: `send` is the only other way to call it.
+/// The message is the type of its first argument, which must not borrow (ex: `String`, not
+/// `&str`). A message has one handler: a second function taking the same type doesn't compile.
+/// A handler can't be generic over types, nor take `self`.
+///
+/// The attribute adds a struct named like the function, holding its dependencies: it is hidden,
+/// and errors about creating a dependency point to it.
+#[proc_macro_attribute]
+pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let attr_error = reject_args(attr, "handler", None);
+    let function = match syn::parse::<syn::ItemFn>(item.clone()) {
+        Ok(function) => function,
+        Err(_) => {
+            let item: proc_macro2::TokenStream = item.into();
+            let error = syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "`#[handler]` goes on a function, taking the message it handles first",
+            )
+            .to_compile_error();
+            return quote! { #item #attr_error #error }.into();
+        }
+    };
+    let generated = handler::handle_handler(&function).unwrap_or_else(|e| {
+        let error = e.to_compile_error();
+        quote! { #function #error }
+    });
+    quote! { #generated #attr_error }.into()
 }
 
 /// Create a provider (or any injectable value), with the modules it imports.
