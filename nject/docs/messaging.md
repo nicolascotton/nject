@@ -188,6 +188,10 @@ which the generic code sends.
 the same message type: a message has one handler. To run several functions for a
 message, publish it as an event, with a `#[subscriber]` for each.
 
+**“Struct is not supported in traits or impls.”** A `#[handler]` or `#[subscriber]`
+function is in an `impl` block: the attribute adds a struct beside the function,
+which an `impl` can't hold. Make it a free function, in a module.
+
 **“Only traits defined in the current crate can be implemented for types defined
 outside of the crate.”** A `#[handler]` takes a message of another crate (ex:
 `String`), for which it can't implement `Message`. Wrap the message in a type of
