@@ -117,12 +117,15 @@ fn tree(leaves: &[TokenStream]) -> TokenStream {
     }
 }
 
-/// The hidden struct `key`, giving the events of the subscribers `own` in one array, and their list
-/// (see `nject::__private::Events`). Subscribers aren't generic: neither is it, even for a generic
-/// module or provider.
+/// The struct `key`, giving the events of the subscribers `own` in one array, and their list (see
+/// `nject::__private::Events`). Subscribers aren't generic: neither is it, even for a generic
+/// module or provider. It is public, though hidden: the type of a publish names it, and Rust
+/// rejects a type naming a private one where it isn't visible (ex: publishing in another crate).
 ///
 /// Computing the array also checks, where they are listed, that the subscribers are functions
-/// marked `#[subscriber]`: else, publishing would report it.
+/// marked `#[subscriber]`: else, publishing would report it. A constant checks that no subscriber
+/// is listed twice by different paths (ex: `on_signup` and `crate::accounts::on_signup`), which
+/// `subscriptions` can't tell from their text.
 pub(crate) fn own_events(key: &syn::Ident, own: &[Path]) -> TokenStream {
     if own.is_empty() || !cfg!(feature = "messaging") {
         return TokenStream::new();
@@ -135,6 +138,12 @@ pub(crate) fn own_events(key: &syn::Ident, own: &[Path]) -> TokenStream {
         .map(|path| quote_spanned! {path.span()=> ::nject::__private::Sub<#path<'static>> })
         .collect::<Vec<_>>();
     let list = tree(&subs);
+    let distinct = (own.len() > 1).then(|| {
+        let ids = own.iter().map(|path| {
+            quote_spanned! {path.span()=> ::nject::__private::subscriber_id::<#path<'static>>() }
+        });
+        quote! { const _: () = ::nject::__private::distinct(&[#(#ids),*]); }
+    });
     quote! {
         #[doc(hidden)]
         #[allow(non_camel_case_types, dead_code)]
@@ -144,6 +153,8 @@ pub(crate) fn own_events(key: &syn::Ident, own: &[Path]) -> TokenStream {
             const EVENTS: &'static [::core::any::TypeId] = &[#(#events),*];
             type List = #list;
         }
+
+        #distinct
     }
 }
 

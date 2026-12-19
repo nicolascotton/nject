@@ -17,4 +17,9 @@ struct Accounts;
 #[subscribe(welcome, audit)]
 struct App(#[import] Accounts);
 
+// The same subscriber, by two different paths.
+#[module]
+#[subscribe(welcome, self::welcome)]
+struct Aliased;
+
 fn main() {}

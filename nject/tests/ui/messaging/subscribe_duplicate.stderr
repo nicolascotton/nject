@@ -9,3 +9,22 @@ error: this subscriber is already listed: it would run twice for each event
    |
 17 | #[subscribe(welcome, audit)]
    |                      ^^^^^
+
+error[E0080]: evaluation panicked: a subscriber is listed twice, by different paths: it would run twice for each event
+  --> tests/ui/messaging/subscribe_duplicate.rs:21:1
+   |
+21 | #[module]
+   | ^^^^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `nject::__private::distinct`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/event.rs
+   |
+   | /                 panic!(
+   | |                     "a subscriber is listed twice, by different paths: it would run twice for each event"
+   | |                 );
+   | |_________________- in this macro invocation

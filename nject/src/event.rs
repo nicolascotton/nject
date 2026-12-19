@@ -309,6 +309,32 @@ pub const fn event_id<S: Subscription>() -> TypeId {
     core::mem::type_info::of::<S::Event>()
 }
 
+/// The type of a listed subscriber, for `distinct`: any type, so that a path that isn't a subscriber
+/// is reported once, by `event_id`.
+#[doc(hidden)]
+pub const fn subscriber_id<S>() -> TypeId {
+    core::mem::type_info::of::<S>()
+}
+
+/// Fails to compile, evaluated in a constant, if a module or provider lists a subscriber twice,
+/// whichever paths name it: it would run twice for each event.
+#[doc(hidden)]
+pub const fn distinct(subscribers: &[TypeId]) {
+    let mut i = 0;
+    while i < subscribers.len() {
+        let mut j = i + 1;
+        while j < subscribers.len() {
+            if subscribers[i] == subscribers[j] {
+                panic!(
+                    "a subscriber is listed twice, by different paths: it would run twice for each event"
+                );
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
 /// The subscribers that a module or provider lists itself, which `K` gives (see `Events`).
 ///
 /// A provider's list names each group, rather than its subscribers: rustc solves the bounds of a

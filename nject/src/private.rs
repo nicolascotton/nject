@@ -8,7 +8,7 @@ use crate::Provider;
 pub use crate::event::{
     Await, Both, Call, Combine, Count, Either, Events, Group, JoinRun, JoinRunNow, JoinSteps,
     LeafRun, LeafRunNow, LeafSteps, Machine, Nil, Outcome, Run, RunNow, Skip, Steps, Stop, Storage,
-    Sub, Subscribers, Subscription, Subscriptions, event_id, publish,
+    Sub, Subscribers, Subscription, Subscriptions, distinct, event_id, publish, subscriber_id,
 };
 pub use crate::init_context::{
     Binding, EagerValues, FinishBinding, Listed, Pair, Standalone, Take, WithModules, can_assemble,
