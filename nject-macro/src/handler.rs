@@ -195,8 +195,20 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
                 .filter(|a| is_inject(a))
                 .map(|a| rename(a.to_token_stream()))
                 .collect(),
+            // An argument that `#[cfg]` removes has neither a field nor a place in the call.
+            cfgs: dependency
+                .attrs
+                .iter()
+                .filter(|a| configures(&a.meta))
+                .cloned()
+                .collect(),
         })
         .collect::<Vec<_>>();
+    // A lifetime of the function that only an `#[inject(..)]` names looks needless once the
+    // attribute is gone: eliding it, as clippy would suggest, breaks the attribute.
+    let injects_name_lifetimes = dependencies.iter().flat_map(|d| &d.attrs).any(|a| {
+        is_inject(a) && rename(a.to_token_stream()).to_string() != a.to_token_stream().to_string()
+    });
     // What the function returns, as the impls write it, and whether it uses `impl Trait`.
     let (returned, opaque) = match &signature.output {
         ReturnType::Default => (quote! { () }, false),
@@ -237,15 +249,20 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         quote! { ::nject::__private::AtBorrow<#borrow, fn(&()) -> #ty> }
     });
     let field_injects = fields.iter().map(|f| &f.injects);
+    let field_cfgs = fields.iter().map(|f| &f.cfgs).collect::<Vec<_>>();
     // A subscriber without dependencies still borrows the provider (see `borrow`).
-    let phantom = (kind == Kind::Subscriber && fields.is_empty()).then(|| {
+    // So does one whose fields `#[cfg]` can remove: the borrow would be unused.
+    let cfg_fields = fields.iter().any(|f| !f.cfgs.is_empty());
+    let phantom = ((kind == Kind::Subscriber && fields.is_empty()) || cfg_fields).then(|| {
         let phantom = fresh_ident(format_ident!("nject_borrow"), &tokens);
         quote! {
             #[inject(::core::marker::PhantomData)]
             #phantom: ::core::marker::PhantomData<&#borrow ()>,
         }
     });
-    let struct_body = quote! { { #(#(#field_injects)* #field_names: #field_types,)* #phantom } };
+    let struct_body = quote! {
+        { #(#(#field_cfgs)* #(#field_injects)* #field_names: #field_types,)* #phantom }
+    };
     let handler_lifetime = Lifetime::new("'prov", Span::call_site());
     let handler_ty = match &borrow {
         Some(_) => quote! { #name<#handler_lifetime> },
@@ -268,8 +285,8 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         pub struct #name #struct_params #struct_body
     };
     let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
-    let handler_call = given(quote! { #name(message, #(self.#field_names),*) });
-    let subscriber_call = given(quote! { #name(event, #(self.#field_names),*) });
+    let handler_call = given(quote! { #name(message, #(#(#field_cfgs)* self.#field_names),*) });
+    let subscriber_call = given(quote! { #name(event, #(#(#field_cfgs)* self.#field_names),*) });
     let impls = match kind {
         Kind::Handler => {
             // A second handler of the same message is a conflicting `Message` impl: reported on
@@ -325,7 +342,12 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             }
         }
     };
-    let function = without_injects(function);
+    let mut function = without_injects(function);
+    if injects_name_lifetimes {
+        function
+            .attrs
+            .push(syn::parse_quote!(#[allow(clippy::needless_lifetimes)]));
+    }
     Ok(quote! {
         #function
 
@@ -341,6 +363,8 @@ struct Field {
     ty: TokenStream,
     /// Its `#[inject(..)]` attributes, if the provider creates it with them.
     injects: Vec<TokenStream>,
+    /// The `#[cfg]` of its argument, which the field and the call take too.
+    cfgs: Vec<Attribute>,
 }
 
 fn is_inject(attr: &Attribute) -> bool {
@@ -373,6 +397,20 @@ fn field_name(argument: &PatType, index: usize, tokens: &TokenStream) -> Ident {
 /// attributes, such as `#[expect]` or `#[cfg_attr(.., instrument)]`, are the function's own.
 fn shared_attrs(attrs: &[Attribute]) -> Vec<Attribute> {
     attrs.iter().filter(|a| shared(&a.meta)).cloned().collect()
+}
+
+/// Whether an attribute configures what it is on: `#[cfg]`, or a `#[cfg_attr]` applying only `#[cfg]`.
+fn configures(meta: &Meta) -> bool {
+    if meta.path().is_ident("cfg") {
+        return true;
+    }
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.path.is_ident("cfg_attr")
+        && list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|metas| metas.len() > 1 && metas.iter().skip(1).all(configures))
 }
 
 fn shared(meta: &Meta) -> bool {

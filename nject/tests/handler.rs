@@ -223,17 +223,40 @@ fn a_handler_should_get_the_dependencies_that_its_inject_attributes_give() {
 #[test]
 fn an_inject_attribute_should_name_the_lifetimes_of_the_handler() {
     struct Spell;
-    // With two references, the output's lifetime can't be elided: it is named.
+    // Clippy would find `'a` needless once the attribute is gone, which breaks without it.
     #[handler]
     fn spell<'a>(
         _: Spell,
         #[inject(|config: &'a Config| config.greeting.as_bytes())] letters: &'a [u8],
-        config: &Config,
     ) -> &'a [u8] {
-        &letters[..config.greeting.len()]
+        letters
     }
 
     assert_eq!(app().send(Spell), b"Hello");
+}
+
+#[test]
+fn a_handler_should_leave_out_the_arguments_that_cfg_removes() {
+    struct Pick;
+    #[handler]
+    fn pick(
+        _: Pick,
+        #[cfg(not(test))] missing: &std::time::Duration,
+        config: &Config,
+        #[cfg_attr(test, cfg(not(test)))] removed: &std::time::Duration,
+        #[cfg(test)] kept: Greeter<'_>,
+    ) -> String {
+        format!("{} {}", config.greeting, kept.greet("Ada"))
+    }
+    // Every dependency removed: the struct borrows the provider all the same.
+    struct Nothing;
+    #[handler]
+    fn nothing(_: Nothing, #[cfg(not(test))] missing: &std::time::Duration) -> u8 {
+        0
+    }
+
+    assert_eq!(app().send(Pick), "Hello Hello, Ada!");
+    assert_eq!(app().send(Nothing), 0);
 }
 
 #[test]

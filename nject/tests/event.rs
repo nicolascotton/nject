@@ -310,8 +310,12 @@ fn a_subscriber_should_get_the_dependencies_that_its_inject_attributes_give() {
     ) {
         log.record(format!("{before} before"));
     }
+    #[subscriber]
+    fn configured(_: &Renamed, #[cfg(not(test))] missing: &std::time::Duration, log: &Log) {
+        log.record("configured");
+    }
     #[module]
-    #[subscribe(tagged, counted)]
+    #[subscribe(tagged, counted, configured)]
     struct Tagging;
     #[provider]
     struct Provider(#[import] Tagging, #[provide] Log);
@@ -319,7 +323,10 @@ fn a_subscriber_should_get_the_dependencies_that_its_inject_attributes_give() {
     let provider = Provider(Tagging, Log::default());
     block_on(provider.publish(&Renamed("rye")));
 
-    assert_eq!(provider.1.entries(), ["renamed to rye", "1 before"]);
+    assert_eq!(
+        provider.1.entries(),
+        ["renamed to rye", "1 before", "configured"]
+    );
 }
 
 #[test]
