@@ -57,9 +57,10 @@ A handler can be an `async fn`: `send` then returns its future, which is `Send`
 when the dependencies allow it. The function stays as written, and can be private.
 Sending a message whose handler misses a dependency doesn't compile.
 
-A message has one handler, and must not borrow (ex: `String`, not `&str`). A
-handler can't be generic over types. For a generic message, implement `Message`
-and `Handler` by hand, with an injectable handler.
+A message has one handler, and must not borrow (ex: `String`, not `&str`). It is
+a type of the crate defining its handler, since `#[handler]` implements `Message`
+for it. A handler can't be generic over types. For a generic message, implement
+`Message` and `Handler` by hand, with an injectable handler.
 
 ### Wrap every message
 
@@ -114,7 +115,8 @@ or on the provider, with `#[subscribe(..)]`.
 
 `publish(&event)` runs the subscribers of the imported modules, in import order,
 then the provider's own. Only the subscribers of that event run: they are found
-at compile time, without a registry, and nothing is boxed.
+at compile time, without a registry, and nothing is boxed. A subscriber that no
+`#[subscribe]` lists never runs, and nothing warns about it.
 
 ```rust
 use nject::{module, provider, subscriber};
@@ -185,6 +187,11 @@ which the generic code sends.
 **“Conflicting implementations of trait `Message`.”** Two `#[handler]` functions take
 the same message type: a message has one handler. To run several functions for a
 message, publish it as an event, with a `#[subscriber]` for each.
+
+**“Only traits defined in the current crate can be implemented for types defined
+outside of the crate.”** A `#[handler]` takes a message of another crate (ex:
+`String`), for which it can't implement `Message`. Wrap the message in a type of
+your crate: `struct Rename(String)`.
 
 **“The subscribers of an event fail with different errors.”** Publishing gives the
 first error of the subscribers of an event, so those that can fail return the same

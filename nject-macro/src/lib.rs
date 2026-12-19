@@ -299,7 +299,8 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// The function stays as written, and can be private: `send` is the only other way to call it.
 /// The message is the type of its first argument, which must not borrow (ex: `String`, not
-/// `&str`). A message has one handler: a second function taking the same type doesn't compile.
+/// `&str`), and is a type of the crate defining the handler. A message has one handler: a second
+/// function taking the same type doesn't compile.
 /// A handler can't be generic over types, nor take `self`.
 ///
 /// The attribute adds a struct named like the function, holding its dependencies: it is hidden,
@@ -315,9 +316,10 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// arguments, its dependencies, like the inputs of a factory. Available with the `messaging`
 /// feature of `nject`.
 ///
-/// Register subscribers on a module or a provider with `#[subscribe(..)]`. Publishing runs the
-/// subscribers of the provider's imports, in import order, then its own. A module gives the
-/// subscribers of the modules it imports only when it forwards them (`#[export] #[import]`).
+/// Register subscribers on a module or a provider with `#[subscribe(..)]`: a subscriber that none
+/// lists never runs. Publishing runs the subscribers of the provider's imports, in import order,
+/// then its own. A module gives the subscribers of the modules it imports only when it forwards
+/// them (`#[export] #[import]`).
 /// ```rust
 /// use nject::{module, provider, subscriber};
 /// use std::cell::RefCell;
