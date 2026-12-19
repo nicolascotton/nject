@@ -271,6 +271,32 @@ fn a_module_should_give_the_subscribers_of_its_imports_only_when_it_forwards_the
 }
 
 #[test]
+fn a_module_forwarded_by_two_imports_should_run_its_subscribers_twice() {
+    #[module]
+    #[subscribe(audit_renamed)]
+    struct Shared;
+    #[module]
+    struct Left(
+        #[import]
+        #[export]
+        Shared,
+    );
+    #[module]
+    struct Right(
+        #[import]
+        #[export]
+        Shared,
+    );
+    #[provider]
+    struct Provider(#[import] Left, #[import] Right, #[provide] Log);
+
+    let provider = Provider(Left(Shared), Right(Shared), Log::default());
+    provider.publish(&Renamed("rice")).now();
+
+    assert_eq!(provider.2.entries(), ["renamed rice", "renamed rice"]);
+}
+
+#[test]
 fn a_subscriber_without_dependencies_should_be_called_with_the_event() {
     struct Ping;
     #[subscriber]

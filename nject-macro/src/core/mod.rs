@@ -75,6 +75,15 @@ impl DeriveInput {
         self.input.attrs = rest;
     }
 
+    /// Removes the attributes named `name` from the struct, and gives them.
+    pub fn take_attrs(&mut self, name: &str) -> Vec<Attribute> {
+        let (taken, rest) = std::mem::take(&mut self.input.attrs)
+            .into_iter()
+            .partition(|a| a.path().is_ident(name));
+        self.input.attrs = rest;
+        taken
+    }
+
     pub fn unpack_attrs(&mut self, bundle: &str) -> syn::Result<()> {
         let mut attrs = Vec::new();
         for attr in std::mem::take(&mut self.input.attrs) {

@@ -162,7 +162,9 @@ Publishing gives `()`, or the first error: after a subscriber returning
 can fail return the same error type.
 
 A module gives the subscribers of the modules it imports only when it forwards
-them with `#[export] #[import]`, as it does their exports. A scope runs the
+them with `#[export] #[import]`, as it does their exports. Listing a subscriber
+twice doesn't compile, but a module that two imports forward gives its
+subscribers twice: they run twice for each event. A scope runs the
 subscribers of its provider's imports, then of its own imports, then the
 provider's own. Since the future creates the dependencies from the provider, it
 can be sent between threads only if the provider can be shared between them: a

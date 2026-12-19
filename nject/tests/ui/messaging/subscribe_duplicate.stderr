@@ -1,0 +1,11 @@
+error: this subscriber is already listed: it would run twice for each event
+  --> tests/ui/messaging/subscribe_duplicate.rs:12:29
+   |
+12 | #[subscribe(welcome, audit, welcome)]
+   |                             ^^^^^^^
+
+error: this subscriber is already listed: it would run twice for each event
+  --> tests/ui/messaging/subscribe_duplicate.rs:17:22
+   |
+17 | #[subscribe(welcome, audit)]
+   |                      ^^^^^

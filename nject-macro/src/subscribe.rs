@@ -5,11 +5,12 @@
 //! `own_events`), so that the lists of providers stay small types: publishing reads a group's
 //! subscribers only if one of them subscribes to the event.
 //!
-//! Only with the `messaging` feature: without it, the attribute isn't bundled for the derives, so
-//! Rust reports it as unknown, and the lists aren't generated.
+//! Only with the `messaging` feature: without it, the attribute is an error saying so (see
+//! `without_messaging`), and the lists aren't generated.
 
+use crate::core::DeriveInput;
 use proc_macro2::TokenStream;
-use quote::{quote, quote_spanned};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Path, Token};
@@ -27,14 +28,50 @@ pub(crate) fn bundled(names: &'static [&'static str]) -> &'static [&'static str]
     }
 }
 
+/// Without the `messaging` feature, removes the `#[subscribe]` attributes of `input`, and gives an
+/// error for each, saying that they need the feature: else, Rust would only report an unknown
+/// attribute.
+pub(crate) fn without_messaging(input: &mut DeriveInput) -> TokenStream {
+    if cfg!(feature = "messaging") {
+        return TokenStream::new();
+    }
+    input
+        .take_attrs("subscribe")
+        .iter()
+        .map(|attr| {
+            syn::Error::new_spanned(
+                attr,
+                "`#[subscribe]` needs the `messaging` feature of nject: add `features = [\"messaging\"]` to its dependency",
+            )
+            .to_compile_error()
+        })
+        .collect()
+}
+
 /// The bundles of a struct that is both a module and a provider (see `DeriveInput::pack_attrs`): the
 /// attribute macro running first takes `#[subscribe]` into its own.
 const BUNDLES: [&str; 2] = ["__nject_exports", "__nject_sources"];
 
 /// The subscribers that `#[subscribe(..)]` lists, in the order written, wherever the attribute is:
-/// on the struct, or in the bundle of either role.
+/// on the struct, or in the bundle of either role. A subscriber listed twice is an error: it would
+/// run twice for each event.
 pub(crate) fn subscriptions(attrs: &[Attribute]) -> syn::Result<Vec<Path>> {
     let mut paths = Vec::new();
+    listed(attrs, &mut paths)?;
+    let mut seen = std::collections::HashSet::new();
+    for path in &paths {
+        let name = path.to_token_stream().to_string();
+        if !seen.insert(name) {
+            return Err(syn::Error::new_spanned(
+                path,
+                "this subscriber is already listed: it would run twice for each event",
+            ));
+        }
+    }
+    Ok(paths)
+}
+
+fn listed(attrs: &[Attribute], paths: &mut Vec<Path>) -> syn::Result<()> {
     for attr in attrs {
         if attr.path().is_ident("subscribe") {
             let list = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
@@ -46,11 +83,10 @@ pub(crate) fn subscriptions(attrs: &[Attribute]) -> syn::Result<Vec<Path>> {
             }
             paths.extend(list);
         } else if BUNDLES.iter().any(|b| attr.path().is_ident(b)) {
-            let bundled = attr.parse_args_with(Attribute::parse_outer)?;
-            paths.extend(subscriptions(&bundled)?);
+            listed(&attr.parse_args_with(Attribute::parse_outer)?, paths)?;
         }
     }
-    Ok(paths)
+    Ok(())
 }
 
 /// The list of `lists` (types of lists), then of the struct's own subscribers, if it lists any:

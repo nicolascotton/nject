@@ -70,8 +70,9 @@ fn prepare_derive(
     let attr_error = reject_args(attr, name, None);
     match syn::parse::<DeriveInput>(item) {
         Ok(mut input) => {
+            let feature_error = subscribe::without_messaging(&mut input);
             input.pack_attrs(&format_ident!("{bundle}"), names, derive);
-            quote! { #input #attr_error }.into()
+            quote! { #input #attr_error #feature_error }.into()
         }
         Err(e) => {
             let error = e.to_compile_error();

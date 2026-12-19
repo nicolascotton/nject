@@ -6,4 +6,6 @@ fn ui() {
     t.compile_fail("tests/ui/*.rs");
     #[cfg(feature = "messaging")]
     t.compile_fail("tests/ui/messaging/*.rs");
+    #[cfg(not(feature = "messaging"))]
+    t.compile_fail("tests/ui/without_messaging/*.rs");
 }
