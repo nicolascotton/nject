@@ -479,12 +479,36 @@ mod waiting {
         log.record("next");
     }
 
+    pub struct Boom;
+
+    /// A dependency held by value, recording when it is dropped.
+    #[injectable]
+    pub struct Tracked<'a>(&'a Log);
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.0.record("dropped");
+        }
+    }
+
+    #[subscriber]
+    fn before_boom(_: &Boom, log: &Log) {
+        log.record("before");
+    }
+
+    #[subscriber]
+    async fn boom(_: &Boom, tracked: Tracked<'_>) {
+        wait().await;
+        let _tracked = tracked;
+        panic!("boom");
+    }
+
     #[module]
-    #[subscribe(before, slow, hold)]
+    #[subscribe(before, slow, hold, before_boom)]
     pub struct First;
 
     #[module]
-    #[subscribe(between, failing, after, next)]
+    #[subscribe(between, failing, after, next, boom)]
     pub struct Second;
 
     #[provider]
@@ -565,6 +589,22 @@ fn dropping_a_publish_should_drop_the_future_of_the_subscriber_waiting() {
     }
 
     assert_eq!(provider.2.entries(), ["dropped"]);
+}
+
+#[test]
+fn dropping_a_publish_whose_subscriber_panicked_should_drop_its_future_once() {
+    let provider = waiting::provider();
+    let mut context = Context::from_waker(Waker::noop());
+    {
+        let mut publishing = pin!(provider.publish(&waiting::Boom));
+        assert!(publishing.as_mut().poll(&mut context).is_pending());
+        let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            publishing.as_mut().poll(&mut context)
+        }));
+        assert!(polled.is_err());
+    }
+
+    assert_eq!(provider.2.entries(), ["before", "dropped"]);
 }
 
 #[test]

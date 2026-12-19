@@ -8,7 +8,8 @@
 //!
 //! Publishing walks the list at compile time. The subscribers of other events are left out of it
 //! (`Count`), and each subscriber's handler is created when its turn comes: the future holds the
-//! provider, the event, and the state of the subscriber running (`Slot`, `Then`).
+//! provider, the event, the step of the subscriber running, and its future, if it is async, in the
+//! storage of the list (`Machine`, `Storage`), as an `async` block would.
 //!
 //! The state and the output of a list are computed without the provider (`Steps`), then advanced
 //! with it (`Run`, `RunNow`). A future whose type needed the provider's bounds couldn't be proven
@@ -19,7 +20,9 @@ use crate::{Handler, Provider};
 use core::any::TypeId;
 use core::future::Future;
 use core::marker::{PhantomData, gca};
+use core::mem::{ManuallyDrop, MaybeUninit};
 use core::pin::Pin;
+use core::ptr;
 use core::task::{Context, Poll};
 
 /// The future publishing an event to its subscribers: created by the `publish` method of
@@ -34,10 +37,16 @@ use core::task::{Context, Poll};
 ///
 /// `L` is the list of subscribers, and `S` the state of the one running.
 #[must_use = "subscribers run only when the publish is awaited, or run with `now()`"]
+// The state first, after a marker taking no space: the future running is then where the publish
+// is, which spares the compiler a register holding its address.
+#[repr(C)]
 pub struct Publishing<'prov, 'e, P, E, L, S> {
+    /// The provider and the event, which every subscriber shares, first: Rust reports them first
+    /// when the publish can't be sent between threads. It takes no space.
+    shared: PhantomData<(&'prov P, &'e E)>,
+    state: S,
     provider: &'prov P,
     event: &'e E,
-    state: S,
     list: PhantomData<fn() -> L>,
 }
 
@@ -53,18 +62,34 @@ impl<'prov, 'e, P, E, L, S> Publishing<'prov, 'e, P, E, L, S> {
     }
 }
 
-impl<'prov, 'e, P, E, L, S> Future for Publishing<'prov, 'e, P, E, L, S>
+impl<'prov, 'e, P, E, L> Future
+    for Publishing<'prov, 'e, P, E, L, Machine<<L as Steps<'prov, 'e, E>>::State>>
 where
-    L: Run<'prov, 'e, P, E, State = S>,
+    L: Run<'prov, 'e, P, E>,
 {
     type Output = L::Output;
 
     #[inline]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        // SAFETY: the state is pinned with the future: it is never moved out of it.
+        // SAFETY: the storage is pinned with the future: it is never moved out of it.
         let this = unsafe { self.get_unchecked_mut() };
-        let state = unsafe { Pin::new_unchecked(&mut this.state) };
-        L::poll(state, this.provider, this.event, cx)
+        let machine = &mut this.state;
+        let mut step = Polling {
+            at: machine.step,
+            step: &mut machine.step,
+        };
+        // SAFETY: the step is that of the storage, which holds the future of the subscriber at
+        // that step if it is running (see `Run::poll`): it started at 0, without a future, and
+        // each poll writes the new step back (see `Polling`).
+        unsafe {
+            L::poll(
+                machine.storage.as_mut_ptr(),
+                &mut step.at,
+                this.provider,
+                this.event,
+                cx,
+            )
+        }
     }
 }
 
@@ -118,7 +143,8 @@ where
     E: 'e,
 {
     type Output = <P::List as Steps<'prov, 'e, E>>::Output;
-    type Future = Publishing<'prov, 'e, P, E, P::List, <P::List as Steps<'prov, 'e, E>>::State>;
+    type Future =
+        Publishing<'prov, 'e, P, E, P::List, Machine<<P::List as Steps<'prov, 'e, E>>::State>>;
 
     #[inline]
     fn publish(&'prov self, event: &'e E) -> Self::Future {
@@ -186,11 +212,12 @@ where
 pub fn publish<'prov, 'e, P, E, L: Steps<'prov, 'e, E>>(
     provider: &'prov P,
     event: &'e E,
-) -> Publishing<'prov, 'e, P, E, L, L::State> {
+) -> Publishing<'prov, 'e, P, E, L, Machine<L::State>> {
     Publishing {
+        shared: PhantomData,
+        state: Machine::new(),
         provider,
         event,
-        state: L::start(),
         list: PhantomData,
     }
 }
@@ -310,21 +337,19 @@ impl<E, K: Events> Count<E> for Group<K> {
 impl<'prov, 'e, E, K: Events<List: Steps<'prov, 'e, E>>> Steps<'prov, 'e, E> for Group<K> {
     type State = <K::List as Steps<'prov, 'e, E>>::State;
     type Output = <K::List as Steps<'prov, 'e, E>>::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        K::List::start()
-    }
 }
 
 impl<'prov, 'e, P, E, K: Events<List: Run<'prov, 'e, P, E>>> Run<'prov, 'e, P, E> for Group<K> {
     #[inline(always)]
-    fn poll(
-        state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        K::List::poll(state, provider, event, cx)
+        // SAFETY: the same list (see `Run::poll`).
+        unsafe { K::List::poll(storage, step, provider, event, cx) }
     }
 }
 
@@ -419,20 +444,31 @@ impl<E> Stop<Result<(), E>> for Result<(), E> {
     }
 }
 
-/// The state of publishing `E` to the subscribers of a list, and what it gives: computed without
-/// the provider (see the module docs). Starting creates nothing.
+/// The storage and the output of publishing `E` to the subscribers of a list: computed without the
+/// provider (see the module docs).
 #[doc(hidden)]
 pub trait Steps<'prov, 'e, E> {
-    type State;
+    /// Where the future of the async subscriber running is (see `Storage`).
+    type State: Storage;
     type Output: Outcome;
-    fn start() -> Self::State;
 }
 
-/// Advances the state, creating each subscriber's handler with `P` when its turn comes.
+/// Runs the subscribers of a list from a step (see `Storage`), creating each subscriber's handler
+/// with `P` when its turn comes.
 #[doc(hidden)]
 pub trait Run<'prov, 'e, P, E>: Steps<'prov, 'e, E> {
-    fn poll(
-        state: Pin<&mut Self::State>,
+    /// Runs the subscribers from `*step`, until one waits (`Pending`, `*step` being its step), or
+    /// until all ran (`Ready`, `*step` being `Storage::STEPS`).
+    ///
+    /// # Safety
+    ///
+    /// `*step` is at most `Storage::STEPS`, and `storage` points to the storage of the list, valid
+    /// and pinned: it holds the future of the subscriber whose step is `*step` if that subscriber
+    /// is async and running, and no other. On return, it holds the future of the subscriber at the
+    /// new step in the same way.
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -445,16 +481,149 @@ pub trait RunNow<'prov, 'e, P, E>: Steps<'prov, 'e, E> {
     fn run(provider: &'prov P, event: &'e E) -> Self::Output;
 }
 
-impl<'prov, 'e, E> Steps<'prov, 'e, E> for Nil {
-    type State = ();
-    type Output = ();
+/// Where the futures of the async subscribers of a list run, one at a time, like the futures that
+/// an `async` block awaits in turn.
+///
+/// A publish is at a step of its list: a sync subscriber has one, before it runs, and an async one
+/// two, before it runs, and while its future runs, held in the storage. The steps of two lists
+/// follow each other, and their futures share a place (`Either`). `STEPS` is the end of the list.
+#[doc(hidden)]
+pub trait Storage {
+    /// The number of steps of the list.
+    const STEPS: usize;
+
+    /// Drops the future of the subscriber whose step is `step`, if it is running.
+    ///
+    /// # Safety
+    ///
+    /// `step` is less than `STEPS`, and `this` points to a storage holding the future of the
+    /// subscriber at `step` if it is running (see `Run::poll`). The future isn't used after.
+    unsafe fn drop_at(this: *mut Self, step: usize);
+}
+
+/// The storage of a list without subscribers of the event: it has no step.
+#[doc(hidden)]
+pub struct Skip;
+
+impl Storage for Skip {
+    const STEPS: usize = 0;
     #[inline(always)]
-    fn start() {}
+    unsafe fn drop_at(_: *mut Self, _: usize) {}
+}
+
+/// The storage of a sync subscriber: it has one step, before it runs, and holds nothing.
+#[doc(hidden)]
+pub struct Call;
+
+impl Storage for Call {
+    const STEPS: usize = 1;
+    #[inline(always)]
+    unsafe fn drop_at(_: *mut Self, _: usize) {}
+}
+
+/// The storage of an async subscriber, whose future is `F`: it has two steps, before it runs, and
+/// while its future runs, held here.
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct Await<F>(MaybeUninit<F>);
+
+impl<F> Storage for Await<F> {
+    const STEPS: usize = 2;
+    #[inline(always)]
+    unsafe fn drop_at(this: *mut Self, step: usize) {
+        if step == 1 {
+            // SAFETY: while the subscriber runs, the storage holds its future (see `Storage`).
+            unsafe { ptr::drop_in_place(this.cast::<F>()) }
+        }
+    }
+}
+
+/// The storage of two lists in sequence: the future of either, in the same place, since the second
+/// starts once the first is done.
+#[doc(hidden)]
+#[repr(C)]
+pub union Either<A, B> {
+    first: ManuallyDrop<A>,
+    second: ManuallyDrop<B>,
+}
+
+impl<A: Storage, B: Storage> Storage for Either<A, B> {
+    const STEPS: usize = A::STEPS + B::STEPS;
+    #[inline(always)]
+    unsafe fn drop_at(this: *mut Self, step: usize) {
+        // SAFETY: the fields of a `repr(C)` union are at its start, and the future is that of the
+        // list whose steps include `step`.
+        unsafe {
+            if step < A::STEPS {
+                A::drop_at(this.cast(), step);
+            } else {
+                B::drop_at(this.cast(), step - A::STEPS);
+            }
+        }
+    }
+}
+
+/// The state of a publish: its step, and the storage of its list, which holds the future of the
+/// subscriber running, if any (see `Storage`). Dropping it drops that future: the publish holds it
+/// pinned, so its memory can't be freed before.
+#[doc(hidden)]
+#[repr(C)]
+pub struct Machine<S: Storage> {
+    storage: MaybeUninit<S>,
+    step: usize,
+}
+
+impl<S: Storage> Machine<S> {
+    #[inline(always)]
+    fn new() -> Self {
+        Self {
+            step: 0,
+            storage: MaybeUninit::uninit(),
+        }
+    }
+}
+
+impl<S: Storage> Drop for Machine<S> {
+    #[inline]
+    fn drop(&mut self) {
+        if self.step < S::STEPS {
+            // SAFETY: the storage holds the future of the subscriber at the step, if it is running
+            // (see `Run::poll`), and nothing uses it after.
+            unsafe { S::drop_at(self.storage.as_mut_ptr(), self.step) }
+        }
+    }
+}
+
+/// The step of a publish while it is polled, as a local: the compiler keeps it in a register,
+/// rather than reading it back after each subscriber's future, which might have written it as far
+/// as the compiler can tell. Written back to the publish when the poll returns, or when a
+/// subscriber panics, so that dropping the publish drops the future running.
+struct Polling<'a> {
+    at: usize,
+    step: &'a mut usize,
+}
+
+impl Drop for Polling<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        *self.step = self.at;
+    }
+}
+
+impl<'prov, 'e, E> Steps<'prov, 'e, E> for Nil {
+    type State = Skip;
+    type Output = ();
 }
 
 impl<'prov, 'e, P, E> Run<'prov, 'e, P, E> for Nil {
     #[inline(always)]
-    fn poll(_: Pin<&mut ()>, _: &'prov P, _: &'e E, _: &mut Context<'_>) -> Poll<()> {
+    unsafe fn poll(
+        _: *mut Skip,
+        _: &mut usize,
+        _: &'prov P,
+        _: &'e E,
+        _: &mut Context<'_>,
+    ) -> Poll<()> {
         Poll::Ready(())
     }
 }
@@ -470,10 +639,6 @@ where
 {
     type State = <Leaf<E, S> as LeafSteps<'prov, 'e, E, S>>::State;
     type Output = <Leaf<E, S> as LeafSteps<'prov, 'e, E, S>>::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        <Leaf<E, S> as LeafSteps<'prov, 'e, E, S>>::start()
-    }
 }
 
 impl<'prov, 'e, P, E, S: Subscription> Run<'prov, 'e, P, E> for Sub<S>
@@ -481,13 +646,17 @@ where
     Leaf<E, S>: LeafRun<'prov, 'e, P, E, S>,
 {
     #[inline(always)]
-    fn poll(
-        state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        <Leaf<E, S> as LeafRun<'prov, 'e, P, E, S>>::poll(state, provider, event, cx)
+        // SAFETY: the same list (see `Run::poll`).
+        unsafe {
+            <Leaf<E, S> as LeafRun<'prov, 'e, P, E, S>>::poll(storage, step, provider, event, cx)
+        }
     }
 }
 
@@ -504,16 +673,21 @@ where
 /// [`Steps`], for the subscription `S` (see `Leaf`).
 #[doc(hidden)]
 pub trait LeafSteps<'prov, 'e, E, S> {
-    type State;
+    type State: Storage;
     type Output: Outcome;
-    fn start() -> Self::State;
 }
 
 /// [`Run`], for the subscription `S`.
 #[doc(hidden)]
 pub trait LeafRun<'prov, 'e, P, E, S>: LeafSteps<'prov, 'e, E, S> {
-    fn poll(
-        state: Pin<&mut Self::State>,
+    /// See `Run::poll`.
+    ///
+    /// # Safety
+    ///
+    /// See `Run::poll`.
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -531,18 +705,22 @@ pub trait LeafRunNow<'prov, 'e, P, E, S>: LeafSteps<'prov, 'e, E, S> {
     fn run(provider: &'prov P, event: &'e E) -> Self::Output;
 }
 
-// A subscriber of another event: nothing to run.
+// A subscriber of another event: no step.
 
 impl<'prov, 'e, E, S, Async> LeafSteps<'prov, 'e, E, S> for (Bool<false>, Async) {
-    type State = ();
+    type State = Skip;
     type Output = ();
-    #[inline(always)]
-    fn start() {}
 }
 
 impl<'prov, 'e, P, E, S, Async> LeafRun<'prov, 'e, P, E, S> for (Bool<false>, Async) {
     #[inline(always)]
-    fn poll(_: Pin<&mut ()>, _: &'prov P, _: &'e E, _: &mut Context<'_>) -> Poll<()> {
+    unsafe fn poll(
+        _: *mut Skip,
+        _: &mut usize,
+        _: &'prov P,
+        _: &'e E,
+        _: &mut Context<'_>,
+    ) -> Poll<()> {
         Poll::Ready(())
     }
 }
@@ -552,7 +730,7 @@ impl<'prov, 'e, P, E, S, Async> LeafRunNow<'prov, 'e, P, E, S> for (Bool<false>,
     fn run(_: &'prov P, _: &'e E) {}
 }
 
-// A sync subscriber: runs when its turn comes.
+// A sync subscriber: one step, before it runs.
 
 impl<'prov, 'e, S: Subscription> LeafSteps<'prov, 'e, S::Event, S> for (Bool<true>, Bool<false>)
 where
@@ -560,13 +738,8 @@ where
     S::Handler<'prov>: Handler<&'e S::Event>,
     <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
 {
-    /// Whether it ran.
-    type State = bool;
+    type State = Call;
     type Output = <S::Handler<'prov> as Handler<&'e S::Event>>::Output;
-    #[inline(always)]
-    fn start() -> bool {
-        false
-    }
 }
 
 impl<'prov, 'e, P, S: Subscription> LeafRun<'prov, 'e, P, S::Event, S> for (Bool<true>, Bool<false>)
@@ -577,16 +750,18 @@ where
     <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Outcome,
 {
     #[inline]
-    fn poll(
-        mut ran: Pin<&mut bool>,
+    unsafe fn poll(
+        _: *mut Call,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e S::Event,
         _: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        if *ran {
+        if *step != 0 {
+            // It ran.
             return Poll::Ready(Outcome::ok());
         }
-        *ran = true;
+        *step = 1;
         Poll::Ready(provider.provide().handle(event))
     }
 }
@@ -605,30 +780,7 @@ where
     }
 }
 
-/// The turn of an async subscriber: not started, then running its handler's future, then done.
-#[doc(hidden)]
-pub enum Slot<F> {
-    Idle,
-    Running(F),
-    Done,
-}
-
-impl<F> Slot<F> {
-    /// The running future, pinned with the slot.
-    #[inline(always)]
-    fn running(self: Pin<&mut Self>) -> Option<Pin<&mut F>> {
-        // SAFETY: the future is pinned with the slot: it is never moved out of it, only dropped in
-        // place, by `Pin::set`.
-        unsafe {
-            match self.get_unchecked_mut() {
-                Slot::Running(future) => Some(Pin::new_unchecked(future)),
-                _ => None,
-            }
-        }
-    }
-}
-
-// An async subscriber: its future runs when its turn comes.
+// An async subscriber: two steps, before it runs, and while its future runs.
 
 impl<'prov, 'e, S: Subscription> LeafSteps<'prov, 'e, S::Event, S> for (Bool<true>, Bool<true>)
 where
@@ -637,12 +789,8 @@ where
     <S::Handler<'prov> as Handler<&'e S::Event>>::Output: Future,
     <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output: Outcome,
 {
-    type State = Slot<<S::Handler<'prov> as Handler<&'e S::Event>>::Output>;
+    type State = Await<<S::Handler<'prov> as Handler<&'e S::Event>>::Output>;
     type Output = <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        Slot::Idle
-    }
 }
 
 impl<'prov, 'e, P, S: Subscription> LeafRun<'prov, 'e, P, S::Event, S> for (Bool<true>, Bool<true>)
@@ -654,54 +802,34 @@ where
     <<S::Handler<'prov> as Handler<&'e S::Event>>::Output as Future>::Output: Outcome,
 {
     #[inline]
-    fn poll(
-        mut state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e S::Event,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        if let Slot::Idle = *state {
+        let future = storage.cast::<<S::Handler<'prov> as Handler<&'e S::Event>>::Output>();
+        if *step == 0 {
             // The handler, and its dependencies, are created when its turn comes.
             let handler: S::Handler<'prov> = provider.provide();
-            state.set(Slot::Running(handler.handle(event)));
+            // SAFETY: before the subscriber runs, the storage holds no future (see `Run::poll`).
+            unsafe { future.write(handler.handle(event)) };
+            *step = 1;
         }
-        let Some(running) = state.as_mut().running() else {
+        if *step != 1 {
+            // Its future is done.
             return Poll::Ready(Outcome::ok());
-        };
-        let poll = running.poll(cx);
+        }
+        // SAFETY: while the subscriber runs, the storage holds its future, pinned with the publish.
+        let poll = unsafe { Pin::new_unchecked(&mut *future) }.poll(cx);
         if poll.is_ready() {
-            state.set(Slot::Done);
+            // The step first: if dropping the future panics, the publish doesn't drop it again.
+            *step = 2;
+            // SAFETY: the future is done, and nothing uses it after.
+            unsafe { ptr::drop_in_place(future) };
         }
         poll
-    }
-}
-
-/// Two lists in sequence: the first runs, then the second's state replaces it.
-#[doc(hidden)]
-pub enum Then<A, B> {
-    First(A),
-    Second(B),
-    Done,
-}
-
-enum ThenMut<'a, A, B> {
-    First(Pin<&'a mut A>),
-    Second(Pin<&'a mut B>),
-    Done,
-}
-
-impl<A, B> Then<A, B> {
-    #[inline(always)]
-    fn project(self: Pin<&mut Self>) -> ThenMut<'_, A, B> {
-        // SAFETY: each side is pinned with the pair: it is never moved out of it, only dropped in
-        // place, by `Pin::set`.
-        unsafe {
-            match self.get_unchecked_mut() {
-                Then::First(a) => ThenMut::First(Pin::new_unchecked(a)),
-                Then::Second(b) => ThenMut::Second(Pin::new_unchecked(b)),
-                Then::Done => ThenMut::Done,
-            }
-        }
     }
 }
 
@@ -711,10 +839,6 @@ where
 {
     type State = <Sides<E, A, B> as JoinSteps<'prov, 'e, E, A, B>>::State;
     type Output = <Sides<E, A, B> as JoinSteps<'prov, 'e, E, A, B>>::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        <Sides<E, A, B> as JoinSteps<'prov, 'e, E, A, B>>::start()
-    }
 }
 
 impl<'prov, 'e, P, E, A: Count<E>, B: Count<E>> Run<'prov, 'e, P, E> for Both<A, B>
@@ -722,13 +846,19 @@ where
     Sides<E, A, B>: JoinRun<'prov, 'e, P, E, A, B>,
 {
     #[inline(always)]
-    fn poll(
-        state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        <Sides<E, A, B> as JoinRun<'prov, 'e, P, E, A, B>>::poll(state, provider, event, cx)
+        // SAFETY: the same list (see `Run::poll`).
+        unsafe {
+            <Sides<E, A, B> as JoinRun<'prov, 'e, P, E, A, B>>::poll(
+                storage, step, provider, event, cx,
+            )
+        }
     }
 }
 
@@ -745,16 +875,21 @@ where
 /// [`Steps`], for `Both<A, B>` (see `Sides`).
 #[doc(hidden)]
 pub trait JoinSteps<'prov, 'e, E, A, B> {
-    type State;
+    type State: Storage;
     type Output: Outcome;
-    fn start() -> Self::State;
 }
 
 /// [`Run`], for `Both<A, B>`.
 #[doc(hidden)]
 pub trait JoinRun<'prov, 'e, P, E, A, B>: JoinSteps<'prov, 'e, E, A, B> {
-    fn poll(
-        state: Pin<&mut Self::State>,
+    /// See `Run::poll`.
+    ///
+    /// # Safety
+    ///
+    /// See `Run::poll`.
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -767,7 +902,7 @@ pub trait JoinRunNow<'prov, 'e, P, E, A, B>: JoinSteps<'prov, 'e, E, A, B> {
     fn run(provider: &'prov P, event: &'e E) -> Self::Output;
 }
 
-// Both sides have subscribers: in sequence.
+// Both sides have subscribers: in sequence, the steps of the second after those of the first.
 
 impl<'prov, 'e, E, A, B> JoinSteps<'prov, 'e, E, A, B> for (Bool<false>, Bool<false>)
 where
@@ -775,12 +910,8 @@ where
     B: Steps<'prov, 'e, E>,
     A::Output: Combine<B::Output>,
 {
-    type State = Then<A::State, B::State>;
+    type State = Either<A::State, B::State>;
     type Output = <A::Output as Combine<B::Output>>::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        Then::First(A::start())
-    }
 }
 
 impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
@@ -792,34 +923,32 @@ where
     B::Output: Stop<<A::Output as Combine<B::Output>>::Output>,
 {
     #[inline]
-    fn poll(
-        mut state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        loop {
-            match state.as_mut().project() {
-                ThenMut::First(a) => {
-                    let Poll::Ready(outcome) = A::poll(a, provider, event, cx) else {
-                        return Poll::Pending;
-                    };
-                    if let Some(error) = outcome.stop() {
-                        state.set(Then::Done);
-                        return Poll::Ready(error);
-                    }
-                    state.set(Then::Second(B::start()));
-                }
-                ThenMut::Second(b) => {
-                    let Poll::Ready(outcome) = B::poll(b, provider, event, cx) else {
-                        return Poll::Pending;
-                    };
-                    state.set(Then::Done);
-                    return Poll::Ready(outcome.stop().unwrap_or_else(Outcome::ok));
-                }
-                ThenMut::Done => return Poll::Ready(Outcome::ok()),
+        let first = <A::State as Storage>::STEPS;
+        if *step < first {
+            // SAFETY: a step of the first list, whose future the storage holds at its start (see
+            // `Either`).
+            let poll = unsafe { A::poll(storage.cast(), step, provider, event, cx) };
+            let Poll::Ready(outcome) = poll else {
+                return Poll::Pending;
+            };
+            if let Some(error) = outcome.stop() {
+                *step = <Self::State as Storage>::STEPS;
+                return Poll::Ready(error);
             }
         }
+        // The first list is done (`*step` is `first`, or more): a step of the second.
+        let mut second = *step - first;
+        // SAFETY: as for the first list.
+        let poll = unsafe { B::poll(storage.cast(), &mut second, provider, event, cx) };
+        *step = first + second;
+        poll.map(|outcome| outcome.stop().unwrap_or_else(Outcome::ok))
     }
 }
 
@@ -847,23 +976,21 @@ impl<'prov, 'e, E, A, B: Steps<'prov, 'e, E>> JoinSteps<'prov, 'e, E, A, B>
 {
     type State = B::State;
     type Output = B::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        B::start()
-    }
 }
 
 impl<'prov, 'e, P, E, A, B: Run<'prov, 'e, P, E>> JoinRun<'prov, 'e, P, E, A, B>
     for (Bool<true>, Bool<false>)
 {
     #[inline(always)]
-    fn poll(
-        state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        B::poll(state, provider, event, cx)
+        // SAFETY: the same list (see `Run::poll`).
+        unsafe { B::poll(storage, step, provider, event, cx) }
     }
 }
 
@@ -881,23 +1008,21 @@ impl<'prov, 'e, E, A: Steps<'prov, 'e, E>, B> JoinSteps<'prov, 'e, E, A, B>
 {
     type State = A::State;
     type Output = A::Output;
-    #[inline(always)]
-    fn start() -> Self::State {
-        A::start()
-    }
 }
 
 impl<'prov, 'e, P, E, A: Run<'prov, 'e, P, E>, B> JoinRun<'prov, 'e, P, E, A, B>
     for (Bool<false>, Bool<true>)
 {
     #[inline(always)]
-    fn poll(
-        state: Pin<&mut Self::State>,
+    unsafe fn poll(
+        storage: *mut Self::State,
+        step: &mut usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        A::poll(state, provider, event, cx)
+        // SAFETY: the same list (see `Run::poll`).
+        unsafe { A::poll(storage, step, provider, event, cx) }
     }
 }
 
@@ -913,15 +1038,19 @@ impl<'prov, 'e, P, E, A: RunNow<'prov, 'e, P, E>, B> JoinRunNow<'prov, 'e, P, E,
 // Neither side has subscribers: nothing to run.
 
 impl<'prov, 'e, E, A, B> JoinSteps<'prov, 'e, E, A, B> for (Bool<true>, Bool<true>) {
-    type State = ();
+    type State = Skip;
     type Output = ();
-    #[inline(always)]
-    fn start() {}
 }
 
 impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<true>, Bool<true>) {
     #[inline(always)]
-    fn poll(_: Pin<&mut ()>, _: &'prov P, _: &'e E, _: &mut Context<'_>) -> Poll<()> {
+    unsafe fn poll(
+        _: *mut Skip,
+        _: &mut usize,
+        _: &'prov P,
+        _: &'e E,
+        _: &mut Context<'_>,
+    ) -> Poll<()> {
         Poll::Ready(())
     }
 }

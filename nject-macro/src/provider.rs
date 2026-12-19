@@ -290,7 +290,7 @@ fn gen_messaging(
             pub fn publish<'prov, #event_borrow, #event>(
                 &'prov self,
                 event: &#event_borrow #event,
-            ) -> ::nject::Publishing<'prov, #event_borrow, Self, #event, #list, <#list as #steps>::State>
+            ) -> ::nject::Publishing<'prov, #event_borrow, Self, #event, #list, ::nject::__private::Machine<<#list as #steps>::State>>
             where
                 Self: ::nject::__private::Subscriptions<#event>,
                 #list: ::nject::__private::Run<'prov, #event_borrow, Self, #event>,

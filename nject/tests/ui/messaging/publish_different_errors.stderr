@@ -56,7 +56,7 @@ note: required by a bound in `App::publish`
    | ^^^^^^^^^^^ required by this bound in `App::publish`
    = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: the method `now` exists for struct `Publishing<'_, '_, App, Signup, nject::__private::Both<nject::__private::Group<__nject_module_events_Accounts>, nject::__private::Nil>, _>`, but its trait bounds were not satisfied
+error[E0599]: the method `now` exists for struct `Publishing<'_, '_, App, Signup, nject::__private::Both<nject::__private::Group<__nject_module_events_Accounts>, nject::__private::Nil>, nject::__private::Machine<_>>`, but its trait bounds were not satisfied
   --> tests/ui/messaging/publish_different_errors.rs:37:44
    |
 37 |     let _ = App(Accounts).publish(&Signup).now();
@@ -107,7 +107,7 @@ note: required by a bound in `Counter::publish`
    | ^^^^^^^^^^^ required by this bound in `Counter::publish`
    = note: this error originates in the derive macro `::nject::__private::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: the method `now` exists for struct `Publishing<'_, '_, Counter, Signup, nject::__private::Both<nject::__private::Group<__nject_module_events_Stats>, nject::__private::Nil>, _>`, but its trait bounds were not satisfied
+error[E0599]: the method `now` exists for struct `Publishing<'_, '_, Counter, Signup, nject::__private::Both<nject::__private::Group<__nject_module_events_Stats>, nject::__private::Nil>, nject::__private::Machine<_>>`, but its trait bounds were not satisfied
   --> tests/ui/messaging/publish_different_errors.rs:38:45
    |
 38 |     let _ = Counter(Stats).publish(&Signup).now();
