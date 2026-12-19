@@ -35,12 +35,13 @@
 use crate::core::{fresh_ident, rename_lifetime};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, FnArg, GenericParam, Ident, ItemFn, Lifetime, Pat, PatType, ReturnType, Safety,
-    Type, TypeParamBound,
+    Attribute, FnArg, GenericParam, Ident, ItemFn, Lifetime, Meta, Pat, PatType, ReturnType,
+    Safety, Token, Type, TypeParamBound,
 };
 
 /// What the attribute makes of the function.
@@ -234,6 +235,9 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         None => quote! { #name },
     };
 
+    // The struct is public, though hidden, whatever the function's visibility: the `Message` impl
+    // of a public message names a handler's, and the type of a publish names a subscriber's, which
+    // Rust rejects where a private one isn't visible (ex: publishing in another crate).
     // The struct takes the span of the function's name, which errors about creating it point to.
     let item = quote_spanned! {name.span()=>
         #(#attrs)*
@@ -325,13 +329,25 @@ fn field_name(argument: &PatType, index: usize, tokens: &TokenStream) -> Ident {
 }
 
 /// The attributes of the function that also apply to the items generated for it: `#[cfg]`, so that
-/// they exist with the function, and the lints it allows.
+/// they exist with the function, and the lints it allows, also with `#[cfg_attr]`. Other
+/// attributes, such as `#[expect]` or `#[cfg_attr(.., instrument)]`, are the function's own.
 fn shared_attrs(attrs: &[Attribute]) -> Vec<Attribute> {
-    attrs
-        .iter()
-        .filter(|a| a.path().is_ident("cfg") || a.path().is_ident("allow"))
-        .cloned()
-        .collect()
+    attrs.iter().filter(|a| shared(&a.meta)).cloned().collect()
+}
+
+fn shared(meta: &Meta) -> bool {
+    if meta.path().is_ident("cfg") || meta.path().is_ident("allow") {
+        return true;
+    }
+    if !meta.path().is_ident("cfg_attr") {
+        return false;
+    }
+    // `cfg_attr(predicate, attr, ...)`: shared if every attribute it applies is.
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .is_ok_and(|metas| metas.len() > 1 && metas.iter().skip(1).all(shared))
 }
 
 /// The output type of the handler, from the return type of the function (`ty`, its lifetime params

@@ -351,6 +351,23 @@ fn a_disabled_handler_should_not_handle_its_message() {
     assert_eq!(app().send(Pick), 2);
 }
 
+#[test]
+fn a_handler_disabled_by_cfg_attr_should_not_handle_its_message() {
+    struct Pick;
+    #[handler]
+    #[cfg_attr(test, cfg(any()))]
+    fn disabled(_: Pick) -> u8 {
+        1
+    }
+    #[handler]
+    #[cfg_attr(not(test), cfg(any()))]
+    fn enabled(_: Pick) -> u8 {
+        2
+    }
+
+    assert_eq!(app().send(Pick), 2);
+}
+
 mod private_output {
     use nject::handler;
 
