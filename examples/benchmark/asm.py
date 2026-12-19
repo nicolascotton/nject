@@ -42,8 +42,12 @@ def build():
 
 
 def demangle(symbol):
-    """The last identifier of a v0 symbol (ex: `_RNvNtCs..._4perf9messaging7compute`: `compute`)."""
-    rest = symbol.split("_4perf", 1)[-1]
+    """The last identifier of a v0 symbol (ex: `_RNvNtCs..._4perf9messaging7compute`: `compute`),
+    followed by `::{closure}` for a closure or the body of an `async fn` (`_RNC...`)."""
+    # A closure's own identifier is empty (`0`), and a back reference to its path ends the symbol
+    # (ex: `B5_`): it isn't an identifier.
+    rest = re.sub(r"B[0-9A-Za-z]*_$", "", symbol.split("_4perf", 1)[-1])
+    closure = "::{closure}" if re.match(r"_?_RNC", symbol) else ""
     names, i = [], 0
     while i < len(rest):
         length = re.match(r"\d+", rest[i:])
@@ -57,7 +61,7 @@ def demangle(symbol):
             i = start + len(name)
         else:
             i = start
-    return names[-1] if names else symbol
+    return names[-1] + closure if names else symbol
 
 
 def parse(path):
