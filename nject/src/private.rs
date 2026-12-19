@@ -9,6 +9,7 @@ pub use crate::init_context::{
 };
 pub use crate::lazy::{Cache, LazyLeaf, OwnerOf, OwnerView};
 pub use crate::lookup::{Record, Records, Table};
+pub use crate::message::{Itself, Returned};
 pub use crate::nested::{
     Active, ChooseTree, Context, EagerChild, EagerVia, Local, LocalValues, Mounted, Phase, ReExport,
 };

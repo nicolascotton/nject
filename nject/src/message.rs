@@ -1,5 +1,9 @@
 //! Messages, and the functions handling them: see `#[handler]`.
 
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll};
+
 /// A message: a value that a provider's `send` method gives to its [`Handler`].
 ///
 /// `#[handler]` implements it for the type that a function takes first, with that function as its
@@ -73,6 +77,50 @@ pub trait Handler<M> {
 
     /// Handles `message`.
     fn handle(self, message: M) -> Self::Output;
+}
+
+/// `Self`, as an associated type. A type is given through a param bound to it, so that the public
+/// impls giving it don't name it: it can name private types (ex: the output of a handler of a public
+/// message), which an associated type of a public impl can't (E0446). Bounds can.
+///
+/// Such a type must not be a projection alone: rustc couldn't prove the param `Sized` before
+/// normalizing the projection, which can need that param in turn.
+#[doc(hidden)]
+pub trait Itself {
+    type Itself;
+    /// The value, as the param: in the impl bound to it, rustc doesn't know they are the same type.
+    fn itself(self) -> Self::Itself;
+}
+
+impl<T> Itself for T {
+    type Itself = T;
+    #[inline(always)]
+    fn itself(self) -> T {
+        self
+    }
+}
+
+/// A future giving the output of `F` as the param bound to it (see [`Itself`]): the future of an
+/// async handler.
+#[doc(hidden)]
+pub struct Returned<F>(F);
+
+impl<F> Returned<F> {
+    #[inline(always)]
+    pub fn new(future: F) -> Self {
+        Self(future)
+    }
+}
+
+impl<F: Future> Future for Returned<F> {
+    type Output = <F::Output as Itself>::Itself;
+
+    #[inline(always)]
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: the future is pinned with the wrapper: it is never moved out of it.
+        let future = unsafe { self.map_unchecked_mut(|returned| &mut returned.0) };
+        future.poll(cx).map(Itself::itself)
+    }
 }
 
 /// For internal purposes only. Should not be used.

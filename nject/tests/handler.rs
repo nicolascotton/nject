@@ -348,3 +348,33 @@ fn a_disabled_handler_should_not_handle_its_message() {
 
     assert_eq!(app().send(Pick), 2);
 }
+
+mod private_output {
+    use nject::handler;
+
+    pub struct Sync;
+    pub struct Async;
+
+    /// Private to the crate, returned for public messages.
+    pub(crate) struct View(pub u8);
+
+    #[handler]
+    fn sync(_: Sync, value: &u8) -> View {
+        View(*value)
+    }
+
+    #[handler]
+    async fn r#async(_: Async, value: &u8) -> View {
+        View(*value)
+    }
+}
+
+#[test]
+fn a_handler_of_a_public_message_should_return_a_private_type() {
+    #[provider]
+    struct Values(#[provide] u8);
+
+    let values = Values(5);
+    assert_eq!(values.send(private_output::Sync).0, 5);
+    assert_eq!(block_on(values.send(private_output::Async)).0, 5);
+}

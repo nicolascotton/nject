@@ -126,24 +126,43 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
             ty: renamed(&dependency.ty),
         })
         .collect::<Vec<_>>();
-    let output = match &signature.output {
-        ReturnType::Default => quote! { () },
+    let field_names = fields.iter().map(|f| &f.name).collect::<Vec<_>>();
+    // What the function returns, as the impls write it, and whether it uses `impl Trait`.
+    let (returned, opaque) = match &signature.output {
+        ReturnType::Default => (quote! { () }, false),
         ReturnType::Type(_, ty) => {
             let ty = syn::parse2::<Type>(renamed(ty))?;
-            output_type(&ty, borrow.as_ref())
+            (output_type(&ty, borrow.as_ref()), impl_trait(&ty).is_some())
         }
+    };
+    // It is given through a param bound to it, so that a private type it names doesn't make the
+    // public impls name it (see `nject::__private::Itself`). A type using `impl Trait` can't be
+    // bound: it is written as is.
+    let output_param = (!opaque).then(|| fresh_ident(format_ident!("NjectOutput"), &tokens));
+    let output_bound = output_param.as_ref().map(|param| {
+        quote! { where #returned: ::nject::__private::Itself<Itself = #param> }
+    });
+    let returned = match &output_param {
+        Some(param) => param.to_token_stream(),
+        None => returned,
     };
     let output = match signature.asyncness {
         Some(token) => quote_spanned! {token.span()=>
-            ::nject::__private::opaque!(::core::future::Future<Output = #output>)
+            ::nject::__private::opaque!(::core::future::Future<Output = #returned>)
         },
-        None => output,
+        None => returned,
+    };
+    // The call, giving its value as the param.
+    let call = quote! { #name(message, #(self.#field_names),*) };
+    let call = match (&output_param, signature.asyncness) {
+        (None, _) => call,
+        (Some(_), None) => quote! { ::nject::__private::Itself::itself(#call) },
+        (Some(_), Some(_)) => quote! { ::nject::__private::Returned::new(#call) },
     };
 
     let attrs = shared_attrs(&function.attrs);
     let message_ty = &message.ty;
     let struct_params = borrow.as_ref().map(|b| quote! { <#b> });
-    let field_names = fields.iter().map(|f| &f.name).collect::<Vec<_>>();
     let field_types = fields.iter().map(|f| {
         let (ty, borrow) = (&f.ty, &borrow);
         quote! { ::nject::__private::AtBorrow<#borrow, fn(&()) -> #ty> }
@@ -159,9 +178,14 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
     let message_impl = quote_spanned! {message_ty.span()=>
         impl ::nject::Message for #message_ty
     };
+    let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
     let handler_header = match &borrow {
-        Some(b) => quote! { impl<#b> ::nject::Handler<#message_ty> for #name<#b> },
-        None => quote! { impl ::nject::Handler<#message_ty> for #name },
+        Some(b) => {
+            quote! { impl<#b #comma #output_param> ::nject::Handler<#message_ty> for #name<#b> #output_bound }
+        }
+        None => {
+            quote! { impl<#output_param> ::nject::Handler<#message_ty> for #name #output_bound }
+        }
     };
 
     // The struct takes the span of the function's name, which errors about creating it point to.
@@ -188,7 +212,7 @@ pub(crate) fn handle_handler(function: &ItemFn) -> syn::Result<TokenStream> {
 
             #[inline]
             fn handle(self, message: #message_ty) -> Self::Output {
-                #name(message, #(self.#field_names),*)
+                #call
             }
         }
     })
