@@ -222,6 +222,49 @@ app.publish(&Renamed { old: &old, new: &new }).now();
 assert_eq!(*app.1.borrow(), ["milk -> oat milk"]);
 ```
 
+Each instance of a generic event is an event of its own (ex: `Created<User>` and
+`Created<Order>`), and a subscriber can't be generic over types: publishing finds
+the subscribers from the event's type. To share one between instances, write its
+logic as a generic function, called by a subscriber for each instance.
+
+```rust
+use nject::{module, provider, subscriber};
+use std::cell::RefCell;
+use std::fmt::Display;
+
+struct Created<T>(T);
+
+#[derive(Default)]
+struct Log(RefCell<Vec<String>>);
+
+/// The logic, once for every instance.
+fn audit<T: Display>(event: &Created<T>, log: &Log) {
+    log.0.borrow_mut().push(format!("created {}", event.0));
+}
+
+#[subscriber]
+fn audit_name(event: &Created<String>, log: &Log) {
+    audit(event, log)
+}
+
+#[subscriber]
+fn audit_number(event: &Created<u32>, log: &Log) {
+    audit(event, log)
+}
+
+#[module]
+#[subscribe(audit_name, audit_number)]
+struct Audit;
+
+#[provider]
+struct App(#[import] Audit, #[provide] Log);
+
+let app = App(Audit, Log::default());
+app.publish(&Created(String::from("ada"))).now();
+app.publish(&Created(7_u32)).now();
+assert_eq!(*app.1.0.borrow(), ["created ada", "created 7"]);
+```
+
 A module gives the subscribers of the modules it imports only when it forwards
 them with `#[export] #[import]`, as it does their exports. A module's subscribers
 run once for each event, at the first place the imports give them, even when
