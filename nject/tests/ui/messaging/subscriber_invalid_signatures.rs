@@ -9,6 +9,15 @@ fn by_value(_: Event) {}
 fn by_mutable_reference(_: &mut Event) {}
 
 #[subscriber]
+fn text(_: &str) {}
+
+#[subscriber]
+fn bytes(_: &[u8]) {}
+
+#[subscriber]
+fn object(_: &dyn std::fmt::Debug) {}
+
+#[subscriber]
 fn without_event() {}
 
 #[subscriber]

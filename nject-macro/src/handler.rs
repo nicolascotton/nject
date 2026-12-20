@@ -142,6 +142,14 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             ));
         }
     };
+    if kind == Kind::Subscriber
+        && let Some(unsized_ty) = unsized_type(message_ty)
+    {
+        return Err(syn::Error::new(
+            unsized_ty.span(),
+            "a subscriber's event is a sized type, which `publish` borrows: not `str`, a slice, nor `dyn Trait`. Use a type of your own (ex: `struct Said(String)`, rather than `str`)",
+        ));
+    }
     let function_lifetimes = signature
         .generics
         .params
@@ -592,6 +600,18 @@ fn event_lifetimes(
     .visit_type_mut(&mut static_event);
     let params = lifetimes.fresh.into_iter().map(|(l, _)| l).collect();
     (event, params, static_event)
+}
+
+/// The type, if it is unsized as written: `str`, a slice, or `dyn Trait`, in parentheses or not.
+/// Rust reports the others (ex: an alias of `str`), on the impls.
+fn unsized_type(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Paren(paren) => unsized_type(&paren.elem),
+        Type::Group(group) => unsized_type(&group.elem),
+        Type::Slice(_) | Type::TraitObject(_) => Some(ty),
+        Type::Path(path) if path.qself.is_none() && path.path.is_ident("str") => Some(ty),
+        _ => None,
+    }
 }
 
 /// The span of the first `impl Trait` in a type.

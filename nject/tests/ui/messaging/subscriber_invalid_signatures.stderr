@@ -10,46 +10,64 @@ error: a subscriber takes its event by shared reference, which every subscriber 
 9 | fn by_mutable_reference(_: &mut Event) {}
   |                            ^^^^^^^^^^
 
-error: a subscriber takes its event first, by reference: `fn on_event(event: &Event, dependency: &Dependency, ...)`
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:12:17
+error: a subscriber's event is a sized type, which `publish` borrows: not `str`, a slice, nor `dyn Trait`. Use a type of your own (ex: `struct Said(String)`, rather than `str`)
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:12:13
    |
-12 | fn without_event() {}
+12 | fn text(_: &str) {}
+   |             ^^^
+
+error: a subscriber's event is a sized type, which `publish` borrows: not `str`, a slice, nor `dyn Trait`. Use a type of your own (ex: `struct Said(String)`, rather than `str`)
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:15:14
+   |
+15 | fn bytes(_: &[u8]) {}
+   |              ^^^^
+
+error: a subscriber's event is a sized type, which `publish` borrows: not `str`, a slice, nor `dyn Trait`. Use a type of your own (ex: `struct Said(String)`, rather than `str`)
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:18:15
+   |
+18 | fn object(_: &dyn std::fmt::Debug) {}
+   |               ^^^^^^^^^^^^^^^^^^^
+
+error: a subscriber takes its event first, by reference: `fn on_event(event: &Event, dependency: &Dependency, ...)`
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:21:17
+   |
+21 | fn without_event() {}
    |                 ^^
 
 error: a subscriber can only be generic over lifetimes: `publish` finds it from the type of its event, which must be known
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:15:12
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:24:12
    |
-15 | fn generic<T>(_: &Event, _: T) {}
+24 | fn generic<T>(_: &Event, _: T) {}
    |            ^
 
 error: a subscriber can't be `unsafe`: `publish` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:18:1
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:27:1
    |
-18 | unsafe fn not_safe(_: &Event) {}
+27 | unsafe fn not_safe(_: &Event) {}
    | ^^^^^^
 
 error: a subscriber's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:21:36
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:30:36
    |
-21 | fn opaque_dependency(_: &Event, _: impl Sized) {}
+30 | fn opaque_dependency(_: &Event, _: impl Sized) {}
    |                                    ^^^^
 
 error: `#[subscriber]` does not take arguments
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:23:14
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:32:14
    |
-23 | #[subscriber(Event)]
+32 | #[subscriber(Event)]
    |              ^^^^^
 
 error: `#[subscriber]` goes on a free function, which can't take `self`
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:30:15
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:39:15
    |
-30 |     fn method(&self, _: &Event) {}
+39 |     fn method(&self, _: &Event) {}
    |               ^^^^^
 
 error: `#[subscriber]` goes on a function, taking the event it subscribes to first
-  --> tests/ui/messaging/subscriber_invalid_signatures.rs:33:1
+  --> tests/ui/messaging/subscriber_invalid_signatures.rs:42:1
    |
-33 | #[subscriber]
+42 | #[subscriber]
    | ^^^^^^^^^^^^^
    |
    = note: this error originates in the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)
