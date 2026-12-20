@@ -31,7 +31,7 @@ error[E0277]: the trait bound `(nject::__private::Bool<false>, nject::__private:
 help: the trait `nject::__private::JoinRun<'_, '_, P, E, A, B>` is conditionally implemented for `(nject::__private::Bool<false>, nject::__private::Bool<false>)`
   --> src/event.rs
    |
-   | / impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
+   | / unsafe impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
    | | where
    | |     A: Run<'prov, 'e, P, E>,
    | |     B: Run<'prov, 'e, P, E>,

@@ -366,7 +366,10 @@ impl<'prov, 'e, E, K: Events<List: Steps<'prov, 'e, E>>> Steps<'prov, 'e, E> for
     type Output = <K::List as Steps<'prov, 'e, E>>::Output;
 }
 
-impl<'prov, 'e, P, E, K: Events<List: Run<'prov, 'e, P, E>>> Run<'prov, 'e, P, E> for Group<K> {
+// SAFETY: that of its list.
+unsafe impl<'prov, 'e, P, E, K: Events<List: Run<'prov, 'e, P, E>>> Run<'prov, 'e, P, E>
+    for Group<K>
+{
     #[inline(always)]
     unsafe fn poll(
         storage: *mut Self::State,
@@ -572,8 +575,15 @@ pub trait Steps<'prov, 'e, E> {
 /// The steps are those of the publish, which every list advances itself, rather than a count of
 /// its own: those of a list start at `base`, its first. Whenever a subscriber panics, the step
 /// then tells which future the storage holds, so that dropping the publish drops that one.
+///
+/// # Safety
+///
+/// `poll` keeps the promise of its own safety section, which `Publishing` and `Machine` rely on:
+/// the storage holds the future of the subscriber at `*step`, if it is async and running, and no
+/// other, whenever `poll` returns or unwinds, and `*step` is `base + Storage::STEPS` once every
+/// subscriber ran.
 #[doc(hidden)]
-pub trait Run<'prov, 'e, P, E>: Steps<'prov, 'e, E> {
+pub unsafe trait Run<'prov, 'e, P, E>: Steps<'prov, 'e, E> {
     /// Runs the subscribers from `*step`, until one waits (`Pending`, `*step` being its step), or
     /// until all ran (`Ready`, `*step` being `base + Storage::STEPS`).
     ///
@@ -733,7 +743,8 @@ impl<'prov, 'e, E> Steps<'prov, 'e, E> for Nil {
     type Output = ();
 }
 
-impl<'prov, 'e, P, E> Run<'prov, 'e, P, E> for Nil {
+// SAFETY: it has no step, and holds no future.
+unsafe impl<'prov, 'e, P, E> Run<'prov, 'e, P, E> for Nil {
     #[inline(always)]
     unsafe fn poll(
         _: *mut Skip,
@@ -760,7 +771,8 @@ where
     type Output = <Leaf<E, S> as LeafSteps<'prov, 'e, E, S>>::Output;
 }
 
-impl<'prov, 'e, P, E, S: Subscription> Run<'prov, 'e, P, E> for Sub<S>
+// SAFETY: that of its leaf.
+unsafe impl<'prov, 'e, P, E, S: Subscription> Run<'prov, 'e, P, E> for Sub<S>
 where
     Leaf<E, S>: LeafRun<'prov, 'e, P, E, S>,
 {
@@ -800,8 +812,12 @@ pub trait LeafSteps<'prov, 'e, E, S> {
 }
 
 /// [`Run`], for the subscription `S`.
+///
+/// # Safety
+///
+/// As for `Run`.
 #[doc(hidden)]
-pub trait LeafRun<'prov, 'e, P, E, S>: LeafSteps<'prov, 'e, E, S> {
+pub unsafe trait LeafRun<'prov, 'e, P, E, S>: LeafSteps<'prov, 'e, E, S> {
     /// See `Run::poll`.
     ///
     /// # Safety
@@ -835,7 +851,8 @@ impl<'prov, 'e, E, S, Async> LeafSteps<'prov, 'e, E, S> for (Bool<false>, Async)
     type Output = ();
 }
 
-impl<'prov, 'e, P, E, S, Async> LeafRun<'prov, 'e, P, E, S> for (Bool<false>, Async) {
+// SAFETY: it has no step, and holds no future.
+unsafe impl<'prov, 'e, P, E, S, Async> LeafRun<'prov, 'e, P, E, S> for (Bool<false>, Async) {
     #[inline(always)]
     unsafe fn poll(
         _: *mut Skip,
@@ -866,7 +883,9 @@ where
     type Output = <S::Handler<'prov> as Handler<&'e E>>::Output;
 }
 
-impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S> for (Bool<true>, Bool<false>)
+// SAFETY: it holds no future, and passes its one step before calling the subscriber.
+unsafe impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S>
+    for (Bool<true>, Bool<false>)
 where
     E: 'e,
     P: Provider<'prov, S::Handler<'prov>>,
@@ -918,7 +937,9 @@ where
     type Output = <<S::Handler<'prov> as Handler<&'e E>>::Output as Future>::Output;
 }
 
-impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S> for (Bool<true>, Bool<true>)
+// SAFETY: it writes the future, then its step, and passes that step before dropping it.
+unsafe impl<'prov, 'e, P, E, S: Subscription> LeafRun<'prov, 'e, P, E, S>
+    for (Bool<true>, Bool<true>)
 where
     E: 'e,
     P: Provider<'prov, S::Handler<'prov>>,
@@ -967,7 +988,8 @@ where
     type Output = <Sides<E, A, B> as JoinSteps<'prov, 'e, E, A, B>>::Output;
 }
 
-impl<'prov, 'e, P, E, A: Count<E>, B: Count<E>> Run<'prov, 'e, P, E> for Both<A, B>
+// SAFETY: that of its join.
+unsafe impl<'prov, 'e, P, E, A: Count<E>, B: Count<E>> Run<'prov, 'e, P, E> for Both<A, B>
 where
     Sides<E, A, B>: JoinRun<'prov, 'e, P, E, A, B>,
 {
@@ -1007,8 +1029,12 @@ pub trait JoinSteps<'prov, 'e, E, A, B> {
 }
 
 /// [`Run`], for `Both<A, B>`.
+///
+/// # Safety
+///
+/// As for `Run`.
 #[doc(hidden)]
-pub trait JoinRun<'prov, 'e, P, E, A, B>: JoinSteps<'prov, 'e, E, A, B> {
+pub unsafe trait JoinRun<'prov, 'e, P, E, A, B>: JoinSteps<'prov, 'e, E, A, B> {
     /// See `Run::poll`.
     ///
     /// # Safety
@@ -1042,7 +1068,9 @@ where
     type Output = <A::Output as Combine<B::Output>>::Output;
 }
 
-impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
+// SAFETY: that of its lists, which advance the same step, the second's after the first's: an
+// error ends both.
+unsafe impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<false>, Bool<false>)
 where
     A: Run<'prov, 'e, P, E>,
     B: Run<'prov, 'e, P, E>,
@@ -1107,7 +1135,8 @@ impl<'prov, 'e, E, A, B: Steps<'prov, 'e, E>> JoinSteps<'prov, 'e, E, A, B>
     type Output = B::Output;
 }
 
-impl<'prov, 'e, P, E, A, B: Run<'prov, 'e, P, E>> JoinRun<'prov, 'e, P, E, A, B>
+// SAFETY: that of the second list, the only one.
+unsafe impl<'prov, 'e, P, E, A, B: Run<'prov, 'e, P, E>> JoinRun<'prov, 'e, P, E, A, B>
     for (Bool<true>, Bool<false>)
 {
     #[inline(always)]
@@ -1140,7 +1169,8 @@ impl<'prov, 'e, E, A: Steps<'prov, 'e, E>, B> JoinSteps<'prov, 'e, E, A, B>
     type Output = A::Output;
 }
 
-impl<'prov, 'e, P, E, A: Run<'prov, 'e, P, E>, B> JoinRun<'prov, 'e, P, E, A, B>
+// SAFETY: that of the first list, the only one.
+unsafe impl<'prov, 'e, P, E, A: Run<'prov, 'e, P, E>, B> JoinRun<'prov, 'e, P, E, A, B>
     for (Bool<false>, Bool<true>)
 {
     #[inline(always)]
@@ -1173,7 +1203,8 @@ impl<'prov, 'e, E, A, B> JoinSteps<'prov, 'e, E, A, B> for (Bool<true>, Bool<tru
     type Output = ();
 }
 
-impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<true>, Bool<true>) {
+// SAFETY: it has no step, and holds no future.
+unsafe impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<true>, Bool<true>) {
     #[inline(always)]
     unsafe fn poll(
         _: *mut Skip,
