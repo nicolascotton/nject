@@ -712,6 +712,8 @@ fn dropping_a_publish_whose_subscriber_panicked_should_drop_its_future_once() {
 
 mod panicking_after_waiting {
     use super::*;
+    use nject::__private::Subscription;
+    use nject::Handler;
 
     pub struct Crash;
 
@@ -720,22 +722,78 @@ mod panicking_after_waiting {
         log.record("first");
     }
 
-    /// Holds a string while it waits.
-    #[subscriber]
-    async fn waits(_: &Crash, log: &Log) {
-        let text = String::from("waits ends");
-        wait().await;
-        log.record(text);
+    /// The future of a subscriber, which checks when dropped that it is the one dropped: dropped
+    /// in place of another subscriber's, or twice, it panics, whatever the layout of the futures.
+    #[repr(C)]
+    pub struct Checked<'a, const TAG: u8> {
+        /// First, so that it is at the same place in every future.
+        tag: u8,
+        polled: bool,
+        log: &'a Log,
     }
 
-    /// Panics when first polled. Its future, in the storage that the future of `waits` held, is
-    /// larger, and full of `0x03` bytes: dropping the future of `waits` in its place would read
-    /// them as a state holding a string, and free it.
-    #[subscriber]
-    async fn panics(_: &Crash, bytes: [u8; 256]) {
-        let _bytes = bytes;
-        panic!("panics");
+    const DROPPED: u8 = 0;
+    const WAITS: u8 = 1;
+    const PANICS: u8 = 2;
+
+    impl<const TAG: u8> Future for Checked<'_, TAG> {
+        type Output = ();
+        fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+            if TAG == PANICS {
+                panic!("panics");
+            }
+            if !std::mem::replace(&mut self.polled, true) {
+                context.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            self.log.record("waits ends");
+            Poll::Ready(())
+        }
     }
+
+    impl<const TAG: u8> Drop for Checked<'_, TAG> {
+        fn drop(&mut self) {
+            assert_eq!(
+                self.tag, TAG,
+                "a subscriber's future was dropped in place of another's, or twice"
+            );
+            self.tag = DROPPED;
+        }
+    }
+
+    /// An async subscriber giving a `Checked` future, as `#[subscriber]` makes one: its struct,
+    /// which the provider creates, handles the event, and names the subscription at `'static`.
+    macro_rules! checked {
+        ($name:ident, $tag:expr) => {
+            #[injectable]
+            #[allow(non_camel_case_types)]
+            pub struct $name<'a> {
+                log: &'a Log,
+            }
+
+            impl<'a, 'e> Handler<&'e Crash> for $name<'a> {
+                type Output = Checked<'a, $tag>;
+                fn handle(self, _: &'e Crash) -> Self::Output {
+                    Checked {
+                        tag: $tag,
+                        polled: false,
+                        log: self.log,
+                    }
+                }
+            }
+
+            impl Subscription for $name<'static> {
+                type Event = Crash;
+                type Handler<'prov> = $name<'prov>;
+                const ASYNC: bool = true;
+            }
+        };
+    }
+
+    // Waits once, then ends.
+    checked!(waits, WAITS);
+    // Panics when first polled, its future in the storage that the future of `waits` held.
+    checked!(panics, PANICS);
 
     #[module]
     #[subscribe(first)]
@@ -748,7 +806,6 @@ mod panicking_after_waiting {
     pub struct After;
 
     #[provider]
-    #[provide([u8; 256], [3; 256])]
     pub struct Provider(
         #[import] pub Before,
         #[import] pub After,
