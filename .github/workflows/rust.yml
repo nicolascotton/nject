@@ -37,6 +37,12 @@ jobs:
         run: cargo test --verbose -p nject-test-external --features messaging
       - name: Build examples
         run: cargo build --workspace --bins --verbose
+      # Not default members of the workspace: `cargo test` alone skips them. The benches check that
+      # nject and the same code written by hand compute the same, and run once each as tests.
+      - name: Run the examples
+        run: |
+          cargo test --verbose -p perf
+          cargo run --verbose -p pubsub
       - name: Check without default features
         run: |
           cargo check -p nject --no-default-features --lib
