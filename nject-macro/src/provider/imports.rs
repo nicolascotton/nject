@@ -63,6 +63,46 @@ pub(crate) fn gen_imports_for_import_attr(
     Ok((outputs, modules))
 }
 
+/// The subscribers of a provider or scope (`self_type`, see `nject::__private::Subscriptions`): those
+/// of its imported `modules`, in import order, then the provider's own, `own`, whose events
+/// `events_key` gives (see `crate::subscribe::own_events`).
+pub(crate) fn gen_subscriptions(
+    self_type: &proc_macro2::TokenStream,
+    generic_params: &[&GenericParam],
+    where_predicates: &proc_macro2::TokenStream,
+    modules: &[ImportedModule],
+    own: &[syn::Path],
+    events_key: &Ident,
+) -> proc_macro2::TokenStream {
+    let module_tys = modules.iter().map(|m| &m.ty);
+    let event =
+        crate::subscribe::event_param(&quote! { #self_type #(#generic_params)* #(#module_tys)* });
+    let (lists, mut bounds): (Vec<_>, Vec<_>) = modules
+        .iter()
+        .map(|m| crate::subscribe::module_list(&m.ty, &event))
+        .unzip();
+    let list = crate::subscribe::raw_list(lists, own, events_key);
+    // Each module's subscribers once, at their first place (see `nject::__private::Dedup`): a
+    // bound, which rustc checks where an event is published, like those of the imports. In a
+    // `Both`: a list is never a projection alone (see `crate::subscribe::list`).
+    bounds.push(quote! { #list: ::nject::__private::Dedup, });
+    let list = quote! {
+        ::nject::__private::Both<
+            <#list as ::nject::__private::Dedup>::Output,
+            ::nject::__private::Nil,
+        >
+    };
+    crate::subscribe::list_impl(
+        quote!(Subscriptions),
+        self_type,
+        generic_params,
+        &event,
+        &bounds,
+        where_predicates,
+        &list,
+    )
+}
+
 /// The `nject::__private::ImportAt` impls of a provider or scope (`self_type`), iterating over the
 /// exports of its imports, keyed by field number from 1 so generic or overlapping imports never
 /// conflict in coherence.
@@ -283,6 +323,8 @@ pub(super) struct GenUnifiedScopeImportsInput<'a> {
     pub(super) root_import_attr_indexes: &'a [usize],
     pub(super) scope_fields: &'a [&'a Field],
     pub(super) scope_import_field_indexes: &'a [usize],
+    /// The root's own subscribers (`#[subscribe]`).
+    pub(super) subscriptions: &'a [syn::Path],
 }
 
 /// The `nject::__private::ImportAt` impls of a scope, for its root's imports then its own, with the
@@ -300,6 +342,7 @@ pub(super) fn gen_unified_scope_imports(
         root_import_attr_indexes,
         scope_fields,
         scope_import_field_indexes,
+        subscriptions,
     }: GenUnifiedScopeImportsInput<'_>,
 ) -> syn::Result<(Vec<proc_macro2::TokenStream>, Vec<ImportedModule>)> {
     // The root's modules use its aliases (see `gen_imports_for_import_attr`), the scope's own
@@ -336,6 +379,14 @@ pub(super) fn gen_unified_scope_imports(
         });
     }
     let scope_type = quote! { #scope_ident<#(#scope_generic_keys),*> };
+    outputs.push(gen_subscriptions(
+        &scope_type,
+        scope_generic_params,
+        where_predicates,
+        &modules,
+        subscriptions,
+        &crate::subscribe::events_key(root_ident, false),
+    ));
     outputs.extend(gen_import_impls(
         &scope_type,
         scope_generic_params,

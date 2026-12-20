@@ -9,6 +9,8 @@ repository.workspace = true
 exclude = [
     # Needs `nject-test-external`, a workspace-only crate that can't be published.
     "tests/module_external.rs",
+    # Reads the READMEs of the repository and of `nject-macro`, outside the package.
+    "tests/readme.rs",
     # Compares compiler output, which depends on the exact Rust nightly.
     "tests/ui.rs",
     "tests/ui/",
@@ -26,6 +28,8 @@ default = ["macro", "std"]
 macro = ["dep:nject-macro"]
 # `LazyLock`, a `#[lazy]` cache that can be shared between threads.
 std = []
+# Functions handling messages: `#[handler]`, and the `send` method of providers.
+messaging = ["nject-macro?/messaging"]
 
 [lints]
 workspace = true

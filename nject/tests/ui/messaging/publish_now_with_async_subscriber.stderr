@@ -1,0 +1,34 @@
+error[E0277]: `notify<'static>` is an async subscriber of the event: it can't run in `now()`
+  --> tests/ui/messaging/publish_now_with_async_subscriber.rs:19:36
+   |
+19 |     App(Accounts).publish(&Signup).now();
+   |                                    ^^^ a subscriber of this event is async
+   |
+   = help: the trait `nject::__private::LeafRunNow<'_, '_, App, Signup, notify<'static>>` is not implemented for `(nject::__private::Bool<true>, nject::__private::Bool<true>)`
+   = note: await the publish to run async subscribers
+help: the following other types implement trait `nject::__private::LeafRunNow<'prov, 'e, P, E, S>`
+  --> src/event.rs
+   |
+   |   impl<'prov, 'e, P, E, S, Async> LeafRunNow<'prov, 'e, P, E, S> for (Bool<false>, Async) {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(nject::__private::Bool<false>, Async)`
+...
+   | / impl<'prov, 'e, P, E, S: Subscription> LeafRunNow<'prov, 'e, P, E, S> for (Bool<true>, Bool<false>)
+   | | where
+   | |     E: 'e,
+   | |     P: Provider<'prov, S::Handler<'prov>>,
+   | |     S::Handler<'prov>: Handler<&'e E>,
+   | |     <S::Handler<'prov> as Handler<&'e E>>::Output: Outcome,
+   | |___________________________________________________________^ `(nject::__private::Bool<true>, nject::__private::Bool<false>)`
+   = note: required for `nject::__private::Sub<notify<'static>>` to implement `nject::__private::RunNow<'_, '_, App, Signup>`
+   = note: required for `(nject::__private::Bool<false>, nject::__private::Bool<false>)` to implement `nject::__private::JoinRunNow<'_, '_, App, Signup, nject::__private::Sub<welcome<'static>>, nject::__private::Sub<notify<'static>>>`
+   = note: 4 redundant requirements hidden
+   = note: required for `nject::__private::Both<nject::__private::Group<__nject_module_events_Accounts>, nject::__private::Nil>` to implement `nject::__private::RunNow<'_, '_, App, Signup>`
+note: required by a bound in `Publishing::<'prov, 'e, P, E, L, S>::now`
+  --> src/event.rs
+   |
+   | impl<'prov, 'e, P, E, L, S> Publishing<'prov, 'e, P, E, L, S> {
+...
+   |     pub fn now(self) -> <L as Steps<'prov, 'e, E>>::Output
+   |     where
+   |         L: RunNow<'prov, 'e, P, E>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Publishing::<'prov, 'e, P, E, L, S>::now`

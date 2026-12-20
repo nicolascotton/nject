@@ -1,0 +1,11 @@
+error: `#[subscribe]` needs the `messaging` feature of nject: add `features = ["messaging"]` to its dependency
+ --> tests/ui/without_messaging/subscribe.rs:4:1
+  |
+4 | #[subscribe(welcome)]
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[subscribe]` needs the `messaging` feature of nject: add `features = ["messaging"]` to its dependency
+ --> tests/ui/without_messaging/subscribe.rs:8:1
+  |
+8 | #[subscribe(audit)]
+  | ^^^^^^^^^^^^^^^^^^^

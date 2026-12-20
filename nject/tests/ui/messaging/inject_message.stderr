@@ -1,0 +1,11 @@
+error: `send` gives the message to its handler: it isn't injected. `#[inject(..)]` goes on the dependencies after it
+ --> tests/ui/messaging/inject_message.rs:6:10
+  |
+6 | fn greet(#[inject(Greet)] _: Greet) {}
+  |          ^^^^^^^^^^^^^^^^
+
+error: `publish` gives the event to its subscribers: it isn't injected. `#[inject(..)]` goes on the dependencies after it
+  --> tests/ui/messaging/inject_message.rs:11:12
+   |
+11 | fn welcome(#[inject(&Signup)] _: &Signup) {}
+   |            ^^^^^^^^^^^^^^^^^^

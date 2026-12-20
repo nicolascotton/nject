@@ -7,5 +7,10 @@ publish = false
 [dependencies]
 nject.workspace = true
 
+[features]
+# Subscribers and handlers for `tests/messaging.rs`, which nject's tests can't enable: features
+# can't enable those of a dev-dependency, and nject's tests also run without `messaging`.
+messaging = ["nject/messaging"]
+
 [lints]
 workspace = true

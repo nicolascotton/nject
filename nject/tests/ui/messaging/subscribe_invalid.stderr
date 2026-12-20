@@ -1,0 +1,49 @@
+error: `#[subscribe(..)]` lists functions marked `#[subscriber]`: `#[subscribe(on_signup, on_login)]`
+  --> tests/ui/messaging/subscribe_invalid.rs:13:1
+   |
+13 | #[subscribe()]
+   | ^^^^^^^^^^^^^^
+
+error: a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)
+  --> tests/ui/messaging/subscribe_invalid.rs:28:9
+   |
+28 | #[scope(#[subscribe(on_event)])]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
+error: a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)
+  --> tests/ui/messaging/subscribe_invalid.rs:32:9
+   |
+32 | #[scope(#[subscribe(on_event)] #[import] Scoped)]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0107]: struct takes 0 lifetime arguments but 1 lifetime argument was supplied
+ --> tests/ui/messaging/subscribe_invalid.rs:9:13
+  |
+8 | #[module]
+  | --------- this derive macro might not support items with generic parameters
+9 | #[subscribe(handle)]
+  |             ^^^^^^
+
+error[E0277]: `handle` is not a subscriber
+  --> tests/ui/messaging/subscribe_invalid.rs:9:13
+   |
+ 9 | #[subscribe(handle)]
+   |             ^^^^^^ listed by `#[subscribe]`
+   |
+help: the trait `nject::__private::Subscription` is not implemented for `handle`
+  --> tests/ui/messaging/subscribe_invalid.rs:5:1
+   |
+ 5 | #[handler]
+   | ^^^^^^^^^^
+   = note: `#[subscribe(..)]` lists functions marked `#[subscriber]`
+help: the trait `nject::__private::Subscription` is implemented for `on_event<'static>`
+  --> tests/ui/messaging/subscribe_invalid.rs:18:1
+   |
+18 | #[subscriber]
+   | ^^^^^^^^^^^^^
+note: required by a bound in `nject::__private::event_id`
+  --> src/event.rs
+   |
+   | pub const fn event_id<S: Subscription>() -> TypeId {
+   |                          ^^^^^^^^^^^^ required by this bound in `event_id`
+   = note: this error originates in the attribute macro `handler` which comes from the expansion of the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)

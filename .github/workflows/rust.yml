@@ -26,19 +26,47 @@ jobs:
       # nightly changing them fails here. Review and update them with
       # `TRYBUILD=overwrite cargo test --test ui`.
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo test --verbose --all-features
+      # Without the opt-in `messaging` feature. Only for `nject`: the doc tests of `nject-macro`
+      # enable it, through its dev-dependency on `nject`, for every package they are built with.
+      - name: Run tests with the default features
+        run: cargo test --verbose -p nject
+      # A provider publishing to the subscribers of another crate: the test is in that crate, whose
+      # `messaging` feature nject's tests can't enable (see its `Cargo.toml`).
+      - name: Run the messaging tests of an external crate
+        run: cargo test --verbose -p nject-test-external --features messaging
       - name: Build examples
         run: cargo build --workspace --bins --verbose
+      # Not default members of the workspace: `cargo test` alone skips them. The benches check that
+      # nject and the same code written by hand compute the same, and run once each as tests.
+      - name: Run the examples
+        run: |
+          cargo test --verbose -p perf
+          cargo run --verbose -p pubsub
       - name: Check without default features
-        run: cargo check -p nject --no-default-features --lib
+        run: |
+          cargo check -p nject --no-default-features --lib
+          cargo check -p nject --no-default-features --lib --features messaging
       - name: Check a target without atomic compare-and-swap
         # Without `std`, which `LazyLock` needs.
         run: |
           rustup target add thumbv6m-none-eabi
           cargo check -p nject --lib --target thumbv6m-none-eabi --no-default-features --features macro
+          cargo check -p nject --lib --target thumbv6m-none-eabi --no-default-features --features macro,messaging
       - name: Check documentation
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --all-features
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # The tests enable `messaging` (see the tests with the default features): the libraries and
+        # binaries alone are linted without it.
+        run: |
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo clippy --workspace -- -D warnings
+      - name: Check the unsafe code of publishing with Miri
+        # A publish holds the futures of its async subscribers in storage of its own, with `unsafe`
+        # code: Miri checks its tests for undefined behavior, with both aliasing models.
+        run: |
+          rustup component add miri rust-src
+          cargo miri test -p nject --features messaging --test event --test handler
+          MIRIFLAGS=-Zmiri-tree-borrows cargo miri test -p nject --features messaging --test event --test handler

@@ -13,6 +13,8 @@ pub(crate) struct Children {
     pub local: TokenStream,
     pub eager_local: TokenStream,
     pub public: Option<TokenStream>,
+    /// The types of the children forwarded with `#[export]`, in import order.
+    pub forwarded: Vec<TokenStream>,
     pub eager: Option<TokenStream>,
     pub output: TokenStream,
     pub borrow_bounds: TokenStream,
@@ -37,6 +39,7 @@ pub(crate) fn children(
             local: quote!(::nject::__private::Empty),
             eager_local: quote!(::nject::__private::Empty),
             public: None,
+            forwarded: Vec::new(),
             eager: None,
             output: quote!(),
             borrow_bounds: quote!(),
@@ -59,6 +62,7 @@ pub(crate) fn children(
     let mut local = Vec::new();
     let mut eager_local = Vec::new();
     let mut public = Vec::new();
+    let mut forwarded = Vec::new();
     let mut eager_leaves = Vec::new();
     let mut forwarding = Vec::new();
     for (i, child) in children.iter().enumerate() {
@@ -80,6 +84,7 @@ pub(crate) fn children(
             .iter()
             .any(|a| a.path().is_ident("export") && matches!(a.meta, syn::Meta::Path(_)));
         if exported {
+            forwarded.push(ty.clone());
             public.push(leaf);
             eager_leaves.push(eager_leaf);
         }
@@ -127,6 +132,7 @@ pub(crate) fn children(
         local: export_tree(&local),
         eager_local: export_tree(&eager_local),
         public: (!public.is_empty()).then(|| export_tree(&public)),
+        forwarded,
         eager: (!eager_leaves.is_empty()).then(|| export_tree(&eager_leaves)),
         output: quote!(#resolver #(#forwarding)*),
         borrow_bounds,

@@ -1,0 +1,32 @@
+error[E0277]: `Cell<u8>` cannot be shared between threads safely
+  --> tests/ui/messaging/publish_future_not_send.rs:22:11
+   |
+22 |     spawn(app.publish(&Tick));
+   |     ----- ^^^^^^^^^^^^^^^^^^ `Cell<u8>` cannot be shared between threads safely
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: within `App`, the trait `Sync` is not implemented for `Cell<u8>`
+   = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` or `std::sync::atomic::AtomicU8` instead
+note: required because it appears within the type `App`
+  --> tests/ui/messaging/publish_future_not_send.rs:16:40
+   |
+16 | struct App(#[import] Ticks, #[provide] Cell<u8>);
+   |                                        ^^^^^^^^ required by this field
+   = note: required for `&App` to implement `Send`
+   = note: required because it appears within the type `(&App, &Tick)`
+note: required because it appears within the type `PhantomData<(&App, &Tick)>`
+  --> $RUST/core/src/marker.rs
+   |
+   | pub struct PhantomData<T: PointeeSized>;
+   |            ^^^^^^^^^^^
+note: required because it appears within the type `Publishing<'_, '_, App, Tick, nject::__private::Both<nject::__private::Group<__nject_module_events_Ticks>, nject::__private::Nil>, nject::__private::Machine<nject::__private::Await<<tick<'_> as Handler<&Tick>>::Output>>>`
+  --> src/event.rs
+   |
+   | pub struct Publishing<'prov, 'e, P, E, L, S> {
+   |            ^^^^^^^^^^
+note: required by a bound in `spawn`
+  --> tests/ui/messaging/publish_future_not_send.rs:18:22
+   |
+18 | fn spawn<F: Future + Send>(_: F) {}
+   |                      ^^^^ required by this bound in `spawn`
