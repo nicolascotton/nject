@@ -22,7 +22,8 @@ fn on_event(_: &Event) {}
 #[module]
 struct Scoped;
 
-// A scope has no subscribers of its own: neither alone, nor on a scope field.
+// A scope has no subscribers of its own: neither alone, nor on a scope field, which the scope still
+// has.
 #[provider]
 #[scope(#[subscribe(on_event)])]
 struct ScopeAlone;
@@ -31,4 +32,6 @@ struct ScopeAlone;
 #[scope(#[subscribe(on_event)] #[import] Scoped)]
 struct ScopeField;
 
-fn main() {}
+fn main() {
+    ScopeField.scope().publish(&Event).now();
+}

@@ -94,6 +94,8 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         &events_key,
     );
     let own_events = crate::subscribe::own_events(&events_key, &subscriptions);
+    // An invalid scope is reported alone: the provider is still generated, rather than its
+    // fallback, so that its uses add no misleading errors.
     let scope_output = gen_scope_output(ScopeInput {
         visibility: &input.vis,
         ident,
@@ -107,7 +109,8 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         provide_input_attr: &provide_input_attr,
         scope_input_attr: &scope_attr,
         subscriptions: &subscriptions,
-    })?;
+    })
+    .unwrap_or_else(|e| e.to_compile_error());
 
     // The provider's impl of `Provider` for every type comes with its sources.
     let core_output = gen_methods(ident, &generic_params, &generic_keys, &where_predicates);

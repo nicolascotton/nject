@@ -18,7 +18,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::{
     Field, GenericParam, Ident, Lifetime, LifetimeParam, Token, Type,
     ext::IdentExt,
-    parse::{Parse, ParseStream},
+    parse::{Parse, ParseStream, Parser},
     punctuated::Punctuated,
     spanned::Spanned,
 };
@@ -103,29 +103,49 @@ pub(super) fn gen_scope_output(
     let mut scope_generic_keys = vec![quote! {'scope}];
     scope_generic_keys.extend_from_slice(generic_keys);
 
-    if let Some(subscribe) = scope_input_attr.iter().find_map(|a| scope_subscribe(a)) {
-        return Err(syn::Error::new(
-            subscribe.span(),
-            "a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)",
-        ));
+    // Errors that the scope is generated without, as for an invalid `#[provide]` (see
+    // `provide_errors`): a `#[subscribe]`, left out, and an `#[import]` or `#[arg]` with args,
+    // taken without them. The scope's uses then add no misleading errors.
+    let mut reported = Vec::new();
+    let mut scope_fields = Vec::new();
+    for attr in scope_input_attr {
+        let subscribed = attr
+            .parse_args()
+            .ok()
+            .map(without_subscribes)
+            .filter(|(_, subscribes)| !subscribes.is_empty());
+        let field = match subscribed {
+            // Parsed without its `#[subscribe]`s, if it has more.
+            Some((tokens, subscribes)) => {
+                reported.extend(subscribes);
+                if tokens.is_empty() {
+                    continue;
+                }
+                parse_scope_field.parse2(tokens)
+            }
+            None => attr.parse_args_with(parse_scope_field),
+        };
+        let field = field.map_err(|e| {
+            error::combine(
+                syn::Error::new(attr.span(), "Unable to parse scope field."),
+                e,
+            )
+        })?;
+        scope_fields.push(field);
     }
-    let scope_fields = scope_input_attr
-        .iter()
-        .map(|a| {
-            a.parse_args_with(parse_scope_field).map_err(|e| {
-                error::combine(syn::Error::new(a.span(), "Unable to parse scope field."), e)
-            })
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
-    for field in &scope_fields {
-        for attr in &field.attrs {
-            if attr.path().is_ident("import") {
-                ensure_path_only_attr(attr, "import")?;
-            } else if attr.path().is_ident("arg") {
-                ensure_path_only_attr(attr, "arg")?;
+    for field in &mut scope_fields {
+        for attr in &mut field.attrs {
+            for name in ["import", "arg"] {
+                if attr.path().is_ident(name)
+                    && let Err(e) = ensure_path_only_attr(attr, name)
+                {
+                    reported.push(e);
+                    attr.meta = syn::Meta::Path(attr.path().clone());
+                }
             }
         }
     }
+    let scope_fields = scope_fields;
     // The `#[provide]`s of the scope fields are generated with the provider's. An invalid one is
     // reported and skipped: the provider and its scopes are still generated, so their uses don't
     // add misleading errors.
@@ -525,7 +545,8 @@ pub(super) fn gen_scope_output(
             #self_injectable
         })
     }).collect::<syn::Result<Vec<_>>>()?;
-    Ok(quote! {#(#scope_outputs)* #(#provide_errors)*})
+    let reported = reported.iter().map(syn::Error::to_compile_error);
+    Ok(quote! {#(#scope_outputs)* #(#provide_errors)* #(#reported)*})
 }
 
 // Converts a snake case string to a pascal case string
@@ -543,16 +564,35 @@ fn snake_to_pascal(snake: &str) -> String {
         .collect()
 }
 
-/// A `#[subscribe]` in `#[scope(..)]`, alone or on a field: a scope has no subscribers of its own.
-fn scope_subscribe(attr: &syn::Attribute) -> Option<syn::Attribute> {
-    attr.parse_args_with(|input: ParseStream| {
-        let attrs = syn::Attribute::parse_outer(input)?;
-        input.parse::<proc_macro2::TokenStream>()?;
-        Ok(attrs)
-    })
-    .ok()?
-    .into_iter()
-    .find(|a| a.path().is_ident("subscribe"))
+/// The tokens of a `#[scope(..)]` without its `#[subscribe]`s, alone or on its field, and an error
+/// for each: a scope has no subscribers of its own.
+fn without_subscribes(
+    tokens: proc_macro2::TokenStream,
+) -> (proc_macro2::TokenStream, Vec<syn::Error>) {
+    use proc_macro2::{Delimiter, TokenTree};
+    let (mut kept, mut errors) = (Vec::new(), Vec::new());
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        let subscribe = match (&token, tokens.peek()) {
+            (TokenTree::Punct(pound), Some(TokenTree::Group(group))) => {
+                pound.as_char() == '#'
+                    && group.delimiter() == Delimiter::Bracket
+                    && matches!(group.stream().into_iter().next(),
+                        Some(TokenTree::Ident(i)) if i == "subscribe")
+            }
+            _ => false,
+        };
+        if !subscribe {
+            kept.push(token);
+            continue;
+        }
+        let group = tokens.next();
+        errors.push(syn::Error::new_spanned(
+            quote! { #token #group },
+            "a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)",
+        ));
+    }
+    (kept.into_iter().collect(), errors)
 }
 
 fn parse_scope_field(input: ParseStream) -> syn::Result<Field> {
