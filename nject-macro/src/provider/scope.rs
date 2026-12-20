@@ -103,6 +103,12 @@ pub(super) fn gen_scope_output(
     let mut scope_generic_keys = vec![quote! {'scope}];
     scope_generic_keys.extend_from_slice(generic_keys);
 
+    if let Some(subscribe) = scope_input_attr.iter().find_map(|a| scope_subscribe(a)) {
+        return Err(syn::Error::new(
+            subscribe.span(),
+            "a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)",
+        ));
+    }
     let scope_fields = scope_input_attr
         .iter()
         .map(|a| {
@@ -535,6 +541,18 @@ fn snake_to_pascal(snake: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A `#[subscribe]` in `#[scope(..)]`, alone or on a field: a scope has no subscribers of its own.
+fn scope_subscribe(attr: &syn::Attribute) -> Option<syn::Attribute> {
+    attr.parse_args_with(|input: ParseStream| {
+        let attrs = syn::Attribute::parse_outer(input)?;
+        input.parse::<proc_macro2::TokenStream>()?;
+        Ok(attrs)
+    })
+    .ok()?
+    .into_iter()
+    .find(|a| a.path().is_ident("subscribe"))
 }
 
 fn parse_scope_field(input: ParseStream) -> syn::Result<Field> {

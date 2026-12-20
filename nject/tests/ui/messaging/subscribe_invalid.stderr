@@ -4,6 +4,18 @@ error: `#[subscribe(..)]` lists functions marked `#[subscriber]`: `#[subscribe(o
 13 | #[subscribe()]
    | ^^^^^^^^^^^^^^
 
+error: a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)
+  --> tests/ui/messaging/subscribe_invalid.rs:27:9
+   |
+27 | #[scope(#[subscribe(on_event)])]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
+error: a scope has no subscribers of its own: it runs those of its provider and of its imports. List them with `#[subscribe(..)]` on the provider, or on a module that the scope imports (`#[scope(#[import] Module)]`)
+  --> tests/ui/messaging/subscribe_invalid.rs:31:9
+   |
+31 | #[scope(#[subscribe(on_event)] #[import] Scoped)]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
 error[E0107]: struct takes 0 lifetime arguments but 1 lifetime argument was supplied
  --> tests/ui/messaging/subscribe_invalid.rs:9:13
   |
@@ -13,20 +25,25 @@ error[E0107]: struct takes 0 lifetime arguments but 1 lifetime argument was supp
   |             ^^^^^^
 
 error[E0277]: `handle` is not a subscriber
- --> tests/ui/messaging/subscribe_invalid.rs:9:13
-  |
-9 | #[subscribe(handle)]
-  |             ^^^^^^ listed by `#[subscribe]`
-  |
+  --> tests/ui/messaging/subscribe_invalid.rs:9:13
+   |
+ 9 | #[subscribe(handle)]
+   |             ^^^^^^ listed by `#[subscribe]`
+   |
 help: the trait `nject::__private::Subscription` is not implemented for `handle`
- --> tests/ui/messaging/subscribe_invalid.rs:5:1
-  |
-5 | #[handler]
-  | ^^^^^^^^^^
-  = note: `#[subscribe(..)]` lists functions marked `#[subscriber]`
+  --> tests/ui/messaging/subscribe_invalid.rs:5:1
+   |
+ 5 | #[handler]
+   | ^^^^^^^^^^
+   = note: `#[subscribe(..)]` lists functions marked `#[subscriber]`
+help: the trait `nject::__private::Subscription` is implemented for `on_event<'static>`
+  --> tests/ui/messaging/subscribe_invalid.rs:18:1
+   |
+18 | #[subscriber]
+   | ^^^^^^^^^^^^^
 note: required by a bound in `nject::__private::event_id`
- --> src/event.rs
-  |
-  | pub const fn event_id<S: Subscription>() -> TypeId {
-  |                          ^^^^^^^^^^^^ required by this bound in `event_id`
-  = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)
+  --> src/event.rs
+   |
+   | pub const fn event_id<S: Subscription>() -> TypeId {
+   |                          ^^^^^^^^^^^^ required by this bound in `event_id`
+   = note: this error originates in the attribute macro `handler` which comes from the expansion of the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)
