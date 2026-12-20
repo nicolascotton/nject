@@ -38,7 +38,9 @@ jobs:
       - name: Build examples
         run: cargo build --workspace --bins --verbose
       - name: Check without default features
-        run: cargo check -p nject --no-default-features --lib
+        run: |
+          cargo check -p nject --no-default-features --lib
+          cargo check -p nject --no-default-features --lib --features messaging
       - name: Check a target without atomic compare-and-swap
         # Without `std`, which `LazyLock` needs.
         run: |
