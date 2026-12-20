@@ -33,7 +33,7 @@
 //! same provider.
 //!
 //! `#[inject(..)]` on a dependency goes to its field, which the provider then creates with it, as
-//! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying it: the
+//! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying only it: the
 //! function keeps its other attributes.
 
 use crate::core::{fresh_ident, rename_lifetime};
@@ -119,6 +119,15 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     };
     let message = message?;
     let dependencies = arguments.collect::<syn::Result<Vec<_>>>()?;
+    let mut attrs = std::iter::once(message)
+        .chain(dependencies.iter().copied())
+        .flat_map(|a| &a.attrs);
+    if let Some(attr) = attrs.find(|a| mentions_inject(&a.meta) && !is_inject(a)) {
+        return Err(syn::Error::new(
+            attr.span(),
+            "a `#[cfg_attr]` giving `#[inject(..)]` can't give other attributes: the `inject` goes to the field of the dependency, and the argument keeps the others. Give them in a `#[cfg_attr]` of their own (ex: `#[cfg_attr(test, inject(..))] #[cfg_attr(test, allow(..))]`)",
+        ));
+    }
     if let Some(attr) = message.attrs.iter().find(|a| is_inject(a)) {
         let message = match kind {
             Kind::Handler => {
@@ -393,16 +402,37 @@ fn is_inject(attr: &Attribute) -> bool {
 }
 
 fn injects(meta: &Meta) -> bool {
+    applies_inject(meta, true)
+}
+
+/// Whether an attribute gives `#[inject(..)]`, maybe among others (see `is_inject`).
+fn mentions_inject(meta: &Meta) -> bool {
+    applies_inject(meta, false)
+}
+
+/// Whether `meta` is `#[inject(..)]`, or a `#[cfg_attr]` applying it, at any depth: only it if
+/// `only`, else maybe among others.
+fn applies_inject(meta: &Meta, only: bool) -> bool {
     if meta.path().is_ident("inject") {
         return true;
     }
     let Meta::List(list) = meta else {
         return false;
     };
-    list.path.is_ident("cfg_attr")
-        && list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|metas| metas.len() > 1 && metas.iter().skip(1).all(injects))
+    if !list.path.is_ident("cfg_attr") {
+        return false;
+    }
+    let Ok(metas) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) else {
+        return false;
+    };
+    let mut applied = metas.iter().skip(1).peekable();
+    if applied.peek().is_none() {
+        return false;
+    }
+    match only {
+        true => applied.all(|m| applies_inject(m, true)),
+        false => applied.any(|m| applies_inject(m, false)),
+    }
 }
 
 /// The function, without the `#[inject(..)]` of its arguments, which go to the fields of its struct:
@@ -411,7 +441,8 @@ pub(crate) fn without_injects(function: &ItemFn) -> ItemFn {
     let mut function = function.clone();
     for argument in &mut function.sig.inputs {
         if let FnArg::Typed(argument) = argument {
-            argument.attrs.retain(|a| !is_inject(a));
+            // With those giving it among others, which are an error: reported alone.
+            argument.attrs.retain(|a| !mentions_inject(&a.meta));
         }
     }
     function
