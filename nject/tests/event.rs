@@ -324,6 +324,30 @@ fn a_module_that_several_imports_give_should_run_its_subscribers_once_at_its_fir
 }
 
 #[test]
+fn the_instances_of_a_generic_module_should_run_its_subscribers_once() {
+    // Its subscribers aren't generic, and the provider creates their dependencies: each instance
+    // would run them again, the same.
+    #[module]
+    #[subscribe(audit_renamed)]
+    struct Repository<T>(std::marker::PhantomData<T>);
+    #[provider]
+    struct Provider(
+        #[import] Repository<u8>,
+        #[import] Repository<u16>,
+        #[provide] Log,
+    );
+
+    let provider = Provider(
+        Repository(std::marker::PhantomData),
+        Repository(std::marker::PhantomData),
+        Log::default(),
+    );
+    provider.publish(&Renamed("rice")).now();
+
+    assert_eq!(provider.2.entries(), ["renamed rice"]);
+}
+
+#[test]
 fn a_subscriber_should_get_the_dependencies_that_its_inject_attributes_give() {
     #[subscriber]
     fn tagged(event: &Renamed, log: &Log, #[inject("renamed to")] tag: &'static str) {

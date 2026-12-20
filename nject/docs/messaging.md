@@ -268,13 +268,17 @@ assert_eq!(*app.1.0.borrow(), ["created ada", "created 7"]);
 A module gives the subscribers of the modules it imports only when it forwards
 them with `#[export] #[import]`, as it does their exports. A module's subscribers
 run once for each event, at the first place the imports give them, even when
-several imports forward the module, or the provider imports it twice: the
-provider creates their dependencies, so running them again would repeat them.
-Listing a subscriber twice doesn't compile. A scope runs the
-subscribers of its provider's imports, then of its own imports, then the
-provider's own. Since the future creates the dependencies from the provider, it
-can be sent between threads only if the provider can be shared between them: a
-provider with a `Lazy<T>` field can't, a provider with a `LazyLock<T>` can.
+several imports forward the module, the provider imports it twice, or imports
+several instances of a generic module: the provider creates their dependencies,
+so running them again would repeat them. A module or provider listing a
+subscriber twice doesn't compile, but two modules listing the same subscriber
+each run it. A scope runs the subscribers of its provider's imports, then of its
+own imports, then the provider's own.
+
+The future borrows the provider, which creates the dependencies, and the event.
+It can be sent between threads only if both can be shared between them (`Sync`),
+and the futures of the async subscribers can be sent: a provider with a `Lazy<T>`
+field can't be shared, one with a `LazyLock<T>` can, if `T` can be.
 
 Generic code requires `Publish<'p, 'e, E>`, whose `Output` and `Future` it can
 bound (ex: `Output = Result<(), MyError>`, `Future: Send`), and publishes with
