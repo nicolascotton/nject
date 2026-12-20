@@ -155,9 +155,9 @@ With the `messaging` feature, mark a function `#[handler]` to make it handle the
 message it takes first. A provider's `send(message)` creates the function's other
 arguments, then calls it, and returns what it returns: a future, for an `async fn`.
 
-An event can have any number of `#[subscriber]` functions, which modules list with
-`#[subscribe(..)]`: `publish(&event)` runs those of the imported modules, in import
-order. See [messaging][messaging].
+An event can have any number of `#[subscriber]` functions, which modules and providers
+list with `#[subscribe(..)]`: `publish(&event)` runs those of the imported modules, in
+import order, then the provider's own. See [messaging][messaging].
 
 ## Further reading
 
