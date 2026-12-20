@@ -667,6 +667,70 @@ fn dropping_a_publish_whose_subscriber_panicked_should_drop_its_future_once() {
     assert_eq!(provider.2.entries(), ["before", "dropped"]);
 }
 
+mod panicking_after_waiting {
+    use super::*;
+
+    pub struct Crash;
+
+    #[subscriber]
+    async fn first(_: &Crash, log: &Log) {
+        log.record("first");
+    }
+
+    /// Holds a string while it waits.
+    #[subscriber]
+    async fn waits(_: &Crash, log: &Log) {
+        let text = String::from("waits ends");
+        wait().await;
+        log.record(text);
+    }
+
+    /// Panics when first polled. Its future, in the storage that the future of `waits` held, is
+    /// larger, and full of `0x03` bytes: dropping the future of `waits` in its place would read
+    /// them as a state holding a string, and free it.
+    #[subscriber]
+    async fn panics(_: &Crash, bytes: [u8; 256]) {
+        let _bytes = bytes;
+        panic!("panics");
+    }
+
+    #[module]
+    #[subscribe(first)]
+    pub struct Before;
+
+    /// The second list of the provider's, with two subscribers: the steps of a second list are
+    /// counted from the end of the first.
+    #[module]
+    #[subscribe(waits, panics)]
+    pub struct After;
+
+    #[provider]
+    #[provide([u8; 256], [3; 256])]
+    pub struct Provider(
+        #[import] pub Before,
+        #[import] pub After,
+        #[provide] pub Log,
+    );
+}
+
+#[test]
+fn dropping_a_publish_whose_subscriber_panicked_after_another_waited_should_drop_only_its_future() {
+    use panicking_after_waiting::*;
+    let provider = Provider(Before, After, Log::default());
+    let mut context = Context::from_waker(Waker::noop());
+    {
+        let mut publishing = pin!(provider.publish(&Crash));
+        assert!(publishing.as_mut().poll(&mut context).is_pending());
+        // `waits` ends, then `panics` panics.
+        let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            publishing.as_mut().poll(&mut context)
+        }));
+        assert!(polled.is_err());
+    }
+
+    assert_eq!(provider.2.entries(), ["first", "waits ends"]);
+}
+
 #[test]
 fn a_subscriber_should_borrow_dependencies_that_are_not_sync() {
     struct Tick;

@@ -80,11 +80,12 @@ where
         };
         // SAFETY: the step is that of the storage, which holds the future of the subscriber at
         // that step if it is running (see `Run::poll`): it started at 0, without a future, and
-        // each poll writes the new step back (see `Polling`).
+        // each poll writes the new step back, even when a subscriber panics (see `Polling`).
         unsafe {
             L::poll(
                 machine.storage.as_mut_ptr(),
                 &mut step.at,
+                0,
                 this.provider,
                 this.event,
                 cx,
@@ -370,12 +371,13 @@ impl<'prov, 'e, P, E, K: Events<List: Run<'prov, 'e, P, E>>> Run<'prov, 'e, P, E
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         // SAFETY: the same list (see `Run::poll`).
-        unsafe { K::List::poll(storage, step, provider, event, cx) }
+        unsafe { K::List::poll(storage, step, base, provider, event, cx) }
     }
 }
 
@@ -566,20 +568,25 @@ pub trait Steps<'prov, 'e, E> {
 
 /// Runs the subscribers of a list from a step (see `Storage`), creating each subscriber's handler
 /// with `P` when its turn comes.
+///
+/// The steps are those of the publish, which every list advances itself, rather than a count of
+/// its own: those of a list start at `base`, its first. Whenever a subscriber panics, the step
+/// then tells which future the storage holds, so that dropping the publish drops that one.
 #[doc(hidden)]
 pub trait Run<'prov, 'e, P, E>: Steps<'prov, 'e, E> {
     /// Runs the subscribers from `*step`, until one waits (`Pending`, `*step` being its step), or
-    /// until all ran (`Ready`, `*step` being `Storage::STEPS`).
+    /// until all ran (`Ready`, `*step` being `base + Storage::STEPS`).
     ///
     /// # Safety
     ///
-    /// `*step` is at most `Storage::STEPS`, and `storage` points to the storage of the list, valid
-    /// and pinned: it holds the future of the subscriber whose step is `*step` if that subscriber
-    /// is async and running, and no other. On return, it holds the future of the subscriber at the
-    /// new step in the same way.
+    /// `*step` is in `base..=base + Storage::STEPS`, and `storage` points to the storage of the
+    /// list, valid and pinned: it holds the future of the subscriber whose step is `*step` if that
+    /// subscriber is async and running, and no other. When it returns, or unwinds, it holds the
+    /// future of the subscriber at the new step in the same way.
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -731,6 +738,7 @@ impl<'prov, 'e, P, E> Run<'prov, 'e, P, E> for Nil {
     unsafe fn poll(
         _: *mut Skip,
         _: &mut usize,
+        _: usize,
         _: &'prov P,
         _: &'e E,
         _: &mut Context<'_>,
@@ -760,13 +768,16 @@ where
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         // SAFETY: the same list (see `Run::poll`).
         unsafe {
-            <Leaf<E, S> as LeafRun<'prov, 'e, P, E, S>>::poll(storage, step, provider, event, cx)
+            <Leaf<E, S> as LeafRun<'prov, 'e, P, E, S>>::poll(
+                storage, step, base, provider, event, cx,
+            )
         }
     }
 }
@@ -799,6 +810,7 @@ pub trait LeafRun<'prov, 'e, P, E, S>: LeafSteps<'prov, 'e, E, S> {
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -828,6 +840,7 @@ impl<'prov, 'e, P, E, S, Async> LeafRun<'prov, 'e, P, E, S> for (Bool<false>, As
     unsafe fn poll(
         _: *mut Skip,
         _: &mut usize,
+        _: usize,
         _: &'prov P,
         _: &'e E,
         _: &mut Context<'_>,
@@ -864,15 +877,17 @@ where
     unsafe fn poll(
         _: *mut Call,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         _: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        if *step != 0 {
+        if *step != base {
             // It ran.
             return Poll::Ready(Outcome::ok());
         }
-        *step = 1;
+        // The step first: if the subscriber panics, the publish doesn't run it again.
+        *step = base + 1;
         Poll::Ready(provider.provide().handle(event))
     }
 }
@@ -915,19 +930,20 @@ where
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         let future = storage.cast::<<S::Handler<'prov> as Handler<&'e E>>::Output>();
-        if *step == 0 {
+        if *step == base {
             // The handler, and its dependencies, are created when its turn comes.
             let handler: S::Handler<'prov> = provider.provide();
             // SAFETY: before the subscriber runs, the storage holds no future (see `Run::poll`).
             unsafe { future.write(handler.handle(event)) };
-            *step = 1;
+            *step = base + 1;
         }
-        if *step != 1 {
+        if *step != base + 1 {
             // Its future is done.
             return Poll::Ready(Outcome::ok());
         }
@@ -935,7 +951,7 @@ where
         let poll = unsafe { Pin::new_unchecked(&mut *future) }.poll(cx);
         if poll.is_ready() {
             // The step first: if dropping the future panics, the publish doesn't drop it again.
-            *step = 2;
+            *step = base + 2;
             // SAFETY: the future is done, and nothing uses it after.
             unsafe { ptr::drop_in_place(future) };
         }
@@ -959,6 +975,7 @@ where
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -966,7 +983,7 @@ where
         // SAFETY: the same list (see `Run::poll`).
         unsafe {
             <Sides<E, A, B> as JoinRun<'prov, 'e, P, E, A, B>>::poll(
-                storage, step, provider, event, cx,
+                storage, step, base, provider, event, cx,
             )
         }
     }
@@ -1000,6 +1017,7 @@ pub trait JoinRun<'prov, 'e, P, E, A, B>: JoinSteps<'prov, 'e, E, A, B> {
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
@@ -1036,28 +1054,29 @@ where
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
-        let first = <A::State as Storage>::STEPS;
-        if *step < first {
+        // The first step of the second list, after those of the first.
+        let second = base + <A::State as Storage>::STEPS;
+        if *step < second {
             // SAFETY: a step of the first list, whose future the storage holds at its start (see
             // `Either`).
-            let poll = unsafe { A::poll(storage.cast(), step, provider, event, cx) };
+            let poll = unsafe { A::poll(storage.cast(), step, base, provider, event, cx) };
             let Poll::Ready(outcome) = poll else {
                 return Poll::Pending;
             };
             if let Some(error) = outcome.stop() {
-                *step = <Self::State as Storage>::STEPS;
+                *step = base + <Self::State as Storage>::STEPS;
                 return Poll::Ready(error);
             }
         }
-        // The first list is done (`*step` is `first`, or more): a step of the second.
-        let mut second = *step - first;
+        // The first list is done (`*step` is `second`, or more): a step of the second, which
+        // advances the same step, so that it tells which future runs even if a subscriber panics.
         // SAFETY: as for the first list.
-        let poll = unsafe { B::poll(storage.cast(), &mut second, provider, event, cx) };
-        *step = first + second;
+        let poll = unsafe { B::poll(storage.cast(), step, second, provider, event, cx) };
         poll.map(|outcome| outcome.stop().unwrap_or_else(Outcome::ok))
     }
 }
@@ -1095,12 +1114,13 @@ impl<'prov, 'e, P, E, A, B: Run<'prov, 'e, P, E>> JoinRun<'prov, 'e, P, E, A, B>
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         // SAFETY: the same list (see `Run::poll`).
-        unsafe { B::poll(storage, step, provider, event, cx) }
+        unsafe { B::poll(storage, step, base, provider, event, cx) }
     }
 }
 
@@ -1127,12 +1147,13 @@ impl<'prov, 'e, P, E, A: Run<'prov, 'e, P, E>, B> JoinRun<'prov, 'e, P, E, A, B>
     unsafe fn poll(
         storage: *mut Self::State,
         step: &mut usize,
+        base: usize,
         provider: &'prov P,
         event: &'e E,
         cx: &mut Context<'_>,
     ) -> Poll<Self::Output> {
         // SAFETY: the same list (see `Run::poll`).
-        unsafe { A::poll(storage, step, provider, event, cx) }
+        unsafe { A::poll(storage, step, base, provider, event, cx) }
     }
 }
 
@@ -1157,6 +1178,7 @@ impl<'prov, 'e, P, E, A, B> JoinRun<'prov, 'e, P, E, A, B> for (Bool<true>, Bool
     unsafe fn poll(
         _: *mut Skip,
         _: &mut usize,
+        _: usize,
         _: &'prov P,
         _: &'e E,
         _: &mut Context<'_>,
