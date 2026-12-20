@@ -31,6 +31,10 @@ jobs:
       # enable it, through its dev-dependency on `nject`, for every package they are built with.
       - name: Run tests with the default features
         run: cargo test --verbose -p nject
+      # A provider publishing to the subscribers of another crate: the test is in that crate, whose
+      # `messaging` feature nject's tests can't enable (see its `Cargo.toml`).
+      - name: Run the messaging tests of an external crate
+        run: cargo test --verbose -p nject-test-external --features messaging
       - name: Build examples
         run: cargo build --workspace --bins --verbose
       - name: Check without default features

@@ -168,3 +168,54 @@ pub mod fields {
     #[scope(#[arg] u8)]
     pub struct Pair<A, B>(#[import] pub A, #[import] pub B);
 }
+
+/// Subscribers and handlers, private, which public modules list, for providers of other crates
+/// (see `tests/messaging.rs`).
+#[cfg(feature = "messaging")]
+pub mod messaging {
+    use nject::{handler, module, subscriber};
+    use std::cell::RefCell;
+
+    /// What the subscribers and handlers did, in order.
+    #[derive(Default)]
+    pub struct Log(pub RefCell<Vec<String>>);
+
+    pub struct Signup(pub &'static str);
+
+    pub struct Rename(pub &'static str);
+
+    mod private {
+        use super::*;
+
+        #[subscriber]
+        fn welcome(event: &Signup, log: &Log) {
+            log.0.borrow_mut().push(format!("welcome {}", event.0));
+        }
+
+        #[subscriber]
+        async fn audit(event: &Signup, log: &Log) -> Result<(), String> {
+            log.0.borrow_mut().push(format!("audit {}", event.0));
+            Ok(())
+        }
+
+        #[handler]
+        fn rename(message: Rename, log: &Log) -> usize {
+            log.0.borrow_mut().push(format!("rename {}", message.0));
+            log.0.borrow().len()
+        }
+
+        #[module]
+        #[subscribe(welcome, audit)]
+        pub struct Accounts;
+    }
+
+    pub use private::Accounts;
+
+    /// Forwards `Accounts`.
+    #[module]
+    pub struct Users(
+        #[import]
+        #[export]
+        pub Accounts,
+    );
+}
