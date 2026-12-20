@@ -33,7 +33,8 @@
 //! same provider.
 //!
 //! `#[inject(..)]` on a dependency goes to its field, which the provider then creates with it, as
-//! on the field of any `#[injectable]` struct: the function keeps its other attributes.
+//! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying it: the
+//! function keeps its other attributes.
 
 use crate::core::{fresh_ident, rename_lifetime};
 use proc_macro2::{Span, TokenStream};
@@ -285,8 +286,14 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         pub struct #name #struct_params #struct_body
     };
     let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
-    let handler_call = given(quote! { #name(message, #(#(#field_cfgs)* self.#field_names),*) });
-    let subscriber_call = given(quote! { #name(event, #(#(#field_cfgs)* self.#field_names),*) });
+    // The param of `handle` giving the message or the event, unless it would shadow the function
+    // it calls (ex: a subscriber named `event`).
+    let param = |param: &str| fresh_ident(format_ident!("{param}"), &name.to_token_stream());
+    let (message_arg, event_arg) = (param("message"), param("event"));
+    let handler_call =
+        given(quote! { #name(#message_arg, #(#(#field_cfgs)* self.#field_names),*) });
+    let subscriber_call =
+        given(quote! { #name(#event_arg, #(#(#field_cfgs)* self.#field_names),*) });
     let impls = match kind {
         Kind::Handler => {
             // A second handler of the same message is a conflicting `Message` impl: reported on
@@ -305,14 +312,14 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
                     type Output = #output;
 
                     #[inline]
-                    fn handle(self, message: #message_ty) -> Self::Output {
+                    fn handle(self, #message_arg: #message_ty) -> Self::Output {
                         #handler_call
                     }
                 }
             }
         }
         Kind::Subscriber => {
-            let event = Lifetime::new(
+            let event_borrow = Lifetime::new(
                 &format!("'{}", fresh_ident(format_ident!("e"), &tokens)),
                 Span::call_site(),
             );
@@ -326,11 +333,11 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             let event_param = fresh_ident(format_ident!("NjectEvent"), &tokens);
             quote! {
                 #(#attrs)*
-                impl<#borrow, #event, #(#event_lifetimes,)* #output_param> ::nject::Handler<&#event #event_ty> for #struct_ty #output_bound {
+                impl<#borrow, #event_borrow, #(#event_lifetimes,)* #output_param> ::nject::Handler<&#event_borrow #event_ty> for #struct_ty #output_bound {
                     type Output = #output;
 
                     #[inline]
-                    fn handle(self, event: &#event #event_ty) -> Self::Output {
+                    fn handle(self, #event_arg: &#event_borrow #event_ty) -> Self::Output {
                         #subscriber_call
                     }
                 }
@@ -371,12 +378,27 @@ struct Field {
     cfgs: Vec<Attribute>,
 }
 
+/// Whether an attribute gives a dependency: `#[inject(..)]`, or a `#[cfg_attr]` applying only it,
+/// which goes to the field as is, as on the field of an `#[injectable]` struct.
 fn is_inject(attr: &Attribute) -> bool {
-    attr.path().is_ident("inject")
+    injects(&attr.meta)
+}
+
+fn injects(meta: &Meta) -> bool {
+    if meta.path().is_ident("inject") {
+        return true;
+    }
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.path.is_ident("cfg_attr")
+        && list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|metas| metas.len() > 1 && metas.iter().skip(1).all(injects))
 }
 
 /// The function, without the `#[inject(..)]` of its arguments, which go to the fields of its struct:
-/// an argument can't have an attribute macro.
+/// an argument can't have an attribute macro (see `is_inject`).
 pub(crate) fn without_injects(function: &ItemFn) -> ItemFn {
     let mut function = function.clone();
     for argument in &mut function.sig.inputs {

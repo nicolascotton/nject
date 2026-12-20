@@ -221,6 +221,23 @@ fn a_handler_should_get_the_dependencies_that_its_inject_attributes_give() {
 }
 
 #[test]
+fn a_handler_should_get_the_dependencies_that_a_cfg_attr_injects() {
+    struct Count;
+    #[handler]
+    fn count(
+        _: Count,
+        #[cfg_attr(test, inject(3))] injected: u8,
+        #[cfg_attr(test, cfg_attr(test, inject(4)))] nested: u8,
+        // Not injected: the provider gives it.
+        #[cfg_attr(not(test), inject(unreachable!()))] config: &Config,
+    ) -> usize {
+        usize::from(injected + nested) + config.greeting.len()
+    }
+
+    assert_eq!(app().send(Count), 12);
+}
+
+#[test]
 fn an_inject_attribute_should_name_the_lifetimes_of_the_handler() {
     struct Spell;
     // Clippy would find `'a` needless once the attribute is gone, which breaks without it.
@@ -257,6 +274,17 @@ fn a_handler_should_leave_out_the_arguments_that_cfg_removes() {
 
     assert_eq!(app().send(Pick), "Hello Hello, Ada!");
     assert_eq!(app().send(Nothing), 0);
+}
+
+#[test]
+fn a_handler_named_message_should_get_its_message() {
+    struct Ping(u8);
+    #[handler]
+    fn message(message: Ping, config: &Config) -> usize {
+        usize::from(message.0) + config.greeting.len()
+    }
+
+    assert_eq!(app().send(Ping(1)), 6);
 }
 
 #[test]

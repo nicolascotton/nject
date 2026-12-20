@@ -373,6 +373,25 @@ fn a_subscriber_without_dependencies_should_be_called_with_the_event() {
 }
 
 #[test]
+fn a_subscriber_named_event_should_get_its_event() {
+    struct Tick(&'static str);
+    #[subscriber]
+    fn event(event: &Tick, log: &Log) {
+        log.record(event.0);
+    }
+    #[module]
+    #[subscribe(event)]
+    struct Clock;
+    #[provider]
+    struct Provider(#[import] Clock, #[provide] Log);
+
+    let provider = Provider(Clock, Log::default());
+    provider.publish(&Tick("tick")).now();
+
+    assert_eq!(provider.1.entries(), ["tick"]);
+}
+
+#[test]
 #[allow(elided_lifetimes_in_paths)]
 fn a_sync_subscriber_should_accept_lifetimes_hidden_in_paths() {
     #[subscriber]
