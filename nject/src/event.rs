@@ -19,7 +19,7 @@ use crate::type_selection::{Bool, same};
 use crate::{Handler, Provider};
 use core::any::TypeId;
 use core::future::Future;
-use core::marker::{PhantomData, gca};
+use core::marker::{PhantomData, PhantomPinned, gca};
 use core::mem::{ManuallyDrop, MaybeUninit};
 use core::pin::Pin;
 use core::ptr;
@@ -31,6 +31,8 @@ use core::task::{Context, Poll};
 /// Await it to run every subscriber, each in turn: a sync subscriber runs when its turn comes,
 /// and an async one when the future is polled. Each subscriber's handler is created when its turn
 /// comes. Run it with [`now`](Publishing::now) when every subscriber of the event is sync.
+///
+/// It is never `Unpin`: it is polled pinned, so that a publish polled can't run again with `now`.
 ///
 /// Publishing gives `()`, or the first error of a subscriber that can fail (`Result<(), E>`),
 /// after which the next ones don't run.
@@ -48,11 +50,15 @@ pub struct Publishing<'prov, 'e, P, E, L, S> {
     provider: &'prov P,
     event: &'e E,
     list: PhantomData<fn() -> L>,
+    /// A publish is polled pinned, even when its subscribers are all sync: once polled, it can't
+    /// be moved out of its pin to run them again with `now`.
+    pinned: PhantomPinned,
 }
 
 impl<'prov, 'e, P, E, L, S> Publishing<'prov, 'e, P, E, L, S> {
     /// Runs every subscriber now, without an executor: they must all be sync. Like the future,
-    /// it gives `()`, or the first error of a subscriber that can fail.
+    /// it gives `()`, or the first error of a subscriber that can fail. A publish that was polled
+    /// can't run with it: it is pinned.
     #[inline]
     pub fn now(self) -> <L as Steps<'prov, 'e, E>>::Output
     where
@@ -220,6 +226,7 @@ pub fn publish<'prov, 'e, P, E, L: Steps<'prov, 'e, E>>(
         provider,
         event,
         list: PhantomData,
+        pinned: PhantomPinned,
     }
 }
 

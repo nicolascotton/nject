@@ -1,0 +1,24 @@
+error[E0277]: `PhantomPinned` cannot be unpinned
+  --> tests/ui/messaging/publish_now_after_poll.rs:22:22
+   |
+22 |     let _ = Pin::new(&mut publishing).poll(&mut context);
+   |             -------- ^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: within `Publishing<'_, '_, App, Tick, nject::__private::Both<nject::__private::Group<__nject_module_events_Clock>, nject::__private::Nil>, nject::__private::Machine<nject::__private::Call>>`, the trait `Unpin` is not implemented for `PhantomPinned`
+   = note: consider using the `pin!` macro
+           consider using `Box::pin` if you need to access the pinned value outside of the current scope
+note: required because it appears within the type `Publishing<'_, '_, App, Tick, nject::__private::Both<nject::__private::Group<__nject_module_events_Clock>, nject::__private::Nil>, nject::__private::Machine<nject::__private::Call>>`
+  --> src/event.rs
+   |
+   | pub struct Publishing<'prov, 'e, P, E, L, S> {
+   |            ^^^^^^^^^^
+note: required by a bound in `Pin::<Ptr>::new`
+  --> $RUST/core/src/pin.rs
+   |
+   | impl<Ptr: Deref<Target: Unpin>> Pin<Ptr> {
+   |                         ^^^^^ required by this bound in `Pin::<Ptr>::new`
+...
+   |     pub const fn new(pointer: Ptr) -> Pin<Ptr> {
+   |
