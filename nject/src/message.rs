@@ -28,36 +28,25 @@ use core::task::{Context, Poll};
 /// ```
 ///
 /// A message has a single handler: a second function taking the same type is a conflicting
-/// implementation of `Message`. To handle a message that `#[handler]` can't (ex: a generic one),
-/// implement it by hand, with an [`Injectable`](crate::Injectable) handler:
+/// implementation of `Message`. It can borrow, and be generic, as can its handler:
 ///
 /// ```rust
-/// use nject::{Handler, Message, injectable, provider};
+/// use nject::{handler, provider};
+/// use std::fmt::Display;
 ///
-/// struct Wrap<T>(T);
+/// struct Wrap<'a, T>(&'a T);
 ///
-/// #[injectable]
-/// struct WrapHandler<'a> {
-///     prefix: &'a str,
-/// }
-///
-/// impl<T: std::fmt::Display> Message for Wrap<T> {
-///     type Handler<'prov> = WrapHandler<'prov>;
-/// }
-///
-/// impl<T: std::fmt::Display> Handler<Wrap<T>> for WrapHandler<'_> {
-///     type Output = String;
-///
-///     fn handle(self, message: Wrap<T>) -> String {
-///         format!("{}{}", self.prefix, message.0)
-///     }
+/// #[handler]
+/// fn wrap<T: Display>(message: Wrap<'_, T>, prefix: &str) -> String {
+///     format!("{prefix}{}", message.0)
 /// }
 ///
 /// #[provider]
 /// #[provide(&str, "#")]
 /// struct App;
 ///
-/// assert_eq!(App.send(Wrap(42)), "#42");
+/// assert_eq!(App.send(Wrap(&42)), "#42");
+/// assert_eq!(App.send(Wrap(&"tag")), "#tag");
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no handler",

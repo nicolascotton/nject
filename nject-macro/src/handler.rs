@@ -32,20 +32,24 @@
 //! are renamed to the borrow too: the function is called with every dependency borrowed from the
 //! same provider.
 //!
+//! A message can borrow: its lifetimes are params of the impls, apart from the provider borrow, and
+//! the output names them. A handler can be generic over the types of its message: the struct and the
+//! impls take the function's type and const params, with their bounds (see `Params`).
+//!
 //! `#[inject(..)]` on a dependency goes to its field, which the provider then creates with it, as
 //! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying only it: the
 //! function keeps its other attributes.
 
-use crate::core::{fresh_ident, rename_lifetime};
-use proc_macro2::{Span, TokenStream};
+use crate::core::{fresh_ident, names_lifetime, rename_lifetime};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::visit::{self, Visit};
+use syn::visit::Visit;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, FnArg, GenericParam, Ident, ItemFn, Lifetime, Meta, Pat, PatType, ReturnType,
-    Safety, Token, Type, TypeParamBound,
+    Attribute, FnArg, GenericParam, Generics, Ident, ItemFn, Lifetime, Meta, Pat, PatType,
+    PredicateType, ReturnType, Safety, Signature, Token, Type, TypeParamBound, WherePredicate,
 };
 
 /// What the attribute makes of the function.
@@ -83,21 +87,17 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             ),
         ));
     }
-    if let Some(param) = signature
-        .generics
-        .params
-        .iter()
-        .find(|p| !matches!(p, GenericParam::Lifetime(_)))
+    if kind == Kind::Subscriber
+        && let Some(param) = signature
+            .generics
+            .params
+            .iter()
+            .find(|p| !matches!(p, GenericParam::Lifetime(_)))
     {
-        let message = match kind {
-            Kind::Handler => {
-                "a handler can only be generic over lifetimes: `send` finds it from the type of its message, which must be known. To handle a generic message, implement `nject::Message` and `nject::Handler` by hand"
-            }
-            Kind::Subscriber => {
-                "a subscriber can only be generic over lifetimes: `publish` finds it from the type of its event, which must be known"
-            }
-        };
-        return Err(syn::Error::new(param.span(), message));
+        return Err(syn::Error::new(
+            param.span(),
+            "a subscriber can only be generic over lifetimes: `publish` finds it from the type of its event, which must be known",
+        ));
     }
     let mut arguments = signature.inputs.iter().map(|argument| match argument {
         FnArg::Typed(argument) => Ok(argument),
@@ -168,7 +168,8 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             _ => None,
         })
         .collect::<Vec<_>>();
-    ensure_owned_message(message_ty, &function_lifetimes, kind)?;
+    ensure_nameable(message_ty, kind)?;
+    ensure_found_by_message(&signature.generics, message_ty)?;
     for dependency in &dependencies {
         if let Some(span) = impl_trait(&dependency.ty) {
             return Err(syn::Error::new(
@@ -199,6 +200,19 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         })
     };
     let renamed = |ty: &Type| rename(ty.to_token_stream());
+    // The message, or the event, at any lifetimes: the function's lifetimes that it names are its
+    // own, rather than the provider borrow.
+    let borrowed = Borrowed::new(message_ty, &function_lifetimes, &tokens);
+    if kind == Kind::Handler {
+        ensure_output_borrows_one(signature, &borrowed, &dependencies)?;
+    }
+    let params = Params::new(
+        &signature.generics,
+        &dependencies,
+        &borrowed,
+        &function_lifetimes,
+        &borrow_name,
+    );
 
     let fields = dependencies
         .iter()
@@ -228,11 +242,17 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         is_inject(a) && rename(a.to_token_stream()).to_string() != a.to_token_stream().to_string()
     });
     // What the function returns, as the impls write it, and whether it uses `impl Trait`.
+    // Its elided lifetimes are those of the message, if it borrows: Rust accepts them only when a
+    // single argument does.
     let (returned, opaque) = match &signature.output {
         ReturnType::Default => (quote! { () }, false),
         ReturnType::Type(_, ty) => {
-            let ty = syn::parse2::<Type>(renamed(ty))?;
-            (output_type(&ty, borrow.as_ref()), impl_trait(&ty).is_some())
+            let ty = syn::parse2::<Type>(rename(borrowed.rename(ty.to_token_stream())))?;
+            let elided = borrowed.lifetimes.first().map(|(fresh, _)| fresh);
+            (
+                output_type(&ty, elided.or(borrow.as_ref())),
+                impl_trait(&ty).is_some(),
+            )
         }
     };
     // It is given through a param bound to it, so that a private type it names doesn't make the
@@ -240,7 +260,7 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     // bound: it is written as is.
     let output_param = (!opaque).then(|| fresh_ident(format_ident!("NjectOutput"), &tokens));
     let output_bound = output_param.as_ref().map(|param| {
-        quote! { where #returned: ::nject::__private::Itself<Itself = #param> }
+        quote! { #returned: ::nject::__private::Itself<Itself = #param>, }
     });
     let returned = match &output_param {
         Some(param) => param.to_token_stream(),
@@ -260,7 +280,14 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     };
 
     let attrs = shared_attrs(&function.attrs);
-    let struct_params = borrow.as_ref().map(|b| quote! { <#b> });
+    let Params { declared, keys, .. } = &params;
+    let struct_params = generics(
+        borrow
+            .iter()
+            .map(ToTokens::to_token_stream)
+            .chain(declared.iter().cloned()),
+    );
+    let struct_bounds = where_clause(&params.on_struct);
     let field_names = fields.iter().map(|f| &f.name).collect::<Vec<_>>();
     let field_types = fields.iter().map(|f| {
         let (ty, borrow) = (&f.ty, &borrow);
@@ -278,31 +305,48 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             #phantom: ::core::marker::PhantomData<&#borrow ()>,
         }
     });
+    // The type params that no dependency uses are those of the message only.
+    let types = &params.types;
+    let phantom_types = (!types.is_empty()).then(|| {
+        let phantom = fresh_ident(format_ident!("nject_types"), &tokens);
+        quote! {
+            #[inject(::core::marker::PhantomData)]
+            #phantom: ::core::marker::PhantomData<fn() -> (#(::core::marker::PhantomData<#types>,)*)>,
+        }
+    });
     let struct_body = quote! {
-        { #(#(#field_cfgs)* #(#field_injects)* #field_names: #field_types,)* #phantom }
+        { #(#(#field_cfgs)* #(#field_injects)* #field_names: #field_types,)* #phantom #phantom_types }
     };
     let handler_lifetime = Lifetime::new("'prov", Span::call_site());
-    let handler_ty = match &borrow {
-        Some(_) => quote! { #name<#handler_lifetime> },
-        None => quote! { #name },
+    let struct_at = |borrow: Option<&Lifetime>| {
+        let args = generics(
+            borrow
+                .into_iter()
+                .map(ToTokens::to_token_stream)
+                .chain(keys.iter().map(ToTokens::to_token_stream)),
+        );
+        quote! { #name #args }
     };
-    let struct_ty = match &borrow {
-        Some(b) => quote! { #name<#b> },
-        None => quote! { #name },
-    };
+    let handler_ty = struct_at(borrow.as_ref().map(|_| &handler_lifetime));
+    let struct_ty = struct_at(borrow.as_ref());
 
     // The struct is public, though hidden, whatever the function's visibility: the `Message` impl
     // of a public message names a handler's, and the type of a publish names a subscriber's, which
     // Rust rejects where a private one isn't visible (ex: publishing in another crate).
     // The struct takes the span of the function's name, which errors about creating it point to.
+    // Its bounds can name private traits, as the function's do.
+    let private_bounds = struct_bounds
+        .is_some()
+        .then(|| quote!(#[allow(private_bounds)]));
     let item = quote_spanned! {name.span()=>
         #(#attrs)*
         #[doc(hidden)]
         #[allow(non_camel_case_types)]
+        #private_bounds
         #[::nject::injectable]
-        pub struct #name #struct_params #struct_body
+        pub struct #name #struct_params #struct_bounds #struct_body
     };
-    let comma = (borrow.is_some() && output_param.is_some()).then(|| quote!(,));
+    let lifetimes = borrowed.lifetimes.iter().map(|(fresh, _)| fresh);
     // The param of `handle` giving the message or the event, unless it would shadow the function
     // it calls (ex: a subscriber named `event`).
     let param = |param: &str| fresh_ident(format_ident!("{param}"), &name.to_token_stream());
@@ -313,11 +357,28 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         given(quote! { #name(#event_arg, #(#(#field_cfgs)* self.#field_names),*) });
     let impls = match kind {
         Kind::Handler => {
+            let message_ty = &borrowed.ty;
+            let message_params = generics(
+                lifetimes
+                    .clone()
+                    .map(ToTokens::to_token_stream)
+                    .chain(declared.iter().cloned()),
+            );
+            let message_bounds = where_clause(&params.on_message);
             // A second handler of the same message is a conflicting `Message` impl: reported on
             // the type of its message.
             let message_impl = quote_spanned! {message_ty.span()=>
-                impl ::nject::Message for #message_ty
+                impl #message_params ::nject::Message for #message_ty #message_bounds
             };
+            let handler_params = generics(
+                borrow
+                    .iter()
+                    .chain(lifetimes)
+                    .map(ToTokens::to_token_stream)
+                    .chain(declared.iter().cloned())
+                    .chain(output_param.iter().map(ToTokens::to_token_stream)),
+            );
+            let handler_bounds = &params.on_handler;
             quote! {
                 #(#attrs)*
                 #message_impl {
@@ -325,7 +386,9 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
                 }
 
                 #(#attrs)*
-                impl<#borrow #comma #output_param> ::nject::Handler<#message_ty> for #struct_ty #output_bound {
+                impl #handler_params ::nject::Handler<#message_ty> for #struct_ty
+                    where #(#handler_bounds,)* #output_bound
+                {
                     type Output = #output;
 
                     #[inline]
@@ -343,14 +406,15 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             let is_async = signature.asyncness.is_some();
             // The event can borrow: the struct handles it at any lifetimes, and the subscription
             // names it at `'static`, since publishing compares events without their lifetimes.
-            let (event_ty, event_lifetimes, static_event) =
-                event_lifetimes(message_ty, &function_lifetimes, &tokens);
+            let (event_ty, static_event) = (&borrowed.ty, &borrowed.at_static);
             // The event through a param bound to it, so that a private event doesn't make the
             // public struct's impl name it (see `nject::__private::Itself`).
             let event_param = fresh_ident(format_ident!("NjectEvent"), &tokens);
             quote! {
                 #(#attrs)*
-                impl<#borrow, #event_borrow, #(#event_lifetimes,)* #output_param> ::nject::Handler<&#event_borrow #event_ty> for #struct_ty #output_bound {
+                impl<#borrow, #event_borrow, #(#lifetimes,)* #output_param> ::nject::Handler<&#event_borrow #event_ty> for #struct_ty
+                    where #output_bound
+                {
                     type Output = #output;
 
                     #[inline]
@@ -554,83 +618,292 @@ impl VisitMut for Opaque {
     }
 }
 
-/// The event a subscriber borrows (`ty`), with the lifetimes it can have: its elided lifetimes, and
-/// the function's lifetime params, which the caller chooses. Gives the event with a fresh lifetime
-/// param for each (the same for each use of a function's lifetime), those params, and the event
-/// with `'static` for each, which publishing compares with others: without their lifetimes.
-/// Function pointers and `Fn(..)` arguments keep their own elision. Lifetimes hidden in paths
-/// (ex: `Renamed` for `Renamed<'a>`) are reported by Rust, on the impls.
-fn event_lifetimes(
-    ty: &Type,
-    function_lifetimes: &[Ident],
-    tokens: &TokenStream,
-) -> (Type, Vec<Lifetime>, Type) {
-    struct Lifetimes<'a> {
-        function_lifetimes: &'a [Ident],
-        tokens: &'a TokenStream,
-        /// The fresh params, and the function's lifetime each stands for, if any.
-        fresh: Vec<(Lifetime, Option<Ident>)>,
-        /// Replaces each lifetime with `'static`, rather than a fresh param.
-        to_static: bool,
-    }
-    impl Lifetimes<'_> {
-        fn replace(&mut self, of: Option<&Ident>, span: Span) -> Lifetime {
-            if self.to_static {
-                return Lifetime::new("'static", span);
-            }
-            if let Some(of) = of
-                && let Some((fresh, _)) = self.fresh.iter().find(|(_, f)| f.as_ref() == Some(of))
-            {
-                return fresh.clone();
-            }
-            let name = fresh_ident(format_ident!("ev{}", self.fresh.len()), self.tokens);
-            let fresh = Lifetime::new(&format!("'{name}"), Span::call_site());
-            self.fresh.push((fresh.clone(), of.cloned()));
-            Lifetime {
-                apostrophe: span,
-                ..fresh
-            }
+/// The message of a handler, or the event a subscriber borrows, at any lifetimes: its elided
+/// lifetimes, and the function's lifetime params, which the caller chooses. Function pointers and
+/// `Fn(..)` arguments keep their own elision. Lifetimes hidden in paths (ex: `Renamed` for
+/// `Renamed<'a>`) are reported by Rust, on the impls.
+struct Borrowed {
+    /// The type, with a fresh lifetime param for each lifetime (the same for each use of a
+    /// function's lifetime).
+    ty: Type,
+    /// Those params, and the function's lifetime each stands for, if any.
+    lifetimes: Vec<(Lifetime, Option<Ident>)>,
+    /// The type with `'static` for each, which publishing compares with others: without their
+    /// lifetimes.
+    at_static: Type,
+}
+
+impl Borrowed {
+    fn new(ty: &Type, function_lifetimes: &[Ident], tokens: &TokenStream) -> Self {
+        let mut fresh = FreshLifetimes {
+            function_lifetimes,
+            tokens,
+            fresh: Vec::new(),
+            to_static: false,
+        };
+        let mut at_any = ty.clone();
+        fresh.visit_type_mut(&mut at_any);
+        let mut at_static = ty.clone();
+        FreshLifetimes {
+            to_static: true,
+            fresh: Vec::new(),
+            ..fresh
+        }
+        .visit_type_mut(&mut at_static);
+        Self {
+            ty: at_any,
+            lifetimes: fresh.fresh,
+            at_static,
         }
     }
-    impl VisitMut for Lifetimes<'_> {
-        fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
-            if r.lifetime.is_none() {
-                r.lifetime = Some(self.replace(None, r.and_token.span()));
-            }
-            visit_mut::visit_type_reference_mut(self, r);
+
+    /// Whether the message names the function's lifetime `name`.
+    fn names(&self, name: &Ident) -> bool {
+        self.lifetimes
+            .iter()
+            .any(|(_, of)| of.as_ref() == Some(name))
+    }
+
+    /// Renames the function's lifetimes that the message names to its own.
+    fn rename(&self, tokens: TokenStream) -> TokenStream {
+        self.lifetimes.iter().fold(tokens, |tokens, (fresh, of)| {
+            let Some(of) = of else { return tokens };
+            rename_lifetime(tokens, &of.to_string(), &fresh.ident.to_string())
+        })
+    }
+}
+
+/// Replaces the lifetimes of a type (see `Borrowed`).
+struct FreshLifetimes<'a> {
+    function_lifetimes: &'a [Ident],
+    tokens: &'a TokenStream,
+    fresh: Vec<(Lifetime, Option<Ident>)>,
+    /// Replaces each lifetime with `'static`, rather than a fresh param.
+    to_static: bool,
+}
+
+impl FreshLifetimes<'_> {
+    fn replace(&mut self, of: Option<&Ident>, span: Span) -> Lifetime {
+        if self.to_static {
+            return Lifetime::new("'static", span);
         }
-        fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
-            if lifetime.ident == "_" {
-                *lifetime = self.replace(None, lifetime.span());
-            } else if self.function_lifetimes.contains(&lifetime.ident) {
-                let of = lifetime.ident.clone();
-                *lifetime = self.replace(Some(&of), lifetime.span());
-            }
+        if let Some(of) = of
+            && let Some((fresh, _)) = self.fresh.iter().find(|(_, f)| f.as_ref() == Some(of))
+        {
+            return fresh.clone();
         }
-        fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
-        fn visit_parenthesized_generic_arguments_mut(
-            &mut self,
-            _: &mut syn::ParenthesizedGenericArguments,
-        ) {
+        let name = fresh_ident(format_ident!("ev{}", self.fresh.len()), self.tokens);
+        let fresh = Lifetime::new(&format!("'{name}"), Span::call_site());
+        self.fresh.push((fresh.clone(), of.cloned()));
+        Lifetime {
+            apostrophe: span,
+            ..fresh
         }
     }
-    let mut lifetimes = Lifetimes {
-        function_lifetimes,
-        tokens,
-        fresh: Vec::new(),
-        to_static: false,
-    };
-    let mut event = ty.clone();
-    lifetimes.visit_type_mut(&mut event);
-    let mut static_event = ty.clone();
-    Lifetimes {
-        to_static: true,
-        fresh: Vec::new(),
-        ..lifetimes
+}
+
+impl VisitMut for FreshLifetimes<'_> {
+    fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
+        if r.lifetime.is_none() {
+            r.lifetime = Some(self.replace(None, r.and_token.span()));
+        }
+        visit_mut::visit_type_reference_mut(self, r);
     }
-    .visit_type_mut(&mut static_event);
-    let params = lifetimes.fresh.into_iter().map(|(l, _)| l).collect();
-    (event, params, static_event)
+    fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+        if lifetime.ident == "_" {
+            *lifetime = self.replace(None, lifetime.span());
+        } else if self.function_lifetimes.contains(&lifetime.ident) {
+            let of = lifetime.ident.clone();
+            *lifetime = self.replace(Some(&of), lifetime.span());
+        }
+    }
+    fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+    fn visit_parenthesized_generic_arguments_mut(
+        &mut self,
+        _: &mut syn::ParenthesizedGenericArguments,
+    ) {
+    }
+}
+
+/// The type and const params of a handler, which its struct and its impls take, with their bounds
+/// as `where` predicates.
+///
+/// The `Message` impl can't name the provider borrow: a message has a handler for any borrow, so a
+/// bound naming it is required for every one there (`for<'h> T: Load<'h>`). The struct doesn't take
+/// the lifetimes of the message, nor the bounds naming them.
+struct Params {
+    /// Their declarations, without the bounds but `?Sized`.
+    declared: Vec<TokenStream>,
+    keys: Vec<Ident>,
+    /// The type params only.
+    types: Vec<Ident>,
+    on_struct: Vec<TokenStream>,
+    on_message: Vec<TokenStream>,
+    on_handler: Vec<TokenStream>,
+}
+
+impl Params {
+    fn new(
+        generics: &Generics,
+        dependencies: &[&PatType],
+        borrowed: &Borrowed,
+        function_lifetimes: &[Ident],
+        borrow_name: &str,
+    ) -> Self {
+        let mut params = Self {
+            declared: Vec::new(),
+            keys: Vec::new(),
+            types: Vec::new(),
+            on_struct: Vec::new(),
+            on_message: Vec::new(),
+            on_handler: Vec::new(),
+        };
+        // One predicate for each bound, so that each goes where the lifetimes it names are.
+        let mut predicates = Vec::<WherePredicate>::new();
+        for param in &generics.params {
+            match param {
+                GenericParam::Type(t) => {
+                    let ident = &t.ident;
+                    let (maybe, bounds): (Vec<_>, Vec<_>) = t
+                        .bounds
+                        .iter()
+                        .partition(|b| matches!(b, TypeParamBound::Trait(b) if b.maybe.is_some()));
+                    let maybe = (!maybe.is_empty()).then(|| quote!(: #(#maybe)+*));
+                    params.declared.push(quote! { #ident #maybe });
+                    params.keys.push(ident.clone());
+                    params.types.push(ident.clone());
+                    predicates.extend(bounds.iter().map(|b| syn::parse_quote!(#ident: #b)));
+                    // A dependency borrows the provider, for any borrow: so do the types it uses.
+                    if dependencies
+                        .iter()
+                        .any(|d| names_ident(d.to_token_stream(), ident))
+                    {
+                        predicates.push(syn::parse_quote!(#ident: 'static));
+                    }
+                }
+                GenericParam::Const(c) => {
+                    let (ident, ty) = (&c.ident, &c.ty);
+                    params.declared.push(quote! { const #ident: #ty });
+                    params.keys.push(ident.clone());
+                }
+                GenericParam::Lifetime(l) if !l.bounds.is_empty() => {
+                    let (lifetime, bounds) = (&l.lifetime, &l.bounds);
+                    predicates.push(syn::parse_quote!(#lifetime: #bounds));
+                }
+                GenericParam::Lifetime(_) => {}
+            }
+        }
+        for predicate in generics.where_clause.iter().flat_map(|w| &w.predicates) {
+            match predicate {
+                WherePredicate::Type(p) => predicates.extend(p.bounds.iter().map(|bound| {
+                    WherePredicate::Type(PredicateType {
+                        bounds: std::iter::once(bound.clone()).collect(),
+                        ..p.clone()
+                    })
+                })),
+                predicate => predicates.push(predicate.clone()),
+            }
+        }
+
+        let of_message = |l: &Ident| borrowed.names(l);
+        // The function's lifetimes that the message doesn't name are the provider borrow.
+        let of_provider = |l: &Ident| function_lifetimes.contains(l) && !of_message(l);
+        for predicate in predicates {
+            let mut predicate = match predicate {
+                WherePredicate::Lifetime(mut p) => {
+                    // Between the lifetimes of the message. The others are the same borrow, which
+                    // nothing ties to the message.
+                    p.bounds = p
+                        .bounds
+                        .into_iter()
+                        .filter(|b| of_message(&b.ident) || b.ident == "static")
+                        .collect();
+                    if of_message(&p.lifetime.ident) && !p.bounds.is_empty() {
+                        let p = borrowed.rename(p.to_token_stream());
+                        params.on_message.push(p.clone());
+                        params.on_handler.push(p);
+                    }
+                    continue;
+                }
+                WherePredicate::Type(p) => p,
+                _ => continue,
+            };
+            // Rust checks the others (ex: `Config: Clone`) where the handler calls the function.
+            let tokens = predicate.to_token_stream();
+            if !params.keys.iter().any(|k| names_ident(tokens.clone(), k)) {
+                continue;
+            }
+            // Outliving every borrow of the provider.
+            for bound in &mut predicate.bounds {
+                if let TypeParamBound::Lifetime(l) = bound
+                    && of_provider(&l.ident)
+                {
+                    *l = Lifetime::new("'static", l.span());
+                }
+            }
+            let tokens = predicate.to_token_stream();
+            let names = |of: &dyn Fn(&Ident) -> bool| {
+                function_lifetimes
+                    .iter()
+                    .any(|l| of(l) && names_lifetime(tokens.clone(), &l.to_string()))
+            };
+            let (of_message, of_provider) = (names(&of_message), names(&of_provider));
+            let renamed = |predicate: &PredicateType| {
+                let tokens = borrowed.rename(predicate.to_token_stream());
+                function_lifetimes.iter().fold(tokens, |tokens, l| {
+                    rename_lifetime(tokens, &l.to_string(), borrow_name)
+                })
+            };
+            let tokens = renamed(&predicate);
+            if !of_message {
+                params.on_struct.push(tokens.clone());
+            }
+            params.on_handler.push(tokens.clone());
+            if !of_provider || borrow_name == "static" {
+                params.on_message.push(tokens);
+                continue;
+            }
+            // For any borrow, along with the lifetimes that the bound is for: Rust rejects a `for`
+            // in another.
+            let borrow = Lifetime::new(&format!("'{borrow_name}"), Span::call_site());
+            let lifetimes = &mut predicate.lifetimes.get_or_insert_default().lifetimes;
+            lifetimes.push(syn::parse_quote!(#borrow));
+            for bound in &mut predicate.bounds {
+                if let TypeParamBound::Trait(bound) = bound
+                    && let Some(of_bound) = bound.lifetimes.take()
+                {
+                    lifetimes.extend(of_bound.lifetimes);
+                }
+            }
+            params.on_message.push(renamed(&predicate));
+        }
+        params
+    }
+}
+
+/// Generic params, or args, unless there are none.
+fn generics(params: impl Iterator<Item = TokenStream>) -> Option<TokenStream> {
+    let params = params.collect::<Vec<_>>();
+    (!params.is_empty()).then(|| quote! { <#(#params),*> })
+}
+
+/// A `where` clause, unless there is no predicate.
+fn where_clause(predicates: &[TokenStream]) -> Option<TokenStream> {
+    (!predicates.is_empty()).then(|| quote! { where #(#predicates),* })
+}
+
+/// Whether tokens name `ident`, including in groups, other than as a lifetime.
+fn names_ident(tokens: TokenStream, ident: &Ident) -> bool {
+    let mut after_apostrophe = false;
+    tokens.into_iter().any(|token| {
+        let names = match &token {
+            TokenTree::Ident(i) => !after_apostrophe && i == ident,
+            TokenTree::Group(g) => names_ident(g.stream(), ident),
+            _ => false,
+        };
+        after_apostrophe = matches!(&token, TokenTree::Punct(p) if p.as_char() == '\'');
+        names
+    })
 }
 
 /// The type, if it is unsized as written: `str`, a slice, or `dyn Trait`, in parentheses or not.
@@ -658,66 +931,80 @@ fn impl_trait(ty: &Type) -> Option<Span> {
     find.0
 }
 
-/// A message can't borrow: its type can't use the function's lifetimes, nor elided ones (except in
-/// function pointers and `Fn(..)` arguments, which elide their own). Lifetimes hidden in paths are
-/// reported by Rust, on the `nject::Message` impl. Neither it nor an event can be `impl Trait`; an
-/// event can borrow (see `event_lifetimes`).
-fn ensure_owned_message(ty: &Type, function_lifetimes: &[Ident], kind: Kind) -> syn::Result<()> {
-    if let Some(span) = impl_trait(ty) {
-        let message = match kind {
-            Kind::Handler => {
-                "a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message, which must be known"
-            }
-            Kind::Subscriber => {
-                "a subscriber's event can't be `impl Trait`: `publish` finds the subscribers from the type of the event, which must be known"
-            }
-        };
-        return Err(syn::Error::new(span, message));
-    }
-    if kind == Kind::Subscriber {
+/// Neither a message nor an event can be `impl Trait`.
+fn ensure_nameable(ty: &Type, kind: Kind) -> syn::Result<()> {
+    let Some(span) = impl_trait(ty) else {
         return Ok(());
-    }
-    struct Borrows<'a> {
-        function_lifetimes: &'a [Ident],
-        in_fn: usize,
-        found: Option<Span>,
-    }
-    impl<'ast> Visit<'ast> for Borrows<'_> {
-        fn visit_type_reference(&mut self, r: &'ast syn::TypeReference) {
-            if r.lifetime.is_none() && self.in_fn == 0 {
-                self.found.get_or_insert(r.and_token.span());
-            }
-            visit::visit_type_reference(self, r);
-        }
-        fn visit_lifetime(&mut self, lifetime: &'ast Lifetime) {
-            let elided = lifetime.ident == "_" && self.in_fn == 0;
-            if elided || self.function_lifetimes.contains(&lifetime.ident) {
-                self.found.get_or_insert(lifetime.span());
-            }
-        }
-        fn visit_type_fn_ptr(&mut self, f: &'ast syn::TypeFnPtr) {
-            self.in_fn += 1;
-            visit::visit_type_fn_ptr(self, f);
-            self.in_fn -= 1;
-        }
-        fn visit_parenthesized_generic_arguments(
-            &mut self,
-            a: &'ast syn::ParenthesizedGenericArguments,
-        ) {
-            self.in_fn += 1;
-            visit::visit_parenthesized_generic_arguments(self, a);
-            self.in_fn -= 1;
-        }
-    }
-    let mut borrows = Borrows {
-        function_lifetimes,
-        in_fn: 0,
-        found: None,
     };
-    borrows.visit_type(ty);
-    let message = "a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`";
-    match borrows.found {
-        Some(span) => Err(syn::Error::new(span, message)),
+    let message = match kind {
+        Kind::Handler => {
+            "a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message. Name the type it holds with a generic parameter (ex: `fn save<T: Entity>(message: Save<T>)`)"
+        }
+        Kind::Subscriber => {
+            "a subscriber's event can't be `impl Trait`: `publish` finds the subscribers from the type of the event, which must be known"
+        }
+    };
+    Err(syn::Error::new(span, message))
+}
+
+/// The type of the message tells what the generic params of its handler are: it names each of them,
+/// and isn't one itself.
+fn ensure_found_by_message(generics: &Generics, message_ty: &Type) -> syn::Result<()> {
+    for param in &generics.params {
+        let (ident, example) = match param {
+            GenericParam::Type(t) => {
+                let ident = &t.ident;
+                (ident, format!("struct Save<{ident}>(PhantomData<{ident}>)"))
+            }
+            GenericParam::Const(c) => {
+                let (ident, ty) = (&c.ident, c.ty.to_token_stream());
+                (ident, format!("struct Page<const {ident}: {ty}>"))
+            }
+            GenericParam::Lifetime(_) => continue,
+        };
+        if matches!(message_ty, Type::Path(p) if p.path.is_ident(ident)) {
+            return Err(syn::Error::new(
+                message_ty.span(),
+                format!(
+                    "a handler's message can't be any type: `send` finds the handler from it. Take a type of your own holding it (ex: `struct Save<{ident}>({ident})`)"
+                ),
+            ));
+        }
+        if !names_ident(message_ty.to_token_stream(), ident) {
+            return Err(syn::Error::new(
+                ident.span(),
+                format!(
+                    "`{ident}` isn't in the type of the message: `send` finds a handler, and its generic parameters, from its message. Add it there (ex: `{example}`)"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A lifetime shared by the message and a dependency is the shorter of the two borrows, which the
+/// output of a handler can't name: it borrows the message, or the provider.
+fn ensure_output_borrows_one(
+    signature: &Signature,
+    borrowed: &Borrowed,
+    dependencies: &[&PatType],
+) -> syn::Result<()> {
+    let output = signature.output.to_token_stream();
+    let shared = borrowed.lifetimes.iter().find_map(|(_, of)| {
+        let (of, name) = (of.as_ref()?, of.as_ref()?.to_string());
+        let named = |tokens| names_lifetime(tokens, &name);
+        let dependency = dependencies
+            .iter()
+            .find(|d| named(d.ty.to_token_stream()))?;
+        named(output.clone()).then_some((of, dependency))
+    });
+    match shared {
+        Some((lifetime, dependency)) => Err(syn::Error::new(
+            dependency.ty.span(),
+            format!(
+                "`'{lifetime}` is the lifetime of both the message and this dependency, and the output names it: it borrows one or the other. Give the dependency a lifetime of its own, or elide it"
+            ),
+        )),
         None => Ok(()),
     }
 }

@@ -489,3 +489,485 @@ fn a_handler_of_a_public_message_should_return_a_private_type() {
     assert_eq!(values.send(private_output::Sync).0, 5);
     assert_eq!(block_on(values.send(private_output::Async)).0, 5);
 }
+
+mod generic_messages {
+    use super::*;
+    use std::collections::HashMap;
+    use std::hash::Hash;
+    use std::marker::PhantomData;
+
+    struct Repository<T>(RefCell<Vec<T>>);
+
+    trait Entity: Clone {
+        const TABLE: &'static str;
+        type Id: PartialEq;
+        fn id(&self) -> Self::Id;
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct User(u8, &'static str);
+
+    impl Entity for User {
+        const TABLE: &'static str = "users";
+        type Id = u8;
+        fn id(&self) -> u8 {
+            self.0
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Order(&'static str);
+
+    impl Entity for Order {
+        const TABLE: &'static str = "orders";
+        type Id = &'static str;
+        fn id(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    #[provider]
+    struct Store(
+        #[provide] Config,
+        #[provide] Repository<User>,
+        #[provide] Repository<Order>,
+    );
+
+    fn store() -> Store {
+        Store(
+            Config { greeting: "Hello" },
+            Repository(RefCell::new(vec![User(1, "Ada")])),
+            Repository(RefCell::new(vec![])),
+        )
+    }
+
+    #[test]
+    fn a_handler_should_be_generic_over_the_types_of_its_message() {
+        struct Show<T>(T);
+        #[handler]
+        fn show<T: Display>(message: Show<T>, config: &Config) -> String {
+            format!("{} {}", config.greeting, message.0)
+        }
+
+        assert_eq!(store().send(Show(42)), "Hello 42");
+        assert_eq!(store().send(Show("Ada")), "Hello Ada");
+        // What only the message holds can borrow.
+        let name = String::from("Bob");
+        assert_eq!(store().send(Show(name.as_str())), "Hello Bob");
+    }
+
+    #[test]
+    fn a_generic_handler_should_get_the_dependencies_of_its_types() {
+        struct Save<T>(T);
+        #[handler]
+        fn save<T: Entity>(message: Save<T>, repository: &Repository<T>) -> usize {
+            repository.0.borrow_mut().push(message.0);
+            repository.0.borrow().len()
+        }
+        struct Find<T: Entity>(T::Id);
+        #[handler]
+        async fn find<T>(message: Find<T>, repository: &Repository<T>) -> Option<T>
+        where
+            T: Entity,
+        {
+            let entities = repository.0.borrow();
+            entities.iter().find(|e| e.id() == message.0).cloned()
+        }
+
+        let store = store();
+        assert_eq!(store.send(Save(User(2, "Bob"))), 2);
+        assert_eq!(store.send(Save(Order("tea"))), 1);
+        assert_eq!(block_on(store.send(Find::<User>(2))), Some(User(2, "Bob")));
+        assert_eq!(block_on(store.send(Find::<Order>("coffee"))), None);
+    }
+
+    #[test]
+    fn a_generic_handler_should_return_its_types_and_what_borrows_its_dependencies() {
+        struct Echo<T>(T);
+        #[handler]
+        fn echo<T>(message: Echo<T>) -> T {
+            message.0
+        }
+        struct EchoLater<T>(T);
+        #[handler]
+        async fn echo_later<T>(message: EchoLater<T>, _: &Config) -> Option<T> {
+            Some(message.0)
+        }
+        struct Id<T>(T);
+        #[handler]
+        fn id<T: Entity>(message: Id<T>) -> T::Id {
+            message.0.id()
+        }
+        struct All<T>(PhantomData<T>);
+        #[handler]
+        fn all<T>(_: All<T>, repository: &Repository<T>) -> &RefCell<Vec<T>> {
+            &repository.0
+        }
+
+        let store = store();
+        assert_eq!(store.send(Echo("a")), "a");
+        assert_eq!(block_on(store.send(EchoLater(3))), Some(3));
+        assert_eq!(store.send(Id(User(7, "Eve"))), 7);
+        let users: &RefCell<Vec<User>> = store.send(All(PhantomData));
+        assert_eq!(users.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_generic_handler_should_keep_its_bounds() {
+        trait Load<'a> {
+            fn load(source: &'a str) -> Self;
+        }
+        impl<'a> Load<'a> for &'a str {
+            fn load(source: &'a str) -> Self {
+                source
+            }
+        }
+        impl Load<'_> for usize {
+            fn load(source: &str) -> Self {
+                source.len()
+            }
+        }
+        struct Fetch<T>(PhantomData<T>);
+        // `'a` is the provider borrow: required for any.
+        #[handler]
+        fn fetch<'a, T: Load<'a>>(_: Fetch<T>, config: &'a Config) -> T {
+            T::load(config.greeting)
+        }
+        /// Needs its bounds to be well formed.
+        #[injectable]
+        struct Index<K: Hash + Eq, V: Default>(#[inject(HashMap::new())] HashMap<K, V>);
+        struct Get<K, V>(K, PhantomData<V>);
+        #[handler]
+        fn get<K, V>(message: Get<K, V>, mut index: Index<K, V>) -> V
+        where
+            K: Hash + Eq,
+            V: Default,
+            Vec<V>: Default,
+        {
+            index.0.remove(&message.0).unwrap_or_default()
+        }
+        struct Measure<'a, T: ?Sized>(&'a T);
+        #[handler]
+        fn measure<T: ?Sized + AsRef<[u8]>>(message: Measure<'_, T>, _: &Config) -> usize {
+            message.0.as_ref().len()
+        }
+
+        assert_eq!(store().send(Fetch::<usize>(PhantomData)), 5);
+        assert_eq!(store().send(Get("a", PhantomData::<u8>)), 0);
+        assert_eq!(store().send(Measure("abc")), 3);
+        assert_eq!(store().send(Measure(&[1_u8, 2][..])), 2);
+    }
+
+    #[test]
+    fn a_generic_handler_should_keep_a_bound_for_any_lifetime_that_names_the_provider() {
+        trait Join<'a, 'b> {
+            fn join(&self, left: &'a str, right: &'b str) -> String;
+        }
+        impl<'a, 'b> Join<'a, 'b> for char {
+            fn join(&self, left: &'a str, right: &'b str) -> String {
+                format!("{left}{self}{right}")
+            }
+        }
+        trait Longest<'a, 'b> {
+            fn longest(&self, left: &'a str, right: &'b str) -> usize;
+        }
+        impl<'a, 'b> Longest<'a, 'b> for char {
+            fn longest(&self, left: &'a str, right: &'b str) -> usize {
+                left.len().max(right.len())
+            }
+        }
+        struct Pair<T>(T);
+        #[handler]
+        fn pair<'a, T: for<'b> Join<'a, 'b>>(message: Pair<T>, config: &'a Config) -> String {
+            message.0.join(config.greeting, &String::from("Ada"))
+        }
+        struct Pairs<T>(T);
+        // Each bound of a predicate is for its own lifetimes.
+        #[handler]
+        fn pairs<'a, T>(message: Pairs<T>, config: &'a Config) -> String
+        where
+            T: for<'b> Join<'a, 'b> + for<'b> Longest<'a, 'b> + Copy,
+        {
+            let name = String::from("Ada");
+            let joined = message.0.join(config.greeting, &name);
+            format!("{joined} {}", message.0.longest(config.greeting, &name))
+        }
+
+        assert_eq!(store().send(Pair('-')), "Hello-Ada");
+        assert_eq!(store().send(Pairs('+')), "Hello+Ada 5");
+    }
+
+    #[test]
+    fn a_handler_should_be_generic_over_constants() {
+        struct Page<const SIZE: usize, T>(PhantomData<T>);
+        #[handler]
+        fn page<const SIZE: usize, T: Entity>(
+            _: Page<SIZE, T>,
+            repository: &Repository<T>,
+        ) -> [Option<T>; SIZE] {
+            let entities = repository.0.borrow();
+            std::array::from_fn(|i| entities.get(i).cloned())
+        }
+
+        assert_eq!(
+            store().send(Page::<2, User>(PhantomData)),
+            [Some(User(1, "Ada")), None]
+        );
+    }
+
+    #[test]
+    fn an_inject_attribute_should_name_the_types_of_a_generic_handler() {
+        struct Describe<T>(PhantomData<T>);
+        #[handler]
+        fn describe<T: Entity>(
+            _: Describe<T>,
+            #[inject(|r: &Repository<T>| r.0.borrow().len())] count: usize,
+            #[inject(T::TABLE)] table: &str,
+        ) -> String {
+            format!("{count} {table}")
+        }
+
+        assert_eq!(store().send(Describe::<User>(PhantomData)), "1 users");
+        assert_eq!(store().send(Describe::<Order>(PhantomData)), "0 orders");
+    }
+
+    #[test]
+    fn a_generic_handler_should_leave_out_the_arguments_that_cfg_removes() {
+        struct Keep<T>(T);
+        #[handler]
+        fn keep<T: Entity>(
+            message: Keep<T>,
+            #[cfg(not(test))] _missing: &std::time::Duration,
+            #[cfg(test)] repository: &Repository<T>,
+        ) -> usize {
+            let _ = message.0;
+            repository.0.borrow().len()
+        }
+
+        assert_eq!(store().send(Keep(User(1, ""))), 1);
+    }
+
+    #[test]
+    fn the_future_of_a_generic_handler_should_be_send_when_its_dependencies_are() {
+        struct Later<T>(T);
+        #[handler]
+        async fn later<T: Display>(message: Later<T>, config: &Config) -> String {
+            format!("{} {}", config.greeting, message.0)
+        }
+
+        let app = app();
+        let future = assert_send(app.send(Later(1)));
+        assert_eq!(block_on(future), "Hello 1");
+    }
+
+    #[test]
+    fn a_generic_handler_should_return_impl_trait() {
+        struct Repeat<T>(T);
+        #[handler]
+        fn repeat<T: Clone>(message: Repeat<T>, config: &Config) -> impl Iterator<Item = T> {
+            std::iter::repeat_n(message.0, config.greeting.len())
+        }
+
+        assert_eq!(app().send(Repeat(1_u8)).collect::<Vec<_>>(), [1; 5]);
+    }
+
+    #[test]
+    fn generic_code_should_send_a_generic_message() {
+        struct Log<T>(T);
+        #[handler]
+        async fn log<T: Into<&'static str>>(message: Log<T>, work: &Work) -> usize {
+            work.0.borrow_mut().push(message.0.into());
+            work.0.borrow().len()
+        }
+
+        assert_eq!(block_on(Bus.run(Log("entry"))), (1, vec!["entry"]));
+    }
+}
+
+mod borrowing_messages {
+    use super::*;
+
+    struct Rename<'a> {
+        old: &'a str,
+        new: &'a str,
+    }
+
+    #[handler]
+    fn rename(message: Rename<'_>, config: &Config) -> String {
+        format!("{} {} -> {}", config.greeting, message.old, message.new)
+    }
+
+    struct Find<'a>(&'a str);
+
+    #[handler]
+    async fn find(message: Find<'_>, config: &Config) -> bool {
+        config.greeting.contains(message.0)
+    }
+
+    #[test]
+    fn a_handler_should_get_a_message_that_borrows() {
+        let app = app();
+        let (old, new) = (String::from("milk"), String::from("oat milk"));
+        let renamed = app.send(Rename {
+            old: &old,
+            new: &new,
+        });
+        drop((old, new));
+        assert_eq!(renamed, "Hello milk -> oat milk");
+    }
+
+    #[test]
+    fn an_async_handler_should_get_a_message_that_borrows() {
+        let app = app();
+        let text = String::from("ell");
+        let future = assert_send(app.send(Find(&text)));
+        assert!(block_on(future));
+    }
+
+    #[test]
+    fn a_handler_should_get_its_message_by_reference() {
+        struct Draft(Vec<u8>);
+        #[handler]
+        fn read(message: &Draft) -> usize {
+            message.0.len()
+        }
+        #[handler]
+        fn write(message: &mut Draft, config: &Config) {
+            message.0.extend(config.greeting.bytes());
+        }
+
+        let mut draft = Draft(vec![]);
+        app().send(&mut draft);
+        assert_eq!(app().send(&draft), 5);
+    }
+
+    #[test]
+    fn a_handler_should_return_what_borrows_its_message() {
+        struct First<'a>(&'a str);
+        // Without another borrow, the elided lifetime of the output is that of the message.
+        #[handler]
+        fn first(message: First<'_>) -> Option<&str> {
+            message.0.split(' ').next()
+        }
+        struct Last<'a>(&'a str);
+        #[handler]
+        fn last<'m>(message: Last<'m>, _: &Config) -> &'m str {
+            message.0.split(' ').next_back().unwrap()
+        }
+        struct Later<'a>(&'a str);
+        #[handler]
+        async fn later<'m>(message: Later<'m>, _: &Config) -> &'m str {
+            message.0
+        }
+        struct Words<'a>(&'a str);
+        #[handler]
+        fn words(message: Words<'_>) -> impl Iterator<Item = &str> {
+            message.0.split(' ')
+        }
+
+        // They outlive the provider.
+        let text = String::from("oat milk");
+        let (first, last, later) = {
+            let app = app();
+            let later = block_on(app.send(Later(&text)));
+            (app.send(First(&text)), app.send(Last(&text)), later)
+        };
+        assert_eq!((first, last, later), (Some("oat"), "milk", "oat milk"));
+        assert_eq!(app().send(Words(&text)).count(), 2);
+    }
+
+    #[test]
+    fn a_handler_should_return_what_borrows_its_dependencies_rather_than_its_message() {
+        struct Get<'a>(&'a str);
+        #[handler]
+        fn get<'c>(message: Get<'_>, config: &'c Config) -> &'c str {
+            &config.greeting[message.0.len()..]
+        }
+        struct Both<'a>(&'a str);
+        #[handler]
+        fn both<'m, 'c>(message: Both<'m>, config: &'c Config) -> (&'m str, &'c str) {
+            (message.0, config.greeting)
+        }
+
+        let app = app();
+        let rest = app.send(Get(&String::from("Hel")));
+        assert_eq!(rest, "lo");
+        assert_eq!(app.send(Both("Ada")), ("Ada", "Hello"));
+    }
+
+    #[test]
+    fn a_handler_should_keep_the_bounds_between_the_lifetimes_of_its_message() {
+        struct Pick<'a, 'b>(&'a str, &'b str);
+        #[handler]
+        fn pick<'a, 'b: 'a>(message: Pick<'a, 'b>, config: &Config) -> &'a str {
+            match message.0.starts_with(config.greeting) {
+                true => message.0,
+                false => message.1,
+            }
+        }
+        struct Longest<'a, 'b>(&'a str, &'b str);
+        #[handler]
+        fn longest<'a, 'b>(message: Longest<'a, 'b>) -> &'a str
+        where
+            'b: 'a,
+        {
+            std::cmp::max_by_key(message.0, message.1, |s| s.len())
+        }
+
+        assert_eq!(app().send(Pick("Bye", "Ada")), "Ada");
+        assert_eq!(app().send(Longest("Hello", "Ada")), "Hello");
+    }
+
+    #[test]
+    fn a_message_and_a_dependency_should_share_a_lifetime_that_the_output_does_not_name() {
+        struct Compare<'a>(&'a str);
+        #[handler]
+        fn compare<'a>(message: Compare<'a>, config: &'a Config) -> bool {
+            message.0 == config.greeting
+        }
+
+        assert!(app().send(Compare(&String::from("Hello"))));
+    }
+
+    #[test]
+    fn a_generic_handler_should_get_a_message_that_borrows() {
+        struct Largest<'a, T>(&'a [T]);
+        #[handler]
+        fn largest<'m, T: Ord>(message: Largest<'m, T>, _: &Config) -> Option<&'m T> {
+            message.0.iter().max()
+        }
+        trait Parse<'a>: Sized {
+            fn parse(text: &'a str) -> Option<Self>;
+        }
+        impl<'a> Parse<'a> for &'a str {
+            fn parse(text: &'a str) -> Option<Self> {
+                text.split(' ').next()
+            }
+        }
+        struct Read<'a, T>(&'a str, std::marker::PhantomData<T>);
+        // A bound naming the lifetime of the message.
+        #[handler]
+        async fn read<'m, T: Parse<'m>>(message: Read<'m, T>, _: &Config) -> Option<T> {
+            T::parse(message.0)
+        }
+
+        assert_eq!(app().send(Largest(&[1, 3, 2])), Some(&3));
+        let text = String::from("oat milk");
+        let read: Option<&str> = block_on(app().send(Read(&text, std::marker::PhantomData)));
+        assert_eq!(read, Some("oat"));
+    }
+
+    #[test]
+    fn generic_code_should_send_a_message_that_borrows() {
+        struct Record<'a>(&'a RefCell<u8>);
+        #[handler]
+        async fn record(message: Record<'_>, work: &Work) {
+            work.0.borrow_mut().push("record");
+            *message.0.borrow_mut() += 1;
+        }
+
+        let count = RefCell::new(0);
+        assert_eq!(block_on(Bus.run(Record(&count))), ((), vec!["record"]));
+        assert_eq!(*count.borrow(), 1);
+    }
+}

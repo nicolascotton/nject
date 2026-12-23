@@ -4,58 +4,64 @@ error: a handler takes its message first: `fn handle(message: Message, dependenc
 7 | fn without_message() {}
   |                   ^^
 
-error: a handler can only be generic over lifetimes: `send` finds it from the type of its message, which must be known. To handle a generic message, implement `nject::Message` and `nject::Handler` by hand
+error: `T` isn't in the type of the message: `send` finds a handler, and its generic parameters, from its message. Add it there (ex: `struct Save<T>(PhantomData<T>)`)
   --> tests/ui/messaging/handler_invalid_signatures.rs:10:12
    |
 10 | fn generic<T>(_: Message, _: T) {}
    |            ^
 
-error: a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
-  --> tests/ui/messaging/handler_invalid_signatures.rs:13:1
+error: `N` isn't in the type of the message: `send` finds a handler, and its generic parameters, from its message. Add it there (ex: `struct Page<const N: usize>`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:13:27
    |
-13 | unsafe fn not_safe(_: Message) {}
+13 | fn generic_constant<const N: usize>(_: Message) -> [u8; N] {
+   |                           ^
+
+error: a handler's message can't be any type: `send` finds the handler from it. Take a type of your own holding it (ex: `struct Save<T>(T)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:18:22
+   |
+18 | fn any_message<T>(_: T) {}
+   |                      ^
+
+error: a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
+  --> tests/ui/messaging/handler_invalid_signatures.rs:21:1
+   |
+21 | unsafe fn not_safe(_: Message) {}
    | ^^^^^^
 
-error: a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`
-  --> tests/ui/messaging/handler_invalid_signatures.rs:16:16
+error: `'a` is the lifetime of both the message and this dependency, and the output names it: it borrows one or the other. Give the dependency a lifetime of its own, or elide it
+  --> tests/ui/messaging/handler_invalid_signatures.rs:26:51
    |
-16 | fn borrowed(_: &Message) {}
-   |                ^
+26 | fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
+   |                                                   ^^^^^^^^^^^^^^
 
-error: a handler's message can't borrow: `send` takes it by value. Use an owned type (ex: `String` rather than `&str`), or `'static`
-  --> tests/ui/messaging/handler_invalid_signatures.rs:19:32
+error: a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message. Name the type it holds with a generic parameter (ex: `fn save<T: Entity>(message: Save<T>)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:31:22
    |
-19 | fn borrowed_for<'a>(_: Option<&'a Message>) {}
-   |                                ^^
-
-error: a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message, which must be known
-  --> tests/ui/messaging/handler_invalid_signatures.rs:22:22
-   |
-22 | fn opaque_message(_: impl Sized) {}
+31 | fn opaque_message(_: impl Sized) {}
    |                      ^^^^
 
 error: a handler's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)
-  --> tests/ui/messaging/handler_invalid_signatures.rs:25:37
+  --> tests/ui/messaging/handler_invalid_signatures.rs:34:37
    |
-25 | fn opaque_dependency(_: Message, _: impl Sized) {}
+34 | fn opaque_dependency(_: Message, _: impl Sized) {}
    |                                     ^^^^
 
 error: `#[handler]` does not take arguments
-  --> tests/ui/messaging/handler_invalid_signatures.rs:27:11
+  --> tests/ui/messaging/handler_invalid_signatures.rs:36:11
    |
-27 | #[handler(Message)]
+36 | #[handler(Message)]
    |           ^^^^^^^
 
 error: `#[handler]` goes on a free function, which can't take `self`
-  --> tests/ui/messaging/handler_invalid_signatures.rs:34:15
+  --> tests/ui/messaging/handler_invalid_signatures.rs:43:15
    |
-34 |     fn method(&self, _: Message) {}
+43 |     fn method(&self, _: Message) {}
    |               ^^^^^
 
 error: `#[handler]` goes on a function, taking the message it handles first
-  --> tests/ui/messaging/handler_invalid_signatures.rs:37:1
+  --> tests/ui/messaging/handler_invalid_signatures.rs:46:1
    |
-37 | #[handler]
+46 | #[handler]
    | ^^^^^^^^^^
    |
    = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)

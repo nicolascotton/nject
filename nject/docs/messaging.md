@@ -85,10 +85,78 @@ let app = App(Config { retries: 2 });
 assert_eq!(app.send(Fetch("/todos")), "GET /todos in up to 3 attempts");
 ```
 
-A message has one handler, and must not borrow (ex: `String`, not `&str`). It is
-a type of the crate defining its handler, since `#[handler]` implements `Message`
-for it. A handler can't be generic over types. For a generic message, implement
-`Message` and `Handler` by hand, with an injectable handler.
+A message has one handler. It is a type of the crate defining its handler, since
+`#[handler]` implements `Message` for it.
+
+### Borrow in a message
+
+A message can borrow what it holds. Its handler writes its lifetimes, and can
+return what borrows it. When the dependencies are borrowed too, name the lifetime
+that the output borrows, as for any function.
+
+```rust
+use nject::{handler, provider};
+
+struct Search<'a> {
+    text: &'a str,
+}
+
+#[handler]
+fn search<'m>(message: Search<'m>, separator: &char) -> Vec<&'m str> {
+    message.text.split(*separator).collect()
+}
+
+#[provider]
+struct App(#[provide] char);
+
+let text = String::from("oat milk");
+let words = App(' ').send(Search { text: &text });
+assert_eq!(words, ["oat", "milk"]);
+```
+
+### Handle a generic message
+
+A handler can be generic over the types and the constants of its message, with
+bounds. Its dependencies can use them: the provider gives those of the message
+sent. Sending a message whose types miss a bound, or a dependency, doesn't compile.
+
+```rust
+use nject::{handler, provider};
+use std::cell::RefCell;
+
+trait Entity {
+    const TABLE: &'static str;
+}
+
+struct User(&'static str);
+
+impl Entity for User {
+    const TABLE: &'static str = "users";
+}
+
+struct Repository<T>(RefCell<Vec<T>>);
+
+struct Save<T>(T);
+
+#[handler]
+fn save<T: Entity>(message: Save<T>, repository: &Repository<T>) -> String {
+    let mut rows = repository.0.borrow_mut();
+    rows.push(message.0);
+    format!("{} {}", rows.len(), T::TABLE)
+}
+
+#[provider]
+struct App(#[provide] Repository<User>);
+
+let app = App(Repository(RefCell::default()));
+assert_eq!(app.send(Save(User("Ada"))), "1 users");
+assert_eq!(app.send(Save(User("Bob"))), "2 users");
+```
+
+The type of the message names each generic parameter, which is how `send` finds
+them: hold a `PhantomData<T>` for one that no field uses. A type that a dependency
+uses is `'static`, since the handler can be created from any borrow of the
+provider. One that only the message uses can borrow.
 
 ### Wrap every message
 
@@ -284,12 +352,46 @@ Generic code requires `Publish<'p, 'e, E>`, whose `Output` and `Future` it can
 bound (ex: `Output = Result<(), MyError>`, `Future: Send`), and publishes with
 `Publish::publish(provider, &event)`. To run the subscribers without an
 executor, it requires `PublishNow<'p, 'e, E>`, and publishes with
-`provider.publish_now(&event)`. Rust can't yet prove `Send` a future written
-in generic code that owns the event it publishes, as when each type of a stored
-event is routed generically ([rust#100013](https://github.com/rust-lang/rust/issues/100013)),
-nor one awaiting, in generic code, the publish of an event that borrows. Publish
-from code knowing the event instead, ex: a `#[handler]` for each event, which the
-generic code sends.
+`provider.publish_now(&event)`.
+
+A future written in generic code can own the event it publishes, as when each type
+of a stored event is routed generically. To send that future between threads, own
+the provider too, as an `Arc` (or borrow it for `'static`):
+
+```rust
+use nject::{Publish, module, provider, subscriber};
+use std::sync::{Arc, Mutex};
+
+struct Shipped(u32);
+
+#[subscriber]
+async fn track(event: &Shipped, log: &Mutex<Vec<u32>>) {
+    log.lock().unwrap().push(event.0);
+}
+
+#[module]
+#[subscribe(track)]
+struct Tracking;
+
+#[provider]
+struct App(#[import] Tracking, #[provide] Mutex<Vec<u32>>);
+
+fn route<E>(app: Arc<App>, event: E) -> impl Future<Output = ()> + Send + 'static
+where
+    E: Send + Sync + 'static,
+    App: for<'p, 'e> Publish<'p, 'e, E, Output = (), Future: Send>,
+{
+    async move { Publish::publish(&*app, &event).await }
+}
+
+let app = Arc::new(App(Tracking, Mutex::default()));
+let _routing = route(app, Shipped(7)); // Spawn it on your executor.
+```
+
+Rust can't yet prove `Send` such a future when it publishes on a borrowed scope,
+nor when its event borrows ([rust#100013](https://github.com/rust-lang/rust/issues/100013)).
+Publish from code knowing the event instead, ex: a `#[handler]` for each event,
+which the generic code sends.
 
 ## Troubleshooting
 

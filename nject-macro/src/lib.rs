@@ -301,10 +301,31 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// struct: a value, or a closure whose typed arguments are dependencies.
 ///
 /// The function stays as written, and can be private: `send` is the only other way to call it.
-/// The message is the type of its first argument, which must not borrow (ex: `String`, not
-/// `&str`), and is a type of the crate defining the handler. A message has one handler: a second
-/// function taking the same type doesn't compile.
-/// A handler can't be generic over types, nor take `self`.
+/// The message is the type of its first argument, a type of the crate defining the handler. A
+/// message has one handler: a second function taking the same type doesn't compile. A handler can't
+/// take `self`.
+///
+/// A message can borrow, and its handler return what borrows it. A handler can be generic over the
+/// types and the constants of its message, which its dependencies can use:
+/// ```rust
+/// use nject::{handler, provider};
+///
+/// struct Repository<T>(Vec<T>);
+///
+/// struct Contains<'a, T>(&'a T);
+///
+/// #[handler]
+/// fn contains<T: PartialEq>(message: Contains<'_, T>, repository: &Repository<T>) -> bool {
+///     repository.0.contains(message.0)
+/// }
+///
+/// #[provider]
+/// struct App(#[provide] Repository<String>, #[provide] Repository<u8>);
+///
+/// let app = App(Repository(vec!["Ada".to_owned()]), Repository(vec![1, 2]));
+/// assert!(app.send(Contains(&"Ada".to_owned())));
+/// assert!(!app.send(Contains(&3)));
+/// ```
 ///
 /// The attribute adds a struct named like the function, holding its dependencies: it is hidden,
 /// and errors about creating a dependency point to it.

@@ -1,9 +1,9 @@
 #![cfg(feature = "messaging")]
 
-use nject::{inject, injectable, module, provider, subscriber};
+use nject::{Publish, handler, inject, injectable, module, provider, subscriber};
 use std::cell::Cell;
 use std::pin::{Pin, pin};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 /// Runs a future to completion. The futures of these tests wait at most once at a time (see
@@ -1147,4 +1147,57 @@ fn generic_code_should_publish_any_event_now_with_publish_now() {
 
     assert_eq!(provider.1.entries(), ["renamed corn"]);
     assert_eq!(provider.2.get(), 1);
+}
+
+#[test]
+fn a_generic_handler_should_publish_any_event_on_its_scope() {
+    /// Publishes the event that it holds.
+    pub struct Announce<E>(E);
+    #[handler]
+    async fn announce<'s, E>(message: Announce<E>, bus: &'s AppScope<'s>, log: &Log)
+    where
+        AppScope<'s>: for<'e> Publish<'s, 'e, E, Output = ()>,
+    {
+        log.record("announce");
+        Publish::publish(bus, &message.0).await;
+    }
+
+    let log = Log::default();
+    let scope = App(Index).scope(&log);
+    block_on(scope.send(Announce(TodoDeleted)));
+    block_on(scope.send(Announce(42_u8)));
+
+    assert_eq!(log.entries(), ["announce", "log deleted", "announce"]);
+}
+
+#[test]
+fn generic_code_owning_its_event_should_give_a_send_future_when_it_shares_the_provider() {
+    #[subscriber]
+    async fn on_deleted(_: &TodoDeleted, log: &Log) {
+        wait().await;
+        log.record("deleted");
+    }
+    #[module]
+    #[subscribe(on_deleted)]
+    struct Todos;
+    #[provider]
+    struct Provider(#[import] Todos, #[provide] Log);
+
+    // Its signature says `Send`, for any event, which that of an `async fn` can't.
+    #[allow(clippy::manual_async_fn)]
+    fn route<E: Send + Sync + 'static>(
+        provider: Arc<Provider>,
+        event: E,
+    ) -> impl Future<Output = ()> + Send + 'static
+    where
+        Provider: for<'p, 'e> Publish<'p, 'e, E, Output = (), Future: Send>,
+    {
+        async move { Publish::publish(&*provider, &event).await }
+    }
+
+    let provider = Arc::new(Provider(Todos, Log::default()));
+    let routing = route(provider.clone(), TodoDeleted);
+    std::thread::spawn(|| block_on(routing)).join().unwrap();
+
+    assert_eq!(provider.1.entries(), ["deleted"]);
 }

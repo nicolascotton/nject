@@ -10,13 +10,22 @@ fn without_message() {}
 fn generic<T>(_: Message, _: T) {}
 
 #[handler]
+fn generic_constant<const N: usize>(_: Message) -> [u8; N] {
+    [0; N]
+}
+
+#[handler]
+fn any_message<T>(_: T) {}
+
+#[handler]
 unsafe fn not_safe(_: Message) {}
 
-#[handler]
-fn borrowed(_: &Message) {}
+struct Borrowing<'a>(&'a str);
 
 #[handler]
-fn borrowed_for<'a>(_: Option<&'a Message>) {}
+fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
+    message.0
+}
 
 #[handler]
 fn opaque_message(_: impl Sized) {}
