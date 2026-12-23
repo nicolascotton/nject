@@ -53,7 +53,8 @@ pub struct NoBound;
 pub struct Own<F, P>(PhantomData<fn() -> (F, P)>);
 
 /// A request `R` made from the body of the `#[provide]` number `N` giving `F` (see
-/// `crate::view::View`): for `F`, it gets the sources before that `#[provide]`, like `Previous`.
+/// `crate::view::SelfInProvideBody`): for `F`, it gets the sources before that `#[provide]`, like
+/// `Previous`.
 pub struct InView<R, F, const N: usize>(PhantomData<fn() -> R>, PhantomData<fn() -> F>);
 
 /// The bound of `InView`: the bound `B` of the request, and the type `F` the body gives, at the
@@ -354,8 +355,7 @@ pub trait KeyOf<R, C> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be provided by `{P}`",
     label = "`{Self}` is not provided by `{P}`",
-    note = "`{P}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports",
-    note = "`__NjectPartial…` and `View<P, …>` are generated providers: a `__NjectPartial…` provider creates a field of a struct, and gives what the struct gives with attributes on it and the sources of the fields before it, then what the provider creating the struct gives; a `View<P, …>` is `self` in a `#[provide]` body of `P`, and gets, for the type that `#[provide]` gives, the sources written before it"
+    note = "`{P}` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports"
 )]
 pub trait Resolve<'p, P, R, K>: Sized {
     /// Gives the value.

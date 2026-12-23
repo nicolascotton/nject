@@ -10,7 +10,7 @@ use crate::type_selection::{
     At, Bool, Empty, ExportTree, IterateExports, IterateTree, LeafIs, Less, ModuleLeaf, Node,
     OfBorrow, Test, same,
 };
-use crate::view::View;
+use crate::view::SelfInProvideBody;
 use crate::{Iter, Iterable};
 use core::marker::{PhantomData, gca};
 
@@ -92,7 +92,7 @@ pub trait Earlier<'p, T, S, const LOCAL_ONLY: bool = false> {
     fn earlier(&'p self, index: usize) -> Option<T>;
 }
 impl<'p, P, F, T, const I: usize, const N: usize, const LOCAL: bool>
-    Earlier<'p, T, Number<N>, LOCAL> for View<P, F, I>
+    Earlier<'p, T, Number<N>, LOCAL> for SelfInProvideBody<P, F, I>
 where
     P: EarlierImports<'p, T, Self, N>,
 {

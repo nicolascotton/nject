@@ -4,7 +4,7 @@ error[E0277]: `ThroughBorrow<'_>` cannot provide `u32`
 34 |     let _ = ThroughBorrow(&Config(1)).provide::<u32>();
    |                                                 ^^^ `u32` is not provided by `ThroughBorrow<'_>`
    |
-help: the trait `for<'nject_l> nject::__private::ProvideViaBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>>` is not implemented for `ThroughBorrow<'_>`
+help: the trait `for<'nject_l> nject::__private::ProvideViaBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>, nject::__private::SelfInProvideBody<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>>` is not implemented for `ThroughBorrow<'_>`
   --> tests/ui/provide_body_reaches_a_later_body.rs:25:1
    |
 25 | struct ThroughBorrow<'a>(&'a Config);
@@ -18,11 +18,11 @@ help: the trait `nject::__private::ProvideViaBorrow<'_, &Config, nject::__privat
 23 | #[provide(u32, self.provide::<Holder>().value.0 + 1)]
 24 | #[provide(&'a Config, self.config())]
    |           ---------- unsatisfied requirement introduced here: `<_ as nject::__private::Reach<2>>::Before: nject::__private::WrittenBefore`
-   = note: required for `nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `for<'nject_l> nject::__private::ProvideAtBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>>`
-   = note: required for `&'nject_l Config` to implement `for<'nject_l> nject::__private::Resolve<'nject_l, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Forward<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<true>, nject::__private::At<0>)>`
+   = note: required for `nject::__private::SelfInProvideBody<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `for<'nject_l> nject::__private::ProvideAtBorrow<'nject_l, &'nject_l Config, nject::__private::At<2>>`
+   = note: required for `&'nject_l Config` to implement `for<'nject_l> nject::__private::Resolve<'nject_l, nject::__private::SelfInProvideBody<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Forward<nject::__private::Input<for<'nject_prov> fn(&'nject_prov ()) -> &'nject_prov Config>>, (nject::__private::Bool<true>, nject::__private::At<2>, nject::__private::Bool<true>, nject::__private::At<0>)>`
    = note: 3 redundant requirements hidden
-   = note: required for `Holder` to implement `nject::__private::Resolve<'_, nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Dep<Holder>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-   = note: required for `nject::__private::View<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `Provider<'_, Holder>`
+   = note: required for `Holder` to implement `nject::__private::Resolve<'_, nject::__private::SelfInProvideBody<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>, nject::__private::Dep<Holder>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
+   = note: required for `nject::__private::SelfInProvideBody<ThroughBorrow<'_>, for<'nject_prov> fn(&'nject_prov ()) -> u32, 1>` to implement `Provider<'_, Holder>`
 note: required for `ThroughBorrow<'_>` to implement `nject::__private::ProvideAt<'_, u32, nject::__private::At<1>>`
   --> tests/ui/provide_body_reaches_a_later_body.rs:22:1
    |

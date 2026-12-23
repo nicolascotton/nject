@@ -44,7 +44,7 @@ struct ExportModule;
 #[injectable]
 #[provider]
 #[provide(u64, u64::from(deprecated_value()))]
-// A body using `self` (see `nject::__private::View`).
+// A body using `self` (see `nject::__private::SelfInProvideBody`).
 #[provide(u128, u128::from(self.provide::<u64>()) + u128::from(deprecated_value()))]
 #[scope(self::Dep)]
 struct Provider(#[import] self::Module, #[import] self::ExportModule);

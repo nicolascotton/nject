@@ -574,7 +574,7 @@ where
     }
 }
 impl<T, P, M, S> Take<T> for crate::nested::Context<P, M, S> {}
-impl<T, P, F, const N: usize> Take<T> for crate::view::View<P, F, N> {}
+impl<T, P, F, const N: usize> Take<T> for crate::view::SelfInProvideBody<P, F, N> {}
 
 /// One record per destination field. Only `init!` instantiates this check; ordinary
 /// injection doesn't need a separate type comparison for every pair of fields.

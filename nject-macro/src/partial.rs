@@ -210,7 +210,8 @@ pub(crate) fn gen_partial(
         struct_values,
     }: PartialInput<'_>,
 ) -> Partial {
-    let ident = format_ident!("__NjectPartial{}", owner);
+    // Errors about a missing dependency name it: it tells which provider misses it.
+    let ident = format_ident!("__NjectEarlierFieldsOf{}", owner);
     let slots_ident = format_ident!("__NjectSlots{}", owner);
     // The values given to the fields, where `Self` is the struct (see `of_fields`).
     let owner_expr = match generic_keys.is_empty() {

@@ -52,10 +52,10 @@ pub(crate) fn replace_self(
 }
 
 /// Replaces `self` with `view` (the provider's view at a `#[provide]`, see
-/// `nject::__private::View`) where a body uses the provider itself: not in field accesses
-/// (`self.field`, `self.0`), which stay the provider's, nor in paths (`self::item`). Nested items
-/// are skipped, as in `replace_self`. Returns whether any `self` was replaced: whether the body
-/// uses the provider.
+/// `nject::__private::SelfInProvideBody`) where a body uses the provider itself: not in field
+/// accesses (`self.field`, `self.0`), which stay the provider's, nor in paths (`self::item`).
+/// Nested items are skipped, as in `replace_self`. Returns whether any `self` was replaced: whether
+/// the body uses the provider.
 pub(super) fn view_self(
     tokens: proc_macro2::TokenStream,
     view: &Ident,
@@ -144,11 +144,11 @@ pub(super) fn rewrite(
 }
 
 /// The call of a method of the view on `self` (`self.provide::<T>()`, `self.iter::<T>()`, see
-/// `nject::__private::View`), from the tokens after `self`: the call on the view's requests
-/// (`View::requests(view).provide::<T>()`, see `nject::__private::Requests`), and the number of
-/// tokens it replaces. On the view, which derefs to the provider, a request failing to compile
-/// would get rustc's suggestion to call the provider's own method instead, which compiles, skips
-/// the checks of the view, and can call the body back at runtime.
+/// `nject::__private::SelfInProvideBody`), from the tokens after `self`: the call on the view's
+/// requests (`SelfInProvideBody::requests(view).provide::<T>()`, see `nject::__private::Requests`),
+/// and the number of tokens it replaces. On the view, which derefs to the provider, a request
+/// failing to compile would get rustc's suggestion to call the provider's own method instead, which
+/// compiles, skips the checks of the view, and can call the body back at runtime.
 fn view_method_call(
     next: &[TokenTree],
     view: &Ident,
@@ -220,7 +220,7 @@ fn view_method_call(
     let view = Ident::new(&view.to_string(), span);
     let mut call_args = Group::new(Delimiter::Parenthesis, view.into_token_stream());
     call_args.set_span(args.span());
-    let call = quote_spanned! {span=> ::nject::__private::View::requests #call_args.#method #turbofish () };
+    let call = quote_spanned! {span=> ::nject::__private::SelfInProvideBody::requests #call_args.#method #turbofish () };
     Some((call, end + 1))
 }
 

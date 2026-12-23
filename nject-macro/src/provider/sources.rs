@@ -117,7 +117,8 @@ pub(crate) fn gen_sources(
             }
         },
     );
-    // A body using the provider gets its view at its position (see `nject::__private::View`).
+    // A body using the provider gets its view at its position (see
+    // `nject::__private::SelfInProvideBody`).
     let view = Ident::new("__nject_self", Span::call_site());
     let bodies = entries
         .iter()
@@ -137,7 +138,7 @@ pub(crate) fn gen_sources(
                     calls.requests.clear();
                 }
                 let own = borrow_fn(ty.clone());
-                let ty = quote!(::nject::__private::View<Self, #own, #number>);
+                let ty = quote!(::nject::__private::SelfInProvideBody<Self, #own, #number>);
                 let mut predicates = proc_macro2::TokenStream::new();
                 for (iterate, item) in &calls.requests {
                     let tr = if *iterate {
@@ -222,7 +223,7 @@ pub(crate) fn gen_sources(
             let (via_params, via_ty) = if lazy_inputs {
                 (
                     quote! { #requester, const #limit: usize },
-                    quote! { ::nject::__private::View<Self, #requester, #limit> },
+                    quote! { ::nject::__private::SelfInProvideBody<Self, #requester, #limit> },
                 )
             } else {
                 (quote! { #requester }, quote! { #requester })
@@ -252,7 +253,7 @@ pub(crate) fn gen_sources(
                     (true, None) => (requester_value.to_token_stream(), requester.to_token_stream()),
                     _ => (quote! { self }, quote! { Self }),
                 };
-                let all_ty = quote!(::nject::__private::View<Self,#own,#number>);
+                let all_ty = quote!(::nject::__private::SelfInProvideBody<Self,#own,#number>);
                 let all_value = quote!(<#all_ty>::of(self));
                 let mut bounds = RequestBounds::new(&names);
                 let mut collections = proc_macro2::TokenStream::new();

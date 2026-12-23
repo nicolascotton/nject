@@ -340,6 +340,13 @@ usually gives `&T`, not `T`. Check that the module exports the type and that eve
 intermediate module forwards it. In generic code, a type parameter in *any* source
 can affect selection. Add a `Provider` or `Iterable` bound for the requested type.
 
+The error can name a provider that nject generates, which gives fewer types than yours:
+
+- `__NjectEarlierFieldsOfApp` creates a field of `App`. It gives what the attributes on
+  `App` give, then the fields before that one, then what the provider creating `App` gives.
+- `SelfInProvideBody<App, …>` is `self` in a `#[provide]` body of `App`. For the type which
+  that `#[provide]` gives, it only gets the sources written before it.
+
 **A reference doesn't live long enough.** In `#[provide]` and `#[export]`, `&Config`
 means `&'prov Config`, tied to the provider borrow. An explicit `&'a Config` can
 outlive that borrow if the stored reference does. Prefer `&'prov Config` for a bound

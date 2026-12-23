@@ -14,7 +14,7 @@ use crate::type_selection::{
     At, Bool, ExportTree, ImportAt, IterateExports, IterateTree, ModuleExports, ModuleLeaf,
     ProvideAt,
 };
-use crate::view::{ImportVia, View};
+use crate::view::{ImportVia, SelfInProvideBody};
 use crate::{__private::RefInjectable, Iter, Iterable, Provider};
 use core::marker::PhantomData;
 
@@ -37,7 +37,7 @@ impl ChooseTree for Bool<false> {
 impl<P: Phase, M, S> Phase for Context<P, M, S> {
     type Ready = P::Ready;
 }
-impl<P: Phase, F, const N: usize> Phase for View<P, F, N> {
+impl<P: Phase, F, const N: usize> Phase for SelfInProvideBody<P, F, N> {
     type Ready = P::Ready;
 }
 impl<S> Phase for crate::init_context::WithModules<S> {
@@ -70,7 +70,7 @@ impl<'p, T, P: Mounted<S, M>, M: EagerVia<'p, T, Q, N>, S, Q, const N: usize> Ea
     }
 }
 
-impl<P: Mounted<S, M>, S, M, F, const N: usize> Mounted<S, M> for View<P, F, N> {
+impl<P: Mounted<S, M>, S, M, F, const N: usize> Mounted<S, M> for SelfInProvideBody<P, F, N> {
     #[inline(always)]
     fn mounted(&self) -> &M {
         (**self).mounted()

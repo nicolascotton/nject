@@ -46,8 +46,8 @@ pub use crate::type_selection::{
     ModuleProvide, Node, OfBorrow, ProvideAt, names_borrow,
 };
 pub use crate::view::{
-    BelowOwn, ImportVia, IterateVia, ProvideVia, ProvideViaBorrow, Reach, Requests, View,
-    WrittenBefore,
+    BelowOwn, ImportVia, IterateVia, ProvideVia, ProvideViaBorrow, Reach, Requests,
+    SelfInProvideBody, WrittenBefore,
 };
 #[cfg(feature = "macro")]
 pub use nject_macro::{

@@ -15,7 +15,7 @@
 
 use crate::resolve::Nothing;
 use crate::type_selection::{ExportTree, IterateExports, Last, LastBelow, Leaf, OfBorrow, same};
-use crate::view::View;
+use crate::view::SelfInProvideBody;
 use core::cell::OnceCell;
 use core::fmt;
 use core::marker::PhantomData;
@@ -322,8 +322,8 @@ where
 /// The provider owning the import at position `M`, from a provider giving its exports: the module's
 /// `#[lazy]` exports resolve their factory inputs with it (see the module docs). A provider owns
 /// its modules; a scope its own, and its provider those of the provider; a view (see
-/// `crate::view::View`) those of its provider. `LIMIT` is the position of the requesting body
-/// using `self`, or unbounded for a direct request.
+/// `crate::view::SelfInProvideBody`) those of its provider. `LIMIT` is the position of the
+/// requesting body using `self`, or unbounded for a direct request.
 #[doc(hidden)]
 pub trait OwnerOf<'p, M, const LIMIT: usize = { usize::MAX }> {
     /// The provider owning `M`, or its `OwnerView`.
@@ -334,4 +334,5 @@ pub trait OwnerOf<'p, M, const LIMIT: usize = { usize::MAX }> {
 
 /// A factory gets the owner's last sources, even for the type of the body requesting it. Erase
 /// that type (`Nothing`), but keep the body's position for `Reach` to prevent reentry.
-pub type OwnerView<P, const LIMIT: usize> = View<P, for<'b> fn(&'b ()) -> Nothing, LIMIT>;
+pub type OwnerView<P, const LIMIT: usize> =
+    SelfInProvideBody<P, for<'b> fn(&'b ()) -> Nothing, LIMIT>;
