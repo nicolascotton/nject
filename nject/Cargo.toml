@@ -10,6 +10,8 @@ repository.workspace = true
 exclude = [
     # Needs `nject-test-external`, a workspace-only crate that can't be published.
     "tests/module_external.rs",
+    # Reads the READMEs of the repository and of `nject-macro`, outside the package.
+    "tests/readme.rs",
     # Compares compiler output, which depends on the exact Rust version.
     "tests/ui.rs",
     "tests/ui/",
