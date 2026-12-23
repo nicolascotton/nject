@@ -360,8 +360,9 @@ executor, it requires `PublishNow<'p, 'e, E>`, and publishes with
 `provider.publish_now(&event)`.
 
 A future written in generic code can own the event it publishes, as when each type
-of a stored event is routed generically. To send that future between threads, own
-the provider too, as an `Arc` (or borrow it for `'static`):
+of a stored event is routed generically. It can be sent between threads, even when it
+borrows the provider. To spawn it on an executor, which often needs a `'static`
+future, own the provider too, as an `Arc`:
 
 ```rust
 use nject::{Publish, module, provider, subscriber};

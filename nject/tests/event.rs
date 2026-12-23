@@ -1171,7 +1171,7 @@ fn a_generic_handler_should_publish_any_event_on_its_scope() {
 }
 
 #[test]
-fn generic_code_owning_its_event_should_give_a_send_future_when_it_shares_the_provider() {
+fn generic_code_owning_its_event_should_give_a_send_future() {
     #[subscriber]
     async fn on_deleted(_: &TodoDeleted, log: &Log) {
         wait().await;
@@ -1198,6 +1198,24 @@ fn generic_code_owning_its_event_should_give_a_send_future_when_it_shares_the_pr
     let provider = Arc::new(Provider(Todos, Log::default()));
     let routing = route(provider.clone(), TodoDeleted);
     std::thread::spawn(|| block_on(routing)).join().unwrap();
+
+    assert_eq!(provider.1.entries(), ["deleted"]);
+
+    // Or when it borrows the provider, for less than `'static`.
+    #[allow(clippy::manual_async_fn)]
+    fn route_borrowing<'a, E: Send + Sync + 'static>(
+        provider: &'a Provider,
+        event: E,
+    ) -> impl Future<Output = ()> + Send + 'a
+    where
+        Provider: for<'p, 'e> Publish<'p, 'e, E, Output = (), Future: Send>,
+    {
+        async move { Publish::publish(provider, &event).await }
+    }
+
+    let provider = Provider(Todos, Log::default());
+    let routing = route_borrowing(&provider, TodoDeleted);
+    std::thread::scope(|threads| threads.spawn(|| block_on(routing)).join().unwrap());
 
     assert_eq!(provider.1.entries(), ["deleted"]);
 }
