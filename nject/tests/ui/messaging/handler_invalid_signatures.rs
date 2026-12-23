@@ -27,6 +27,30 @@ fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
     message.0
 }
 
+struct Parsing<'a, T>(&'a str, T);
+
+trait Parse<'a> {}
+
+#[handler]
+fn shared_lifetime_of_a_bound<'a, T: Parse<'a>>(_: Parsing<'a, T>, _: &'a Dependency) {}
+
+struct Outlived<'a>(&'a str);
+
+#[handler]
+fn outlived_lifetime<'m, 'd: 'm>(message: Outlived<'m>, _: &'d Dependency) -> &'m str {
+    message.0
+}
+
+struct Outliving<'a, T>(&'a str, T);
+
+#[handler]
+fn outliving_lifetime<'m, 'd, T>(_: Outliving<'m, T>, _: &'d Dependency)
+where
+    'm: 'd,
+    T: Parse<'d>,
+{
+}
+
 #[handler]
 fn opaque_message(_: impl Sized) {}
 

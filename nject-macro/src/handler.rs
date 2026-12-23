@@ -36,6 +36,9 @@
 //! the output names them. A handler can be generic over the types of its message: the struct and the
 //! impls take the function's type and const params, with their bounds (see `Params`).
 //!
+//! The function can name one lifetime for several arguments, which the impls take at lifetimes of
+//! their own (see `Tie`).
+//!
 //! `#[inject(..)]` on a dependency goes to its field, which the provider then creates with it, as
 //! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying only it: the
 //! function keeps its other attributes.
@@ -45,11 +48,12 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::visit::Visit;
+use syn::visit::{self, Visit};
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Attribute, FnArg, GenericParam, Generics, Ident, ItemFn, Lifetime, Meta, Pat, PatType,
-    PredicateType, ReturnType, Safety, Signature, Token, Type, TypeParamBound, WherePredicate,
+    Attribute, CapturedParam, FnArg, GenericParam, Generics, Ident, ItemFn, Lifetime, Meta, Pat,
+    PatType, PreciseCapture, PredicateType, ReturnType, Safety, Signature, Token, Type,
+    TypeParamBound, WherePredicate,
 };
 
 /// What the attribute makes of the function.
@@ -203,8 +207,9 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
     // The message, or the event, at any lifetimes: the function's lifetimes that it names are its
     // own, rather than the provider borrow.
     let borrowed = Borrowed::new(message_ty, &function_lifetimes, &tokens);
+    let ties = Tie::all(&signature.generics, &message.ty, &dependencies, kind);
     if kind == Kind::Handler {
-        ensure_output_borrows_one(signature, &borrowed, &dependencies)?;
+        ensure_ties_are_free(signature, &ties, &dependencies)?;
     }
     let params = Params::new(
         &signature.generics,
@@ -267,10 +272,18 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         None => returned,
     };
     // The call, giving its value as the param (see `nject::__private::Itself`).
-    let given = |call: TokenStream| match (&output_param, signature.asyncness) {
-        (None, _) => call,
-        (Some(_), None) => quote! { ::nject::__private::Itself::itself(#call) },
-        (Some(_), Some(_)) => quote! { ::nject::__private::Returned::new(#call) },
+    let given = |call: TokenStream| {
+        // The future of a function tying its arguments names a lifetime that the impl doesn't have,
+        // which its `Output` can't. A block awaiting it only holds the arguments, at their own.
+        let call = match signature.asyncness.is_some() && !ties.is_empty() {
+            true => quote! { async move { #call.await } },
+            false => call,
+        };
+        match (&output_param, signature.asyncness) {
+            (None, _) => call,
+            (Some(_), None) => quote! { ::nject::__private::Itself::itself(#call) },
+            (Some(_), Some(_)) => quote! { ::nject::__private::Returned::new(#call) },
+        }
     };
     let output = match signature.asyncness {
         Some(token) => quote_spanned! {token.span()=>
@@ -364,7 +377,11 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
                     .map(ToTokens::to_token_stream)
                     .chain(declared.iter().cloned()),
             );
-            let message_bounds = where_clause(&params.on_message);
+            let through_handler = params.on_handler_only.then(|| {
+                quote! { for<#borrow> #struct_ty: ::nject::Handler<#message_ty> }
+            });
+            let message_bounds = params.on_message.iter().cloned().chain(through_handler);
+            let message_bounds = where_clause(&message_bounds.collect::<Vec<_>>());
             // A second handler of the same message is a conflicting `Message` impl: reported on
             // the type of its message.
             let message_impl = quote_spanned! {message_ty.span()=>
@@ -588,11 +605,10 @@ impl VisitMut for Opaque {
     fn visit_type_mut(&mut self, ty: &mut Type) {
         visit_mut::visit_type_mut(self, ty);
         if let Type::ImplTrait(t) = ty {
-            // An associated type captures the lifetimes of its impl: there is nothing to choose.
-            let bounds = t
-                .bounds
-                .iter()
-                .filter(|b| !matches!(b, TypeParamBound::PreciseCapture(_)));
+            let bounds = t.bounds.iter().map(|bound| match bound {
+                TypeParamBound::PreciseCapture(capture) => captured(capture),
+                bound => bound.to_token_stream(),
+            });
             let tokens = quote_spanned! {t.impl_token.span=>
                 ::nject::__private::opaque!(#(#bounds)+*)
             };
@@ -618,10 +634,25 @@ impl VisitMut for Opaque {
     }
 }
 
+/// `use<..>`, whose lifetimes are renamed to those of the impl: several can be the provider borrow,
+/// or `'static` for a handler that borrows nothing, which `use` doesn't take.
+fn captured(capture: &PreciseCapture) -> TokenStream {
+    let mut lifetimes = Vec::new();
+    let params = capture.params.iter().filter(|param| match param {
+        CapturedParam::Lifetime(l) if l.ident == "static" || lifetimes.contains(&l) => false,
+        CapturedParam::Lifetime(l) => {
+            lifetimes.push(l);
+            true
+        }
+        _ => true,
+    });
+    quote! { use<#(#params),*> }
+}
+
 /// The message of a handler, or the event a subscriber borrows, at any lifetimes: its elided
 /// lifetimes, and the function's lifetime params, which the caller chooses. Function pointers and
-/// `Fn(..)` arguments keep their own elision. Lifetimes hidden in paths (ex: `Renamed` for
-/// `Renamed<'a>`) are reported by Rust, on the impls.
+/// `Fn(..)` arguments keep their own elision, though they can name the function's lifetimes.
+/// Lifetimes hidden in paths (ex: `Renamed` for `Renamed<'a>`) are reported by Rust, on the impls.
 struct Borrowed {
     /// The type, with a fresh lifetime param for each lifetime (the same for each use of a
     /// function's lifetime).
@@ -640,6 +671,7 @@ impl Borrowed {
             tokens,
             fresh: Vec::new(),
             to_static: false,
+            in_fn: false,
         };
         let mut at_any = ty.clone();
         fresh.visit_type_mut(&mut at_any);
@@ -680,6 +712,8 @@ struct FreshLifetimes<'a> {
     fresh: Vec<(Lifetime, Option<Ident>)>,
     /// Replaces each lifetime with `'static`, rather than a fresh param.
     to_static: bool,
+    /// In a function pointer or `Fn(..)` arguments, which elide their own lifetimes.
+    in_fn: bool,
 }
 
 impl FreshLifetimes<'_> {
@@ -700,28 +734,39 @@ impl FreshLifetimes<'_> {
             ..fresh
         }
     }
+
+    fn visit_in_fn(&mut self, visit: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.in_fn, true);
+        visit(self);
+        self.in_fn = outer;
+    }
 }
 
 impl VisitMut for FreshLifetimes<'_> {
     fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
-        if r.lifetime.is_none() {
+        if r.lifetime.is_none() && !self.in_fn {
             r.lifetime = Some(self.replace(None, r.and_token.span()));
         }
         visit_mut::visit_type_reference_mut(self, r);
     }
     fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
         if lifetime.ident == "_" {
-            *lifetime = self.replace(None, lifetime.span());
+            if !self.in_fn {
+                *lifetime = self.replace(None, lifetime.span());
+            }
         } else if self.function_lifetimes.contains(&lifetime.ident) {
             let of = lifetime.ident.clone();
             *lifetime = self.replace(Some(&of), lifetime.span());
         }
     }
-    fn visit_type_fn_ptr_mut(&mut self, _: &mut syn::TypeFnPtr) {}
+    fn visit_type_fn_ptr_mut(&mut self, f: &mut syn::TypeFnPtr) {
+        self.visit_in_fn(|v| visit_mut::visit_type_fn_ptr_mut(v, f));
+    }
     fn visit_parenthesized_generic_arguments_mut(
         &mut self,
-        _: &mut syn::ParenthesizedGenericArguments,
+        args: &mut syn::ParenthesizedGenericArguments,
     ) {
+        self.visit_in_fn(|v| visit_mut::visit_parenthesized_generic_arguments_mut(v, args));
     }
 }
 
@@ -731,6 +776,9 @@ impl VisitMut for FreshLifetimes<'_> {
 /// The `Message` impl can't name the provider borrow: a message has a handler for any borrow, so a
 /// bound naming it is required for every one there (`for<'h> T: Load<'h>`). The struct doesn't take
 /// the lifetimes of the message, nor the bounds naming them.
+///
+/// With such a bound, Rust can't tell what `T::Out` is in the `Message` impl (E0212): only the
+/// `Handler` impl, which names the borrow, takes the bounds using it (see `on_handler_only`).
 struct Params {
     /// Their declarations, without the bounds but `?Sized`.
     declared: Vec<TokenStream>,
@@ -740,6 +788,9 @@ struct Params {
     on_struct: Vec<TokenStream>,
     on_message: Vec<TokenStream>,
     on_handler: Vec<TokenStream>,
+    /// Whether `on_handler` has bounds that the others can't: the `Message` impl then requires the
+    /// struct to be the handler, for any borrow.
+    on_handler_only: bool,
 }
 
 impl Params {
@@ -757,6 +808,7 @@ impl Params {
             on_struct: Vec::new(),
             on_message: Vec::new(),
             on_handler: Vec::new(),
+            on_handler_only: false,
         };
         // One predicate for each bound, so that each goes where the lifetimes it names are.
         let mut predicates = Vec::<WherePredicate>::new();
@@ -808,6 +860,35 @@ impl Params {
         let of_message = |l: &Ident| borrowed.names(l);
         // The function's lifetimes that the message doesn't name are the provider borrow.
         let of_provider = |l: &Ident| function_lifetimes.contains(l) && !of_message(l);
+        let names_provider = |tokens: TokenStream| {
+            let mut lifetimes = function_lifetimes.iter().filter(|l| of_provider(l));
+            borrow_name != "static"
+                && lifetimes.any(|l| names_lifetime(tokens.clone(), &l.to_string()))
+        };
+        // The types whose associated types only the `Handler` impl can name: those with a trait
+        // naming the borrow. If a type has other traits, `T::Out` can be from any of them. The
+        // struct then keeps its bounds when a dependency uses the type, as its fields can need them.
+        let handler_only = params
+            .types
+            .iter()
+            .filter(|ty| {
+                let bounds = predicates.iter().filter_map(|p| match p {
+                    WherePredicate::Type(p) => Some(p),
+                    _ => None,
+                });
+                let traits = bounds
+                    .filter(|p| matches!(&p.bounded_ty, Type::Path(t) if t.path.is_ident(*ty)))
+                    .flat_map(|p| &p.bounds)
+                    .filter(|b| matches!(b, TypeParamBound::Trait(_)))
+                    .map(|b| names_provider(b.to_token_stream()))
+                    .collect::<Vec<_>>();
+                let mut dependencies = dependencies.iter();
+                traits.contains(&true)
+                    && (!traits.contains(&false)
+                        || !dependencies.any(|d| names_ident(d.ty.to_token_stream(), ty)))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         for predicate in predicates {
             let mut predicate = match predicate {
                 WherePredicate::Lifetime(mut p) => {
@@ -855,6 +936,11 @@ impl Params {
                 })
             };
             let tokens = renamed(&predicate);
+            if names_associated_type(&predicate, &handler_only) {
+                params.on_handler.push(tokens);
+                params.on_handler_only = true;
+                continue;
+            }
             if !of_message {
                 params.on_struct.push(tokens.clone());
             }
@@ -879,6 +965,29 @@ impl Params {
         }
         params
     }
+}
+
+/// Whether a bound names an associated type of one of `types` without its trait (ex: `T::Out`,
+/// rather than `<T as Load<'a>>::Out`).
+fn names_associated_type(predicate: &PredicateType, types: &[Ident]) -> bool {
+    struct Find<'a> {
+        types: &'a [Ident],
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Find<'_> {
+        fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+            let segments = &ty.path.segments;
+            self.found |=
+                ty.qself.is_none() && segments.len() > 1 && self.types.contains(&segments[0].ident);
+            visit::visit_type_path(self, ty);
+        }
+    }
+    let mut find = Find {
+        types,
+        found: false,
+    };
+    find.visit_predicate_type(predicate);
+    find.found
 }
 
 /// Generic params, or args, unless there are none.
@@ -982,29 +1091,160 @@ fn ensure_found_by_message(generics: &Generics, message_ty: &Type) -> syn::Resul
     Ok(())
 }
 
-/// A lifetime shared by the message and a dependency is the shorter of the two borrows, which the
-/// output of a handler can't name: it borrows the message, or the provider.
-fn ensure_output_borrows_one(
+/// Two arguments that the function takes at related lifetimes: the same one, or `'longer: 'shorter`.
+/// The impls take them at lifetimes of their own, which nothing relates: `send` takes any message,
+/// from any borrow of the provider. The call then gives both at a lifetime shorter than theirs,
+/// which the impls can't name.
+struct Tie {
+    longer: Ident,
+    shorter: Ident,
+}
+
+/// What gives a lifetime to an argument of the function, in the impls.
+#[derive(PartialEq, Eq)]
+enum Source<'a> {
+    /// The message, or the event: each of its lifetimes is a param.
+    Message(&'a Ident),
+    /// The borrow of the event by `publish`.
+    Event,
+    /// The provider borrow, for every dependency.
+    Provider,
+}
+
+impl Tie {
+    /// The ties between the arguments: the message `message_ty` (for a subscriber, the reference to
+    /// its event), and the dependencies.
+    fn all(
+        generics: &Generics,
+        message_ty: &Type,
+        dependencies: &[&PatType],
+        kind: Kind,
+    ) -> Vec<Self> {
+        let names = |ty: &Type, l: &Ident| names_lifetime(ty.to_token_stream(), &l.to_string());
+        let (event, message_ty) = match message_ty {
+            Type::Reference(r) if kind == Kind::Subscriber => (r.lifetime.as_ref(), &*r.elem),
+            ty => (None, ty),
+        };
+        let sources = |l| {
+            let message = names(message_ty, l).then_some(Source::Message(l));
+            let event = event.is_some_and(|e| e.ident == *l);
+            let provider = dependencies.iter().any(|d| names(&d.ty, l));
+            message
+                .into_iter()
+                .chain(event.then_some(Source::Event))
+                .chain(provider.then_some(Source::Provider))
+                .collect::<Vec<_>>()
+        };
+        // The `Handler` impl of a message has the bounds between its lifetimes.
+        let tied = |a: &Source, b: &Source| match (a, b) {
+            (Source::Message(_), Source::Message(_)) if kind == Kind::Handler => false,
+            (a, b) => a != b,
+        };
+        let mut ties = Vec::new();
+        for longer in generics.lifetimes().map(|l| &l.lifetime.ident) {
+            for shorter in outlived(generics, longer) {
+                let (of_longer, of_shorter) = (sources(longer), sources(shorter));
+                if of_longer
+                    .iter()
+                    .any(|a| of_shorter.iter().any(|b| tied(a, b)))
+                {
+                    ties.push(Self {
+                        longer: longer.clone(),
+                        shorter: shorter.clone(),
+                    });
+                }
+            }
+        }
+        ties
+    }
+}
+
+/// The lifetimes that `lifetime` outlives, by the bounds of the function: itself first.
+fn outlived<'a>(generics: &'a Generics, lifetime: &'a Ident) -> Vec<&'a Ident> {
+    let declared = generics.lifetimes().map(|l| (&l.lifetime, &l.bounds));
+    let predicates = generics.where_clause.iter().flat_map(|w| &w.predicates);
+    let bounds = declared
+        .chain(predicates.filter_map(|p| match p {
+            WherePredicate::Lifetime(p) => Some((&p.lifetime, &p.bounds)),
+            _ => None,
+        }))
+        .collect::<Vec<_>>();
+    let mut outlived = vec![lifetime];
+    let mut next = 0;
+    while let Some(&longer) = outlived.get(next) {
+        for (_, shorter) in bounds.iter().filter(|(l, _)| l.ident == *longer) {
+            for l in *shorter {
+                if !outlived.contains(&&l.ident) {
+                    outlived.push(&l.ident);
+                }
+            }
+        }
+        next += 1;
+    }
+    outlived
+}
+
+/// The shorter lifetime of a tie is neither that of the message nor the provider borrow (see
+/// `Tie`): the output of a handler can't name it, nor a trait bound of its types, which is for one of
+/// them.
+fn ensure_ties_are_free(
     signature: &Signature,
-    borrowed: &Borrowed,
+    ties: &[Tie],
     dependencies: &[&PatType],
 ) -> syn::Result<()> {
-    let output = signature.output.to_token_stream();
-    let shared = borrowed.lifetimes.iter().find_map(|(_, of)| {
-        let (of, name) = (of.as_ref()?, of.as_ref()?.to_string());
-        let named = |tokens| names_lifetime(tokens, &name);
-        let dependency = dependencies
-            .iter()
-            .find(|d| named(d.ty.to_token_stream()))?;
-        named(output.clone()).then_some((of, dependency))
-    });
-    match shared {
-        Some((lifetime, dependency)) => Err(syn::Error::new(
-            dependency.ty.span(),
-            format!(
-                "`'{lifetime}` is the lifetime of both the message and this dependency, and the output names it: it borrows one or the other. Give the dependency a lifetime of its own, or elide it"
+    for Tie { longer, shorter } in ties {
+        let named = |tokens, l: &Ident| names_lifetime(tokens, &l.to_string());
+        let it = match longer == shorter {
+            true => "it".to_owned(),
+            false => format!("`'{shorter}`"),
+        };
+        let reason = if named(signature.output.to_token_stream(), shorter) {
+            format!("the output names {it}: it borrows one or the other")
+        } else if trait_bound_names(&signature.generics, shorter) {
+            format!("a trait bound names {it}: it is for one or the other")
+        } else {
+            continue;
+        };
+        let (tie, fix) = match longer == shorter {
+            true => (
+                format!("`'{longer}` is the lifetime of both the message and this dependency"),
+                "Give the dependency a lifetime of its own, or elide it",
             ),
-        )),
-        None => Ok(()),
+            false => (
+                format!("`'{longer}: '{shorter}` ties this dependency to the message"),
+                "Remove that bound",
+            ),
+        };
+        let dependency = dependencies.iter().find(|d| {
+            let ty = d.ty.to_token_stream();
+            named(ty.clone(), longer) || named(ty, shorter)
+        });
+        let span = dependency.map_or_else(|| shorter.span(), |d| d.ty.span());
+        return Err(syn::Error::new(span, format!("{tie}, and {reason}. {fix}")));
     }
+    Ok(())
+}
+
+/// Whether a trait bound on the types of the function names a lifetime (ex: `T: Load<'a>`).
+fn trait_bound_names(generics: &Generics, lifetime: &Ident) -> bool {
+    let names = |tokens| names_lifetime(tokens, &lifetime.to_string());
+    let in_trait = |bound: &TypeParamBound| {
+        matches!(bound, TypeParamBound::Trait(_)) && names(bound.to_token_stream())
+    };
+    let on_types = |p: &PredicateType| {
+        let tokens = p.to_token_stream();
+        let mut types = generics.type_params();
+        types.any(|t| names_ident(tokens.clone(), &t.ident))
+    };
+    let mut predicates = generics.where_clause.iter().flat_map(|w| &w.predicates);
+    generics
+        .type_params()
+        .any(|t| t.bounds.iter().any(in_trait))
+        || predicates.any(|p| match p {
+            WherePredicate::Type(p) => {
+                on_types(p)
+                    && (names(p.bounded_ty.to_token_stream()) || p.bounds.iter().any(in_trait))
+            }
+            _ => false,
+        })
 }

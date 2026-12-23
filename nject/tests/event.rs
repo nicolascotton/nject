@@ -1201,3 +1201,31 @@ fn generic_code_owning_its_event_should_give_a_send_future_when_it_shares_the_pr
 
     assert_eq!(provider.1.entries(), ["deleted"]);
 }
+
+#[test]
+fn an_async_subscriber_should_take_an_event_and_a_dependency_sharing_a_lifetime() {
+    struct Moved<'a, 'b>(&'a str, &'b str);
+    #[subscriber]
+    async fn on_moved<'a>(event: &'a Moved<'a, 'a>, log: &'a Log) {
+        wait().await;
+        log.record(event.0);
+    }
+    #[subscriber]
+    async fn check<'a, 'b: 'a>(event: &Moved<'a, 'b>, log: &Log) {
+        let places: [&'a str; 2] = [event.0, event.1];
+        wait().await;
+        log.record(places[1]);
+    }
+    #[module]
+    #[subscribe(on_moved)]
+    #[subscribe(check)]
+    struct Places;
+    #[provider]
+    struct Provider(#[import] Places, #[provide] Log);
+
+    let provider = Provider(Places, Log::default());
+    let (from, to) = (String::from("sink"), String::from("shelf"));
+    block_on(provider.publish(&Moved(&from, &to)).into_future());
+
+    assert_eq!(provider.1.entries(), ["sink", "shelf"]);
+}

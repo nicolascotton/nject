@@ -114,6 +114,10 @@ let words = App(' ').send(Search { text: &text });
 assert_eq!(words, ["oat", "milk"]);
 ```
 
+The output borrows the message or the dependencies: it can't name a lifetime that they
+share. An `impl Trait` borrows both, unless `use` names what it borrows (ex:
+`impl Iterator<Item = &'m str> + use<'m>`, which outlives the provider).
+
 ### Handle a generic message
 
 A handler can be generic over the types and the constants of its message, with
@@ -407,6 +411,10 @@ which an `impl` can't hold. Make it a free function, in a module.
 outside of the crate.”** A `#[handler]` takes a message of another crate (ex:
 `String`), for which it can't implement `Message`. Wrap the message in a type of
 your crate: `struct Rename(String)`.
+
+**“Cannot use the associated type of a trait with uninferred generic parameters.”** A
+bound of a generic `#[handler]` names an associated type of a trait that borrows the
+provider (ex: `T::Out`, with `T: Load<'a>`). Name its trait: `<T as Load<'a>>::Out`.
 
 **“The subscribers of an event fail with different errors.”** Publishing gives the
 first error of the subscribers of an event, so those that can fail return the same

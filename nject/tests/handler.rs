@@ -698,6 +698,62 @@ mod generic_messages {
     }
 
     #[test]
+    fn a_generic_handler_should_keep_the_bounds_of_associated_types_that_name_the_provider() {
+        trait Load<'a> {
+            type Output;
+            fn load(source: &'a str) -> Self::Output;
+        }
+        impl<'a> Load<'a> for User {
+            type Output = &'a str;
+            fn load(source: &'a str) -> &'a str {
+                source
+            }
+        }
+        struct Show<T>(PhantomData<T>);
+        #[handler]
+        fn show<'a, T: Load<'a> + Clone>(_: Show<T>, config: &'a Config) -> String
+        where
+            T::Output: Display,
+        {
+            T::load(config.greeting).to_string()
+        }
+        struct Read<T, U>(PhantomData<(T, U)>);
+        // A dependency can use the type, and other bounds its associated type.
+        #[handler]
+        async fn read<'a, T, U>(
+            _: Read<T, U>,
+            config: &'a Config,
+            repository: &Repository<T>,
+        ) -> (usize, U)
+        where
+            T: Load<'a>,
+            U: From<T::Output>,
+        {
+            let count = repository.0.borrow().len();
+            (count, T::load(config.greeting).into())
+        }
+        /// Needs a bound on an associated type to be well formed.
+        #[injectable]
+        struct Ids<T: Entity>(#[inject(vec![])] Vec<T::Id>)
+        where
+            T::Id: Display;
+        struct Count<T>(PhantomData<T>);
+        // The trait of `T::Id` doesn't name the provider.
+        #[handler]
+        fn count<'a, T: Load<'a> + Entity>(_: Count<T>, _: &'a Config, ids: Ids<T>) -> usize
+        where
+            T::Id: Display,
+        {
+            ids.0.len()
+        }
+
+        assert_eq!(store().send(Show::<User>(PhantomData)), "Hello");
+        let read = block_on(store().send(Read::<User, String>(PhantomData)));
+        assert_eq!(read, (1, "Hello".to_owned()));
+        assert_eq!(store().send(Count::<User>(PhantomData)), 0);
+    }
+
+    #[test]
     fn a_handler_should_be_generic_over_constants() {
         struct Page<const SIZE: usize, T>(PhantomData<T>);
         #[handler]
@@ -927,6 +983,111 @@ mod borrowing_messages {
         }
 
         assert!(app().send(Compare(&String::from("Hello"))));
+    }
+
+    #[test]
+    fn an_async_handler_should_take_a_message_and_a_dependency_sharing_a_lifetime() {
+        struct Compare<'a>(&'a str);
+        #[handler]
+        async fn compare<'a>(message: Compare<'a>, config: &'a Config) -> bool {
+            std::future::ready(()).await;
+            message.0 == config.greeting
+        }
+        struct Outlived<'a>(&'a str);
+        // As with the same lifetime: `'x` ties them, through `'y`.
+        #[handler]
+        async fn outlived<'m, 'y: 'm, 'x: 'y>(message: Outlived<'m>, config: &'x Config) -> usize {
+            message.0.len() + config.greeting.len()
+        }
+
+        let (app, text) = (app(), String::from("Hello"));
+        assert!(block_on(assert_send(app.send(Compare(&text)))));
+        assert_eq!(block_on(assert_send(app.send(Outlived(&text)))), 10);
+    }
+
+    #[test]
+    fn a_handler_should_return_impl_trait_borrowing_only_what_it_names() {
+        struct Words<'a>(&'a str);
+        #[handler]
+        fn words<'m>(message: Words<'m>, _: &Config) -> impl Iterator<Item = &'m str> + use<'m> {
+            message.0.split(' ')
+        }
+        struct Items<'a, T>(&'a [T]);
+        #[handler]
+        fn items<'m, T: Ord>(
+            message: Items<'m, T>,
+            _: &Config,
+        ) -> impl Iterator<Item = &'m T> + use<'m, T> {
+            message.0.iter()
+        }
+        struct Letters<'a>(&'a str);
+        // Both are the provider borrow.
+        #[handler]
+        fn letters<'a, 'b>(
+            message: Letters<'_>,
+            config: &'a Config,
+            other: &'b Config,
+        ) -> impl Iterator<Item = char> + use<'a, 'b> {
+            let _ = message.0;
+            config.greeting.chars().chain(other.greeting.chars())
+        }
+        struct Lengths<'a>(&'a str);
+        #[handler]
+        fn lengths<'a>(
+            message: Lengths<'a>,
+            config: &'a Config,
+        ) -> impl Iterator<Item = usize> + use<> {
+            [message.0.len(), config.greeting.len()].into_iter()
+        }
+        struct Fixed;
+        // Without dependencies, the handler borrows nothing.
+        #[handler]
+        fn fixed<'a>(_: Fixed) -> impl Iterator<Item = &'a str> + use<'a> {
+            ["fixed"].into_iter()
+        }
+
+        let text = String::from("oat milk");
+        // They outlive the provider.
+        let (words, items) = {
+            let app = app();
+            (app.send(Words(&text)), app.send(Items(&[1, 2, 3])))
+        };
+        assert_eq!((words.count(), items.count()), (2, 3));
+        // They outlive the message.
+        let app = app();
+        let letters = app.send(Letters(&String::from("tea")));
+        let lengths = app.send(Lengths(&String::from("tea")));
+        assert_eq!((letters.count(), lengths.sum()), (10, 8));
+        assert_eq!(app.send(Fixed).count(), 1);
+    }
+
+    #[test]
+    fn a_message_should_hold_a_function_naming_a_lifetime_of_its_handler() {
+        struct Apply<F>(F);
+        #[handler]
+        fn apply<'a>(message: Apply<fn(&'a str) -> &'a str>) -> &'a str {
+            (message.0)("oat ")
+        }
+        struct Measure<'a, T: ?Sized>(&'a T);
+        #[handler]
+        fn measure<'m, 'a>(
+            message: Measure<'m, dyn Fn(&'a str) -> usize + 'm>,
+            _: &Config,
+        ) -> usize {
+            (message.0)("milk")
+        }
+        struct Any<F>(F);
+        // Its elided lifetimes are its own.
+        #[handler]
+        fn any(message: Any<fn(&str) -> &str>, config: &Config) -> usize {
+            (message.0)(config.greeting).len()
+        }
+
+        let measure: &dyn Fn(&'static str) -> usize = &|text| text.len();
+        let trim: fn(&'static str) -> &'static str = str::trim;
+        assert_eq!(app().send(Apply(trim)), "oat");
+        assert_eq!(app().send(Measure(measure)), 4);
+        assert_eq!(app().send(Any::<fn(&str) -> &str>(str::trim)), 5);
     }
 
     #[test]
