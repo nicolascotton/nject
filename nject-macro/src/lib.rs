@@ -3,6 +3,8 @@
 #![doc = include_str!("../README.md")]
 mod core;
 mod finalize;
+#[cfg(feature = "messaging")]
+mod handler;
 mod init;
 mod inject;
 mod injectable;
@@ -269,6 +271,93 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
         MODULE_BUNDLE,
         &["export"],
     )
+}
+
+/// Make a function the handler of the message it takes first: a provider calls it with the message,
+/// and creates its other arguments, its dependencies, like the inputs of a factory. The provider's
+/// `send` method returns the future of an `async fn`, and its `send_now` method what another function
+/// returns.
+/// ```rust
+/// use nject::{handler, provider};
+///
+/// struct Ledger(i64);
+///
+/// struct Deposit(i64);
+///
+/// #[handler]
+/// async fn deposit(message: Deposit, ledger: &Ledger) -> i64 {
+///     ledger.0 + message.0
+/// }
+///
+/// struct Balance;
+///
+/// #[handler]
+/// fn balance(_: Balance, ledger: &Ledger) -> i64 {
+///     ledger.0
+/// }
+///
+/// #[provider]
+/// struct App(#[provide] Ledger);
+///
+/// let app = App(Ledger(100));
+/// let deposited = app.send(Deposit(20)); // Await it, or run it with your executor.
+/// assert_eq!(app.send_now(Balance), 100);
+/// # let _ = deposited;
+/// ```
+///
+/// Available with the `messaging` feature of `nject`.
+///
+/// `#[inject(..)]` on an argument gives that dependency, as on the field of an `#[injectable]`
+/// struct: a value, or a closure whose typed arguments are dependencies.
+///
+/// The function stays as written, and can be private: the provider is the only other way to call it.
+/// The message is the type of its first argument, a type of the crate defining the handler. A
+/// message has one handler: a second function taking the same type doesn't compile. A handler can't
+/// take `self`, nor return `impl Trait`, which stable Rust can't name.
+///
+/// A message can borrow, and its handler return what borrows it. A handler can be generic over the
+/// types and the constants of its message, which its dependencies can use:
+/// ```rust
+/// use nject::{handler, provider};
+///
+/// struct Repository<T>(Vec<T>);
+///
+/// struct Contains<'a, T>(&'a T);
+///
+/// #[handler]
+/// fn contains<T: PartialEq>(message: Contains<'_, T>, repository: &Repository<T>) -> bool {
+///     repository.0.contains(message.0)
+/// }
+///
+/// #[provider]
+/// struct App(#[provide] Repository<String>, #[provide] Repository<u8>);
+///
+/// let app = App(Repository(vec!["Ada".to_owned()]), Repository(vec![1, 2]));
+/// assert!(app.send_now(Contains(&"Ada".to_owned())));
+/// assert!(!app.send_now(Contains(&3)));
+/// ```
+///
+/// The attribute adds a struct named like the function, holding its dependencies: it is hidden,
+/// and errors about creating a dependency point to it.
+#[cfg(feature = "messaging")]
+#[proc_macro_attribute]
+pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let attr_error = reject_args(attr, "handler", None);
+    let Ok(function) = syn::parse::<syn::ItemFn>(item.clone()) else {
+        let item: proc_macro2::TokenStream = item.into();
+        let error = syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "`#[handler]` goes on a function, taking the message it handles first",
+        )
+        .to_compile_error();
+        return quote! { #item #attr_error #error }.into();
+    };
+    let generated = handler::expand(&function).unwrap_or_else(|e| {
+        let error = e.to_compile_error();
+        let function = handler::without_injects(&function);
+        quote! { #function #error }
+    });
+    quote! { #generated #attr_error }.into()
 }
 
 /// Create a provider (or any injectable value), with the modules it imports.

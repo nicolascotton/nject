@@ -13,6 +13,9 @@ Each example below stands on its own.
 - [Work with generic providers](#work-with-generic-providers)
 - [Troubleshooting](#troubleshooting)
 
+With the `messaging` feature, nject also sends messages to the functions handling
+them: see [messaging](messaging.md).
+
 ## Write a factory
 
 Use `#[injectable]` when a struct's fields describe everything needed to build it.

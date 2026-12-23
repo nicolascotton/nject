@@ -1,0 +1,10 @@
+error[E0119]: conflicting implementations of trait `Message` for type `Greet`
+ --> tests/ui/messaging/handler_duplicate.rs:8:1
+  |
+5 | #[handler]
+  | ---------- first implementation here
+...
+8 | #[handler]
+  | ^^^^^^^^^^ conflicting implementation for `Greet`
+  |
+  = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,10 @@
+error[E0726]: implicit elided lifetime not allowed here
+ --> tests/ui/messaging/handler_hidden_message_lifetime.rs:6:20
+  |
+6 | fn rename(message: Rename) -> usize {
+  |                    ^^^^^^ expected lifetime parameter
+  |
+help: indicate the anonymous lifetime
+  |
+6 | fn rename(message: Rename<'_>) -> usize {
+  |                          ++++

@@ -211,6 +211,7 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
     };
     // The requested type: a param of the generated impls, named unlike the struct's params.
     let requested = fresh_ident(format_ident!("Njecty"), &input.to_token_stream());
+    let messaging = gen_messaging(ident, &generic_params, &generic_keys, &where_predicates);
     quote! {
         impl<'prov, #(#generic_params,)*#requested> ::nject::Provider<'prov, #requested> for #ident<#(#generic_keys),*>
         where #requested: ::nject::Injectable<'prov, #ident<#(#generic_keys),*>>, #where_predicates
@@ -261,7 +262,83 @@ pub(crate) fn gen_provider_core(input: &DeriveInput) -> proc_macro2::TokenStream
                 ::nject::Iter::new(self)
             }
         }
+
+        #messaging
     }
+}
+
+/// The `send` and `send_now` methods of a provider or scope, with the `messaging` feature.
+#[cfg(feature = "messaging")]
+fn gen_messaging(
+    ident: &Ident,
+    generic_params: &[&GenericParam],
+    generic_keys: &[proc_macro2::TokenStream],
+    where_predicates: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    let message = fresh_ident(
+        format_ident!("NjectMessage"),
+        &quote! { #(#generic_params)* },
+    );
+    let handler = quote! { <#message as ::nject::Message>::Handler<'prov> };
+    quote! {
+        impl<#(#generic_params),*> #ident<#(#generic_keys),*>
+        where #where_predicates
+        {
+            /// Sends a message to its handler, the `async fn` marked `#[handler]` that takes it
+            /// first: creates the function's other arguments, its dependencies, then returns its
+            /// future. See `send_now` for a function that isn't async.
+            ///
+            /// Generic code can require the provider to handle a message `M` with two bounds:
+            /// `Self: nject::Provider<'prov, <M as nject::Message>::Handler<'prov>>`, and
+            /// `<M as nject::Message>::Handler<'prov>: nject::Handler<M>`.
+            #[inline]
+            pub fn send<'prov, #message>(
+                &'prov self,
+                message: #message,
+            ) -> impl ::core::future::Future<Output = <#handler as ::nject::Handler<#message>>::Output>
+                + use<'prov, #(#generic_keys,)* #message>
+            where
+                #message: ::nject::Message,
+                #handler: ::nject::Handler<#message>,
+                Self: ::nject::Provider<'prov, #handler>,
+            {
+                let handler = <Self as ::nject::Provider<'prov, #handler>>::provide(self);
+                ::nject::Handler::handle(handler, message)
+            }
+
+            /// Sends a message to its handler, the function marked `#[handler]` that takes it
+            /// first: creates the function's other arguments, its dependencies, then calls it, and
+            /// returns what it returns. See `send` for an `async fn`.
+            ///
+            /// Generic code can require the provider to handle a message `M` with two bounds:
+            /// `Self: nject::Provider<'prov, <M as nject::Message>::Handler<'prov>>`, and
+            /// `<M as nject::Message>::Handler<'prov>: nject::HandlerNow<M>`.
+            #[inline]
+            pub fn send_now<'prov, #message>(
+                &'prov self,
+                message: #message,
+            ) -> <#handler as ::nject::HandlerNow<#message>>::Output
+            where
+                #message: ::nject::Message,
+                #handler: ::nject::HandlerNow<#message>,
+                Self: ::nject::Provider<'prov, #handler>,
+            {
+                let handler = <Self as ::nject::Provider<'prov, #handler>>::provide(self);
+                ::nject::HandlerNow::handle_now(handler, message)
+            }
+        }
+    }
+}
+
+/// Without the `messaging` feature, providers get neither `send` nor `send_now`.
+#[cfg(not(feature = "messaging"))]
+fn gen_messaging(
+    _: &Ident,
+    _: &[&GenericParam],
+    _: &[proc_macro2::TokenStream],
+    _: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    quote! {}
 }
 
 #[allow(clippy::too_many_arguments)]

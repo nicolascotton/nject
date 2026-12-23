@@ -1,0 +1,109 @@
+error: a handler takes its message first: `fn handle(message: Message, dependency: &Dependency, ...)`
+ --> tests/ui/messaging/handler_invalid_signatures.rs:7:19
+  |
+7 | fn without_message() {}
+  |                   ^^
+
+error: `T` isn't in the type of the message: a provider finds a handler, and its generic parameters, from its message. Add it there (ex: `struct Save<T>(PhantomData<T>)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:10:12
+   |
+10 | fn generic<T>(_: Message, _: T) {}
+   |            ^
+
+error: `N` isn't in the type of the message: a provider finds a handler, and its generic parameters, from its message. Add it there (ex: `struct Page<const N: usize>`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:13:27
+   |
+13 | fn generic_constant<const N: usize>(_: Message) -> [u8; N] {
+   |                           ^
+
+error: a handler's message can't be any type: a provider finds the handler from it. Take a type of your own holding it (ex: `struct Save<T>(T)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:18:22
+   |
+18 | fn any_message<T>(_: T) {}
+   |                      ^
+
+error: a handler's message can't be any type: a provider finds the handler from it. Take a type of your own holding it (ex: `struct Save<T>(T)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:21:24
+   |
+21 | fn any_reference<T>(_: &T) {}
+   |                        ^
+
+error: the type of the message only names an associated type of `T`, which other types can share: a provider finds a handler, and its generic parameters, from its message. Add `T` itself (ex: `struct Save<T>(PhantomData<T>)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:26:20
+   |
+26 | fn associated_type<T: Iterator>(_: Holding<T::Item>) {}
+   |                    ^
+
+error: a handler can't be `unsafe`: a provider calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
+  --> tests/ui/messaging/handler_invalid_signatures.rs:29:1
+   |
+29 | unsafe fn not_safe(_: Message) {}
+   | ^^^^^^
+
+error: `'a` is the lifetime of both the message and this dependency, and the output names it: it borrows one or the other. Give the dependency a lifetime of its own, or elide it
+  --> tests/ui/messaging/handler_invalid_signatures.rs:34:51
+   |
+34 | fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
+   |                                                   ^
+
+error: `'a` is the lifetime of both the message and this dependency, and a trait bound names it: it is for one or the other. Give the dependency a lifetime of its own, or elide it
+  --> tests/ui/messaging/handler_invalid_signatures.rs:43:71
+   |
+43 | fn shared_lifetime_of_a_bound<'a, T: Parse<'a>>(_: Parsing<'a, T>, _: &'a Dependency) {}
+   |                                                                       ^
+
+error: `'d: 'm` ties this dependency to the message, and the output names `'m`: it borrows one or the other. Remove that bound
+  --> tests/ui/messaging/handler_invalid_signatures.rs:48:60
+   |
+48 | fn outlived_lifetime<'m, 'd: 'm>(message: Outlived<'m>, _: &'d Dependency) -> &'m str {
+   |                                                            ^
+
+error: `'m: 'd` ties this dependency to the message, and a trait bound names `'d`: it is for one or the other. Remove that bound
+  --> tests/ui/messaging/handler_invalid_signatures.rs:55:58
+   |
+55 | fn outliving_lifetime<'m, 'd, T>(_: Outliving<'m, T>, _: &'d Dependency)
+   |                                                          ^
+
+error: a handler can't return `impl Trait`: stable Rust can't name its type. Name it, or box it (ex: `Box<dyn Iterator<Item = u8> + '_>`). To return a future, make it an `async fn`
+  --> tests/ui/messaging/handler_invalid_signatures.rs:63:65
+   |
+63 | fn opaque_output(_: Message, dependency: &Dependency) -> Option<impl Sized> {
+   |                                                                 ^^^^
+
+error: a handler can't return `impl Trait`: stable Rust can't name its type. Name it, or box it (ex: `Box<dyn Iterator<Item = u8> + '_>`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:68:70
+   |
+68 | async fn opaque_async_output(_: Message, dependency: &Dependency) -> impl Sized {
+   |                                                                      ^^^^
+
+error: a handler's message can't be `impl Trait`: a provider finds the handler from the type of the message. Name the type it holds with a generic parameter (ex: `fn save<T: Entity>(message: Save<T>)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:73:22
+   |
+73 | fn opaque_message(_: impl Sized) {}
+   |                      ^^^^
+
+error: a handler's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:76:37
+   |
+76 | fn opaque_dependency(_: Message, _: impl Sized) {}
+   |                                     ^^^^
+
+error: `#[handler]` does not take arguments
+  --> tests/ui/messaging/handler_invalid_signatures.rs:78:11
+   |
+78 | #[handler(Message)]
+   |           ^^^^^^^
+
+error: `#[handler]` goes on a free function, which can't take `self`
+  --> tests/ui/messaging/handler_invalid_signatures.rs:85:15
+   |
+85 |     fn method(&self, _: Message) {}
+   |               ^
+
+error: `#[handler]` goes on a function, taking the message it handles first
+  --> tests/ui/messaging/handler_invalid_signatures.rs:88:1
+   |
+88 | #[handler]
+   | ^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)

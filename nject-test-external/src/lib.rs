@@ -80,3 +80,21 @@ pub mod api {
     pub use crate::internal::InternalModule;
     pub use crate::token::Token;
 }
+
+/// A private handler of a public message, for providers of other crates (see `tests/messaging.rs`).
+pub mod messaging {
+    use nject::handler;
+    use std::cell::RefCell;
+
+    /// What the handler did, in order.
+    #[derive(Default)]
+    pub struct Log(pub RefCell<Vec<String>>);
+
+    pub struct Rename(pub &'static str);
+
+    #[handler]
+    fn rename(message: Rename, log: &Log) -> usize {
+        log.0.borrow_mut().push(format!("rename {}", message.0));
+        log.0.borrow().len()
+    }
+}

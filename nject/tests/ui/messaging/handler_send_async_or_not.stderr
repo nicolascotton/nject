@@ -1,0 +1,51 @@
+error[E0277]: the handler of `Greet` isn't an `async fn`: `send` can't return its future
+  --> tests/ui/messaging/handler_send_async_or_not.rs:17:22
+   |
+17 |     let _ = App.send(Greet);
+   |                 ---- ^^^^^ `Greet` is handled by a function that isn't async
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+help: the trait `Handler<Greet>` is not implemented for `greet`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:5:1
+   |
+ 5 | #[handler]
+   | ^^^^^^^^^^
+   = note: send it with `send_now`, which returns the value of the function
+help: the trait `Handler<GreetLater>` is implemented for `greet_later`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:10:1
+   |
+10 | #[handler]
+   | ^^^^^^^^^^
+note: required by a bound in `App::send`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send`
+   = note: this error originates in the attribute macro `handler` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the handler of `GreetLater` is an `async fn`: it can't run in `send_now`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:18:18
+   |
+18 |     App.send_now(GreetLater);
+   |         -------- ^^^^^^^^^^ `GreetLater` is handled by an `async fn`
+   |         |
+   |         required by a bound introduced by this call
+   |
+help: the trait `HandlerNow<GreetLater>` is not implemented for `greet_later`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:10:1
+   |
+10 | #[handler]
+   | ^^^^^^^^^^
+   = note: send it with `send`, which returns the future of the function
+help: the trait `HandlerNow<Greet>` is implemented for `greet`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:5:1
+   |
+ 5 | #[handler]
+   | ^^^^^^^^^^
+note: required by a bound in `App::send_now`
+  --> tests/ui/messaging/handler_send_async_or_not.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send_now`
+   = note: this error originates in the attribute macro `handler` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

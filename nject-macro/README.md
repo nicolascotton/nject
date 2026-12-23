@@ -157,9 +157,17 @@ fn main() {
 The client belongs to `App`, so both scopes borrow it. `Lazy<T>` is single-threaded;
 use `LazyLock<T>` for a provider shared between threads.
 
+## Handle messages
+
+With the `messaging` feature, mark a function `#[handler]` to make it handle the
+message it takes first. A provider creates the function's other arguments, then calls
+it: `send(message)` returns the future of an `async fn`, and `send_now(message)` what any
+other function returns. See [messaging][messaging].
+
 ## Further reading
 
 - [Guide][guide] · Factories, trait objects, modules, `All<T>`, scopes, lazy values, and troubleshooting
+- [Messaging][messaging] · Send messages to functions, with the `messaging` feature
 - [Axum][axum] and [Actix Web][actix] · Inject services into request handlers
 - [Leptos][leptos] · Share a provider across components
 - [Publish/subscribe][pubsub] · Dispatch a message to multiple subscribers
@@ -168,6 +176,7 @@ use `LazyLock<T>` for a provider shared between threads.
 [MIT license][license]
 
 [guide]: https://github.com/nicolascotton/nject/blob/v0.7.0/nject/docs/guide.md
+[messaging]: https://github.com/nicolascotton/nject/blob/v0.7.0/nject/docs/messaging.md
 [axum]: https://github.com/nicolascotton/nject/tree/v0.7.0/examples/axum
 [actix]: https://github.com/nicolascotton/nject/tree/v0.7.0/examples/actix
 [leptos]: https://github.com/nicolascotton/nject/tree/v0.7.0/examples/leptos

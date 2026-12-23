@@ -1,0 +1,11 @@
+error: a `#[cfg_attr]` giving `#[inject(..)]` can't give other attributes: the `inject` goes to the field of the dependency, and the argument keeps the others. Give them in a `#[cfg_attr]` of their own (ex: `#[cfg_attr(test, inject(..))] #[cfg_attr(test, allow(..))]`)
+ --> tests/ui/messaging/inject_mixed_cfg_attr.rs:7:20
+  |
+7 | fn greet(_: Greet, #[cfg_attr(test, inject(1), allow(unused))] _count: u8) {}
+  |                    ^
+
+error: a `#[cfg_attr]` giving `#[inject(..)]` can't give other attributes: the `inject` goes to the field of the dependency, and the argument keeps the others. Give them in a `#[cfg_attr]` of their own (ex: `#[cfg_attr(test, inject(..))] #[cfg_attr(test, allow(..))]`)
+  --> tests/ui/messaging/inject_mixed_cfg_attr.rs:12:20
+   |
+12 | fn count(_: Count, #[cfg_attr(all(), cfg_attr(all(), allow(unused), inject(2)))] _count: u8) {}
+   |                    ^

@@ -1,0 +1,94 @@
+error[E0277]: `&Repository<&str>` cannot be provided by `App`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:21:18
+   |
+21 |     app.send_now(Save("no repository"));
+   |         -------- ^^^^^^^^^^^^^^^^^^^^^ `&Repository<&str>` is not provided by `App`
+   |         |
+   |         required by a bound introduced by this call
+   |
+   = help: the trait `Injectable<'_, App>` is not implemented for `&Repository<&str>`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Injectable<'prov, NjectProvider>` is implemented for `save<'h, T>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:8:4
+   |
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |    ^^^^
+note: required for `App` to implement `Provider<'_, &Repository<&str>>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &Repository<&str>>`
+note: required for `save<'_, &str>` to implement `Injectable<'_, App>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:8:4
+   |
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |    ^^^^ type parameter would need to implement `Injectable<'_, App>`
+   = note: 1 redundant requirement hidden
+   = note: required for `App` to implement `Provider<'_, save<'_, &str>>`
+note: required by a bound in `App::send_now`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send_now`
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NotClone: Clone` is not satisfied
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:22:9
+   |
+22 |     app.send_now(Save(NotClone));
+   |         ^^^^^^^^ the trait `Clone` is not implemented for `NotClone`
+   |
+help: the trait `Message` is conditionally implemented for `Save<T>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:7:1
+   |
+ 7 | #[handler]
+   | ^^^^^^^^^^
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |            ----- unsatisfied requirement introduced here: `NotClone: Clone`
+note: required for `Save<NotClone>` to implement `Message`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:8:28
+   |
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |            -----           ^^^^^^^
+   |            |
+   |            unsatisfied trait bound introduced here
+   = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `NotClone` with `#[derive(Clone)]`
+   |
+16 + #[derive(Clone)]
+17 | struct NotClone;
+   |
+
+error[E0277]: `&Repository<NotClone>` cannot be provided by `App`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:22:18
+   |
+22 |     app.send_now(Save(NotClone));
+   |         -------- ^^^^^^^^^^^^^^ `&Repository<NotClone>` is not provided by `App`
+   |         |
+   |         required by a bound introduced by this call
+   |
+   = help: the trait `Injectable<'_, App>` is not implemented for `&Repository<NotClone>`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the trait `Injectable<'prov, NjectProvider>` is implemented for `save<'h, T>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:8:4
+   |
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |    ^^^^
+note: required for `App` to implement `Provider<'_, &Repository<NotClone>>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &Repository<NotClone>>`
+note: required for `save<'_, NotClone>` to implement `Injectable<'_, App>`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:8:4
+   |
+ 8 | fn save<T: Clone>(message: Save<T>, repository: &Repository<T>) -> usize {
+   |    ^^^^ type parameter would need to implement `Injectable<'_, App>`
+   = note: 1 redundant requirement hidden
+   = note: required for `App` to implement `Provider<'_, save<'_, NotClone>>`
+note: required by a bound in `App::send_now`
+  --> tests/ui/messaging/handler_generic_missing_dependency.rs:13:1
+   |
+13 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send_now`
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)

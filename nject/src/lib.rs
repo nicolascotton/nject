@@ -9,11 +9,20 @@ extern crate std;
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 
 mod lazy;
+#[cfg(feature = "messaging")]
+mod message;
 pub use lazy::Lazy;
 #[cfg(feature = "std")]
 pub use lazy::LazyLock;
 #[doc(hidden)]
 pub use lazy::{Cache, OwnerOf};
+#[doc(hidden)]
+#[cfg(feature = "messaging")]
+pub use message::{AtBorrow, Itself, Returned};
+#[cfg(feature = "messaging")]
+pub use message::{Handler, HandlerNow, Message};
+#[cfg(all(feature = "macro", feature = "messaging"))]
+pub use nject_macro::handler;
 
 #[cfg(feature = "macro")]
 pub use nject_macro::{init, inject, injectable, module, provider};
@@ -23,6 +32,11 @@ pub use nject_macro::{init, inject, injectable, module, provider};
 #[cfg(doctest)]
 #[doc = include_str!("../docs/guide.md")]
 pub struct Guide;
+
+/// Runs the examples of the messaging guide as doc tests, with the `messaging` feature.
+#[cfg(all(doctest, feature = "messaging"))]
+#[doc = include_str!("../docs/messaging.md")]
+pub struct Messaging;
 
 #[cfg(feature = "macro")]
 #[doc(hidden)]

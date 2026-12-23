@@ -29,6 +29,8 @@ default = ["macro", "std"]
 macro = ["dep:nject-macro"]
 # `LazyLock`, a `Lazy` shared between threads.
 std = []
+# Functions handling messages: `#[handler]`, and the `send` method of providers.
+messaging = ["nject-macro?/messaging"]
 
 [lints]
 workspace = true

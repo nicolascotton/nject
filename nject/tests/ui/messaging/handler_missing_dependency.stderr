@@ -1,0 +1,108 @@
+error[E0277]: `&Config` cannot be provided by `App`
+  --> tests/ui/messaging/handler_missing_dependency.rs:19:18
+   |
+19 |     App.send_now(Greet);
+   |         -------- ^^^^^ `&Config` is not provided by `App`
+   |         |
+   |         required by a bound introduced by this call
+   |
+   = help: the trait `Injectable<'_, App>` is not implemented for `&Config`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
+   |
+ 8 | fn greet(_: Greet, _config: &Config) {}
+   |    ^^^^^ `greet<'h>`
+...
+13 | async fn greet_later(_: GreetLater, _config: &Config) {}
+   |          ^^^^^^^^^^^ `greet_later<'h>`
+note: required for `App` to implement `Provider<'_, &Config>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &Config>`
+note: required for `greet<'_>` to implement `Injectable<'_, App>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
+   |
+ 8 | fn greet(_: Greet, _config: &Config) {}
+   |    ^^^^^ type parameter would need to implement `Injectable<'_, App>`
+   = note: 1 redundant requirement hidden
+   = note: required for `App` to implement `Provider<'_, greet<'_>>`
+note: required by a bound in `App::send_now`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send_now`
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `&Config` cannot be provided by `App`
+  --> tests/ui/messaging/handler_missing_dependency.rs:20:22
+   |
+20 |     let _ = App.send(GreetLater);
+   |                 ---- ^^^^^^^^^^ `&Config` is not provided by `App`
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+   = help: the trait `Injectable<'_, App>` is not implemented for `&Config`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
+   |
+ 8 | fn greet(_: Greet, _config: &Config) {}
+   |    ^^^^^ `greet<'h>`
+...
+13 | async fn greet_later(_: GreetLater, _config: &Config) {}
+   |          ^^^^^^^^^^^ `greet_later<'h>`
+note: required for `App` to implement `Provider<'_, &Config>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &Config>`
+note: required for `greet_later<'_>` to implement `Injectable<'_, App>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:13:10
+   |
+13 | async fn greet_later(_: GreetLater, _config: &Config) {}
+   |          ^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, App>`
+   = note: 1 redundant requirement hidden
+   = note: required for `App` to implement `Provider<'_, greet_later<'_>>`
+note: required by a bound in `App::send`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send`
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `&Config` cannot be provided by `App`
+  --> tests/ui/messaging/handler_missing_dependency.rs:20:17
+   |
+20 |     let _ = App.send(GreetLater);
+   |                 ^^^^ `&Config` is not provided by `App`
+   |
+   = help: the trait `Injectable<'_, App>` is not implemented for `&Config`
+   = note: `App` can provide types marked `#[injectable]`, types given by its `#[provide]` attributes, and types exported (`#[export]`) by the modules it imports
+help: the following other types implement trait `Injectable<'prov, Provider>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:8:4
+   |
+ 8 | fn greet(_: Greet, _config: &Config) {}
+   |    ^^^^^ `greet<'h>`
+...
+13 | async fn greet_later(_: GreetLater, _config: &Config) {}
+   |          ^^^^^^^^^^^ `greet_later<'h>`
+note: required for `App` to implement `Provider<'_, &Config>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ type parameter would need to implement `Provider<'_, &Config>`
+note: required for `greet_later<'_>` to implement `Injectable<'_, App>`
+  --> tests/ui/messaging/handler_missing_dependency.rs:13:10
+   |
+13 | async fn greet_later(_: GreetLater, _config: &Config) {}
+   |          ^^^^^^^^^^^ type parameter would need to implement `Injectable<'_, App>`
+   = note: 1 redundant requirement hidden
+   = note: required for `App` to implement `Provider<'_, greet_later<'_>>`
+note: required by a bound in `App::send`
+  --> tests/ui/messaging/handler_missing_dependency.rs:15:1
+   |
+15 | #[provider]
+   | ^^^^^^^^^^^ required by this bound in `App::send`
+   = note: this error originates in the derive macro `::nject::InjectableHelperAttr` which comes from the expansion of the derive macro `::nject::ProviderHelperAttr` (in Nightly builds, run with -Z macro-backtrace for more info)
