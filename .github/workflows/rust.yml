@@ -57,3 +57,19 @@ jobs:
       # The UI tests compare compiler output, which depends on the Rust version.
       - name: Run tests
         run: cargo +"$MSRV" test --verbose -p nject -p nject-macro -- --skip ui --exact
+
+  # Checks the `unsafe` code with Miri, which needs nightly: a handler's future is polled with some
+  # (see `Returned` in `nject/src/message.rs`).
+  miri:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      # The latest nightly that has Miri: some are released without it.
+      - name: Install Miri
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src --allow-downgrade
+      # With both aliasing models.
+      - name: Run the handler tests with Miri
+        run: |
+          cargo +nightly miri test -p nject --features messaging --test handler
+          MIRIFLAGS=-Zmiri-tree-borrows cargo +nightly miri test -p nject --features messaging --test handler
