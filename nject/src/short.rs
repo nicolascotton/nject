@@ -15,8 +15,8 @@
 use crate::__private::{AsModule, RefInjectable};
 use crate::partial::Before;
 use crate::type_selection::{
-    At, Bool, ExportTree, IterateExports, IterateTree, Last, LastBelow, Leaf, MODULE_LAST,
-    ModuleExports, OfBorrow, same,
+    At, Bool, ExportTree, IterateExports, IterateTree, Last, LastBelow, Leaf, ModuleExports,
+    OfBorrow, same,
 };
 use core::marker::{PhantomData, gca};
 
@@ -93,8 +93,6 @@ pub trait ModuleProvideShort<'prov, T, P, S>: Sized {
     fn module_provide_short(&'prov self, provider: &'prov P) -> T;
 }
 
-const MODULE_BORROW<T, C, M: ModuleExports<T, C>>: bool = M::BORROW;
-
 /// `(At<N>, Bool<long>)` for the last export of `T` of a module.
 #[doc(hidden)]
 pub trait ModuleKeyShort<T, C> {
@@ -104,8 +102,8 @@ pub trait ModuleKeyShort<T, C> {
 
 impl<T, C, M: ModuleExports<T, C>> ModuleKeyShort<T, C> for M {
     type Key = (
-        At<{ gca!(MODULE_LAST::<T, C, M>) }>,
-        Bool<{ gca!(MODULE_BORROW::<T, C, M>) }>,
+        At<{ gca!(<M as ModuleExports<T, C>>::LAST) }>,
+        Bool<{ gca!(<M as ModuleExports<T, C>>::BORROW) }>,
     );
 }
 
@@ -122,9 +120,6 @@ where
     }
 }
 
-const MODULE_EAGER_LAST<T, C, M: ModuleExports<T, C>>: usize = M::EAGER_LAST;
-const MODULE_EAGER_BORROW<T, C, M: ModuleExports<T, C>>: bool = M::EAGER_BORROW;
-
 /// The keys of the last export of `T` of a module given while a struct is being created (see
 /// `ModuleExports::EAGER_LAST`), for `RefShort`.
 #[doc(hidden)]
@@ -137,10 +132,13 @@ pub trait ModuleKeyEager<T, C> {
 
 impl<T, C, M: ModuleExports<T, C>> ModuleKeyEager<T, C> for M {
     type Short = (
-        At<{ gca!(MODULE_EAGER_LAST::<T, C, M>) }>,
-        Bool<{ gca!(MODULE_EAGER_BORROW::<T, C, M>) }>,
+        At<{ gca!(<M as ModuleExports<T, C>>::EAGER_LAST) }>,
+        Bool<{ gca!(<M as ModuleExports<T, C>>::EAGER_BORROW) }>,
     );
-    type Written = (At<{ gca!(MODULE_EAGER_LAST::<T, C, M>) }>, Bool<false>);
+    type Written = (
+        At<{ gca!(<M as ModuleExports<T, C>>::EAGER_LAST) }>,
+        Bool<false>,
+    );
 }
 
 /// `ModuleProvide`, among the exports given while a struct is being created (see

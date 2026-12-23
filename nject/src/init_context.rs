@@ -8,7 +8,7 @@ use crate::partial::{Inspect, Type};
 use crate::resolve::{Bound, Dep, KeyOf, Number, Request, Resolve, resolve};
 use crate::sequence::Earlier;
 use crate::short::{ModuleKeyEager, ProvideAtBorrow, RefShort};
-use crate::type_selection::{At, Bool, ModuleExports, ProvideAt, same};
+use crate::type_selection::{At, Bool, Less, ModuleExports, ProvideAt, Same, Test, same};
 use crate::{Iter, Iterable, Provider};
 use core::marker::{PhantomData, gca};
 
@@ -19,13 +19,12 @@ pub trait Standalone {}
 // An earlier export may supply a module instead of its no-input constructor, with
 // a borrow hidden in a generic argument or alias. Each module except the first
 // occurs in a right subtree, and can only borrow bindings to its left.
-const BORROWS<T>: bool = Type::<T>::FOUND where Type<T>: Inspect;
 trait NoBorrow {}
 impl NoBorrow for Bool<false> {}
 impl<L: Standalone, H: Standalone> Standalone for crate::type_selection::Node<L, H>
 where
     Type<H>: Inspect,
-    Bool<{ gca!(BORROWS::<H>) }>: NoBorrow,
+    Bool<{ gca!(<Type<H> as Inspect>::FOUND) }>: NoBorrow,
 {
 }
 
@@ -202,17 +201,17 @@ impl<'p, T, P, L> Visit<'p, T, P, L> for Bool<false> {
         None
     }
 }
-const BEFORE<const I: usize, const N: usize>: bool = I < N;
 macro_rules! earlier_leaf {
     ($leaf:ty) => {
         impl<'p, T, P, M, const I: usize, const N: usize> Before<'p, T, P, N> for $leaf
         where
-            Bool<{ gca!(BEFORE::<I, N>) }>: Visit<'p, T, P, Self>,
+            Bool<{ gca!(<Less<I, N> as Test>::IS) }>: Visit<'p, T, P, Self>,
         {
-            const COUNT: usize = <Bool<{ gca!(BEFORE::<I, N>) }> as Visit<'p, T, P, Self>>::COUNT;
+            const COUNT: usize =
+                <Bool<{ gca!(<Less<I, N> as Test>::IS) }> as Visit<'p, T, P, Self>>::COUNT;
             #[inline(always)]
             fn before(&'p self, provider: &'p P, index: usize) -> Option<T> {
-                <Bool<{ gca!(BEFORE::<I, N>) }> as Visit<'p, T, P, Self>>::visit(
+                <Bool<{ gca!(<Less<I, N> as Test>::IS) }> as Visit<'p, T, P, Self>>::visit(
                     self, provider, index,
                 )
             }
@@ -283,14 +282,24 @@ impl<R, C, L: Search<R, C>, H: Search<R, C>> Search<R, C> for Pair<L, H> {
     };
 }
 
-const FOUND<R, C, S: Search<R, C>>: bool = S::EXPORT != 0 || S::REFERENCE != 0;
-const INDEX<R, C, S: Search<R, C>>: usize = if S::EXPORT != 0 {
-    S::EXPORT
-} else {
-    S::REFERENCE
-};
-const REFERENCE<R, C, S: Search<R, C>>: bool = S::EXPORT == 0 && S::REFERENCE != 0;
-const SHORT<R: Request<C>, C, S: Search<R, C>>: bool = R::BORROW && S::EXPORT != 0;
+/// What `S` gives for `R`.
+#[doc(hidden)]
+pub trait Hit<R, C> {
+    const FOUND: bool;
+    const INDEX: usize;
+    const IS_REFERENCE: bool;
+    const SHORT: bool;
+}
+impl<R: Request<C>, C, S: Search<R, C>> Hit<R, C> for S {
+    const FOUND: bool = S::EXPORT != 0 || S::REFERENCE != 0;
+    const INDEX: usize = if S::EXPORT != 0 {
+        S::EXPORT
+    } else {
+        S::REFERENCE
+    };
+    const IS_REFERENCE: bool = S::EXPORT == 0 && S::REFERENCE != 0;
+    const SHORT: bool = R::BORROW && S::EXPORT != 0;
+}
 
 // Keep `init!()` free of type comparisons: it also works with unknown types.
 impl<R, C> KeyOf<R, C> for WithModules<()> {
@@ -303,9 +312,9 @@ pub trait ListedKey<R, C> {
 }
 impl<R: Request<C>, C, S: Search<R, C>> ListedKey<R, C> for S {
     type Key = (
-        Bool<{ gca!(FOUND::<R, C, S>) }>,
-        Entry<{ gca!(INDEX::<R, C, S>) }, { gca!(REFERENCE::<R, C, S>) }>,
-        Bool<{ gca!(SHORT::<R, C, S>) }>,
+        Bool<{ gca!(<S as Hit<R, C>>::FOUND) }>,
+        Entry<{ gca!(<S as Hit<R, C>>::INDEX) }, { gca!(<S as Hit<R, C>>::IS_REFERENCE) }>,
+        Bool<{ gca!(<S as Hit<R, C>>::SHORT) }>,
         At<0>,
     );
 }
@@ -349,7 +358,12 @@ impl<M, const N: usize> End for Owned<M, N> {
 impl<L, H: End> End for Pair<L, H> {
     const LAST: usize = H::LAST;
 }
-const LEFT<L: End, const N: usize>: bool = N <= L::LAST;
+/// Whether `N` is in `L`.
+#[doc(hidden)]
+pub struct IsLeft<L, const N: usize>(PhantomData<fn() -> L>);
+impl<L: End, const N: usize> Test for IsLeft<L, N> {
+    const IS: bool = N <= L::LAST;
+}
 
 pub trait Lookup<const N: usize> {
     type Module;
@@ -425,19 +439,21 @@ impl<L, H: Lookup<N>, const N: usize> Branch<L, H, N> for Bool<false> {
 }
 impl<L: End, H, const N: usize> Lookup<N> for Pair<L, H>
 where
-    Bool<{ gca!(LEFT::<L, N>) }>: Branch<L, H, N>,
+    Bool<{ gca!(<IsLeft<L, N> as Test>::IS) }>: Branch<L, H, N>,
 {
-    type Module = <Bool<{ gca!(LEFT::<L, N>) }> as Branch<L, H, N>>::Module;
+    type Module = <Bool<{ gca!(<IsLeft<L, N> as Test>::IS) }> as Branch<L, H, N>>::Module;
     #[inline(always)]
     fn get(&self) -> &Self::Module {
-        <Bool<{ gca!(LEFT::<L, N>) }> as Branch<L, H, N>>::get(self)
+        <Bool<{ gca!(<IsLeft<L, N> as Test>::IS) }> as Branch<L, H, N>>::get(self)
     }
     #[inline(always)]
     fn give<'p, T, P, K>(&'p self, provider: &'p P) -> T
     where
         Self::Module: RefShort<'p, K, T, P, Number<N>>,
     {
-        <Bool<{ gca!(LEFT::<L, N>) }> as Branch<L, H, N>>::give::<T, P, K>(self, provider)
+        <Bool<{ gca!(<IsLeft<L, N> as Test>::IS) }> as Branch<L, H, N>>::give::<T, P, K>(
+            self, provider,
+        )
     }
 }
 
@@ -529,7 +545,6 @@ impl<T, L: Take<T>, H: Take<T>> Take<T> for Pair<L, H> {
         self.earlier.take().or_else(|| self.later.take())
     }
 }
-const MATCH<T, M>: bool = same::<T, M>();
 pub trait Extract<T, M> {
     fn extract(slot: &mut Option<M>) -> Option<T>;
 }
@@ -547,13 +562,13 @@ impl<T> Extract<T, T> for Bool<true> {
 }
 impl<T, M, const N: usize> Take<T> for Owned<M, N>
 where
-    Bool<{ gca!(MATCH::<T, M>) }>: Extract<T, M>,
+    Bool<{ gca!(<Same<T, M> as Test>::IS) }>: Extract<T, M>,
 {
-    const COUNT: usize = MATCH::<T, M> as usize;
+    const COUNT: usize = <Same<T, M> as Test>::IS as usize;
     const FIRST: usize = N - 1;
     #[inline(always)]
     fn take(&mut self) -> Option<T> {
-        <Bool<{ gca!(MATCH::<T, M>) }> as Extract<T, M>>::extract(&mut self.0)
+        <Bool<{ gca!(<Same<T, M> as Test>::IS) }> as Extract<T, M>>::extract(&mut self.0)
     }
 }
 impl<T, P, M, S> Take<T> for crate::nested::Context<P, M, S> {}

@@ -16,8 +16,8 @@ use crate::resolve::{Dep, InView, KeyOf, Resolve, resolve};
 use crate::short::{LongLeaf, ProvideAtBorrow};
 use crate::traversal::{Flow, Traversal};
 use crate::type_selection::{
-    Bool, Empty, ImportAt, IterateTree, Leaf, ModuleLeaf, Node, OfBorrow, ProvideAt, ProvideIf,
-    same,
+    Bool, Empty, ImportAt, IterateTree, Leaf, Less, ModuleLeaf, Node, OfBorrow, ProvideAt,
+    ProvideIf, Test, same,
 };
 use crate::{Iter, Iterable, Provider};
 use core::fmt;
@@ -274,10 +274,8 @@ pub trait Reach<const M: usize> {
     type Before;
 }
 
-const BEFORE<const M: usize, const N: usize>: bool = M < N;
-
 impl<P, F, const N: usize, const M: usize> Reach<M> for View<P, F, N> {
-    type Before = Bool<{ gca!(BEFORE::<M, N>) }>;
+    type Before = Bool<{ gca!(<Less<M, N> as Test>::IS) }>;
 }
 
 #[doc(hidden)]
@@ -358,22 +356,13 @@ where
     }
 }
 
-const ITERATED_BELOW<T, C, G: OfBorrow<C>, F: OfBorrow<C>, const K: usize, const N: usize>: bool =
-    same::<T, G::Value>() && (K < N || !same::<T, F::Value>());
-
-/// Whether a `#[provide]` number `K` giving `Self` (see `OfBorrow`) is iterated over `T` from a
-/// view at the `#[provide]` number `N` giving `F`, as an associated type: a `gca!` call can't take
-/// the lifetime of `C`.
+/// See `IteratedBelow`.
 #[doc(hidden)]
-pub trait IteratedBelow<T, C, F, const K: usize, const N: usize> {
-    /// `Bool<true>` if it is.
-    type Found;
-}
-
-impl<T, C, G: OfBorrow<C>, F: OfBorrow<C>, const K: usize, const N: usize>
-    IteratedBelow<T, C, F, K, N> for G
+pub struct Iterated<T, C, G, F, const K: usize, const N: usize>(PhantomData<(T, C, G, F)>);
+impl<T, C, G: OfBorrow<C>, F: OfBorrow<C>, const K: usize, const N: usize> Test
+    for Iterated<T, C, G, F, K, N>
 {
-    type Found = Bool<{ gca!(ITERATED_BELOW::<T, C, G, F, K, N>) }>;
+    const IS: bool = same::<T, G::Value>() && (K < N || !same::<T, F::Value>());
 }
 
 impl<'p, T, P, G, F, const K: usize, const N: usize> IterateTree<'p, T, P>
@@ -381,14 +370,14 @@ impl<'p, T, P, G, F, const K: usize, const N: usize> IterateTree<'p, T, P>
 where
     G: OfBorrow<&'p ()>,
     F: OfBorrow<&'p ()>,
-    <G as IteratedBelow<T, &'p (), F, K, N>>::Found: ProvideIf<'p, K, P, T>,
+    Bool<{ gca!(<Iterated<T, &'p (), G, F, K, N> as Test>::IS) }>: ProvideIf<'p, K, P, T>,
 {
     const COUNT: usize =
         (same::<T, G::Value>() && (K < N || !same::<T, <F as OfBorrow<&'p ()>>::Value>())) as usize;
 
     #[inline]
     fn nth(provider: &'p P, _: usize) -> Option<T> {
-        <<G as IteratedBelow<T, &'p (), F, K, N>>::Found as ProvideIf<'p, K, P, T>>::get(provider)
+        <Bool<{ gca!(<Iterated<T, &'p (), G, F, K, N> as Test>::IS) }> as ProvideIf<'p, K, P, T>>::get(provider)
     }
 }
 

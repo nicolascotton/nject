@@ -1,10 +1,10 @@
 //! Compile-time selection. The macros combine local lookup tables with balanced import trees.
 //! Iteration uses typed leaves. These appear in impl bounds and constant bodies, never as
 //! public associated types: the leaves can name private dependencies and imports.
-//! Only nject uses generic const arguments, and `gca!` calls take only type parameters (hiding
-//! lifetimes behind a context type `C`) so `rustdoc` can evaluate impls in downstream crates.
-//! The context carries the provider borrow (`&'prov ()`), never the provider type: a generic
-//! provider selects without bounds when its sources don't use its parameters.
+//! Only nject uses generic const arguments: the generated code can't call `gca!`, which is unstable.
+//! A `gca!` call takes an associated const, whose trait has the bounds computing it needs (see
+//! `Test`). The context type `C` carries the provider borrow (`&'prov ()`), never the provider
+//! type: a generic provider selects without bounds when its sources don't use its parameters.
 //! Type identity finds candidates (ignoring lifetimes); the selected factory must actually
 //! return the requested Rust type. No value is cast.
 //!
@@ -260,8 +260,6 @@ pub trait ModuleProvide<'prov, T, P, S> {
     fn module_provide(&'prov self, provider: &'prov P) -> T;
 }
 
-pub(crate) const MODULE_LAST<T, C, M: ModuleExports<T, C>>: usize = M::LAST;
-
 /// A lifetime-free key projection for a module's exports.
 #[doc(hidden)]
 pub trait ModuleKey<T, C> {
@@ -270,7 +268,7 @@ pub trait ModuleKey<T, C> {
 }
 
 impl<T, C, M: ModuleExports<T, C>> ModuleKey<T, C> for M {
-    type Key = At<{ gca!(MODULE_LAST::<T, C, M>) }>;
+    type Key = At<{ gca!(<M as ModuleExports<T, C>>::LAST) }>;
 }
 
 impl<'prov, M, P, T, S> ModuleProvide<'prov, T, P, S> for M
@@ -446,10 +444,35 @@ where
     }
 }
 
-const SAME_OF<T, C, F: OfBorrow<C>>: bool = same::<T, F::Value>();
+/// A `bool` computed from the types of `Self`: a `gca!` call takes an associated const.
+#[doc(hidden)]
+pub trait Test {
+    const IS: bool;
+}
 
-/// Whether a leaf's type at the borrow of `C` is `T`, as an associated type: a `gca!` call can't
-/// take the lifetime of `C`.
+/// Whether `F` is `T` at the borrow of `C`.
+#[doc(hidden)]
+pub struct SameOf<T, C, F>(PhantomData<(T, C, F)>);
+impl<T, C, F: OfBorrow<C>> Test for SameOf<T, C, F> {
+    const IS: bool = same::<T, F::Value>();
+}
+
+/// Whether `A` is `B`.
+#[doc(hidden)]
+pub struct Same<A, B>(PhantomData<fn() -> (A, B)>);
+impl<A, B> Test for Same<A, B> {
+    const IS: bool = same::<A, B>();
+}
+
+/// Whether `A < B`.
+#[doc(hidden)]
+pub struct Less<const A: usize, const B: usize>;
+impl<const A: usize, const B: usize> Test for Less<A, B> {
+    const IS: bool = A < B;
+}
+
+/// Whether a leaf's type at the borrow of `C` is `T`, for the code generated in other crates, which
+/// can't call `gca!`.
 #[doc(hidden)]
 pub trait LeafIs<T, C> {
     /// `Bool<true>` if the leaf's type is `T`.
@@ -457,19 +480,19 @@ pub trait LeafIs<T, C> {
 }
 
 impl<T, C, F: OfBorrow<C>> LeafIs<T, C> for F {
-    type Found = Bool<{ gca!(SAME_OF::<T, C, F>) }>;
+    type Found = Bool<{ gca!(<SameOf<T, C, F> as Test>::IS) }>;
 }
 
 impl<'prov, T, M, P, S, F: OfBorrow<&'prov ()>, const N: usize> IterateExports<'prov, T, M, P, S>
     for Leaf<F, N>
 where
-    <F as LeafIs<T, &'prov ()>>::Found: IterateIf<'prov, M, N, P, T, S>,
+    Bool<{ gca!(<SameOf<T, &'prov (), F> as Test>::IS) }>: IterateIf<'prov, M, N, P, T, S>,
 {
     const COUNT: usize = same::<T, F::Value>() as usize;
 
     #[inline]
     fn nth(module: &'prov M, provider: &'prov P, _: usize) -> Option<T> {
-        <<F as LeafIs<T, &'prov ()>>::Found as IterateIf<'prov, M, N, P, T, S>>::get(
+        <Bool<{ gca!(<SameOf<T, &'prov (), F> as Test>::IS) }> as IterateIf<'prov, M, N, P, T, S>>::get(
             module, provider,
         )
     }
@@ -500,13 +523,15 @@ impl<'prov, M, const N: usize, P, T, S> IterateIf<'prov, M, N, P, T, S> for Bool
 /// A provider's `#[provide]`, iterated with the exports of its modules.
 impl<'prov, T, P, F: OfBorrow<&'prov ()>, const N: usize> IterateTree<'prov, T, P> for Leaf<F, N>
 where
-    <F as LeafIs<T, &'prov ()>>::Found: ProvideIf<'prov, N, P, T>,
+    Bool<{ gca!(<SameOf<T, &'prov (), F> as Test>::IS) }>: ProvideIf<'prov, N, P, T>,
 {
     const COUNT: usize = same::<T, F::Value>() as usize;
 
     #[inline]
     fn nth(provider: &'prov P, _: usize) -> Option<T> {
-        <<F as LeafIs<T, &'prov ()>>::Found as ProvideIf<'prov, N, P, T>>::get(provider)
+        <Bool<{ gca!(<SameOf<T, &'prov (), F> as Test>::IS) }> as ProvideIf<'prov, N, P, T>>::get(
+            provider,
+        )
     }
 }
 

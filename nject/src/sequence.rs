@@ -7,14 +7,13 @@ use crate::resolve::{Dep, KeyFrom, Number, OuterKey, Previous};
 use crate::short::ProvideAtBorrow;
 use crate::traversal::{Flow, Traversal};
 use crate::type_selection::{
-    At, Bool, Empty, ExportTree, IterateExports, IterateTree, LeafIs, ModuleLeaf, Node, OfBorrow,
-    same,
+    At, Bool, Empty, ExportTree, IterateExports, IterateTree, LeafIs, Less, ModuleLeaf, Node,
+    OfBorrow, Test, same,
 };
 use crate::view::View;
 use crate::{Iter, Iterable};
 use core::marker::{PhantomData, gca};
 
-const BEFORE<const K: usize, const N: usize>: bool = K < N;
 #[doc(hidden)]
 pub trait Include<E> {
     type Tree;
@@ -41,9 +40,9 @@ impl<L: Truncate<N>, R: Truncate<N>, const N: usize> Truncate<N> for Node<L, R> 
 pub struct PriorImport<M, const K: usize>(PhantomData<fn() -> M>);
 impl<M, const K: usize, const N: usize> Truncate<N> for PriorImport<M, K>
 where
-    Bool<{ gca!(BEFORE::<K, N>) }>: Include<Self>,
+    Bool<{ gca!(<Less<K, N> as Test>::IS) }>: Include<Self>,
 {
-    type Tree = <Bool<{ gca!(BEFORE::<K, N>) }> as Include<Self>>::Tree;
+    type Tree = <Bool<{ gca!(<Less<K, N> as Test>::IS) }> as Include<Self>>::Tree;
 }
 impl<'p, T, P: Phase, M, const K: usize> IterateTree<'p, T, P> for PriorImport<M, K>
 where
@@ -164,12 +163,17 @@ where
     }
 }
 
-const PRESENT<T, C, E: ExportTree<T, C>>: bool = E::LAST != 0;
+/// Whether `E` has a source of `T`.
+#[doc(hidden)]
+pub struct Present<T, C, E>(PhantomData<(T, C, E)>);
+impl<T, C, E: ExportTree<T, C>> Test for Present<T, C, E> {
+    const IS: bool = E::LAST != 0;
+}
 pub trait PrefixKey<T, C, const LAYER: bool> {
     type Key;
 }
 impl<T, C, E: ExportTree<T, C>, const LAYER: bool> PrefixKey<T, C, LAYER> for E {
-    type Key = (Bool<{ gca!(PRESENT::<T, C, E>) }>, Bool<LAYER>);
+    type Key = (Bool<{ gca!(<Present<T, C, E> as Test>::IS) }>, Bool<LAYER>);
 }
 
 /// Earlier sibling imports followed by preceding exports, with fallback selected
@@ -227,14 +231,20 @@ pub trait EarlierExports<'p, T, P, S, const I: usize> {
 /// (`K`) and the position of the requesting decorator (`N`). Exclude unfilled slots
 /// before checking their factories, just as for ordinary single-value requests.
 pub struct Staged<E, const I: usize, const FROM: usize, const K: usize>(PhantomData<E>);
-const VISIBLE<const I: usize, const FROM: usize, const K: usize, const N: usize>: bool =
-    FROM <= K && I < N;
+/// See `Staged`.
+#[doc(hidden)]
+pub struct Visible<const I: usize, const FROM: usize, const K: usize, const N: usize>;
+impl<const I: usize, const FROM: usize, const K: usize, const N: usize> Test
+    for Visible<I, FROM, K, N>
+{
+    const IS: bool = FROM <= K && I < N;
+}
 impl<E, const I: usize, const FROM: usize, const K: usize, const N: usize> Truncate<N>
     for Staged<E, I, FROM, K>
 where
-    Bool<{ gca!(VISIBLE::<I, FROM, K, N>) }>: Include<E>,
+    Bool<{ gca!(<Visible<I, FROM, K, N> as Test>::IS) }>: Include<E>,
 {
-    type Tree = <Bool<{ gca!(VISIBLE::<I, FROM, K, N>) }> as Include<E>>::Tree;
+    type Tree = <Bool<{ gca!(<Visible<I, FROM, K, N> as Test>::IS) }> as Include<E>>::Tree;
 }
 
 /// Struct and field factories on a temporary provider lend their values for its borrow.

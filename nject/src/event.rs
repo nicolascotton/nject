@@ -15,7 +15,7 @@
 //! with it (`Run`, `RunNow`). A future whose type needed the provider's bounds couldn't be proven
 //! `Send`: rustc checks an `async` body for every lifetime, without the relations between them.
 
-use crate::type_selection::{Bool, same};
+use crate::type_selection::{Bool, Same, Test, same};
 use crate::{Handler, Provider};
 use core::any::TypeId;
 use core::future::Future;
@@ -278,8 +278,12 @@ pub struct Sub<S>(PhantomData<fn() -> S>);
 #[doc(hidden)]
 pub struct Both<A, B>(PhantomData<fn() -> (A, B)>);
 
-const SUBSCRIBES<E, S: Subscription>: bool = same::<E, S::Event>();
-const IS_ASYNC<S: Subscription>: bool = S::ASYNC;
+/// Whether `S` subscribes to `E`.
+#[doc(hidden)]
+pub struct Subscribes<E, S>(PhantomData<fn() -> (E, S)>);
+impl<E, S: Subscription> Test for Subscribes<E, S> {
+    const IS: bool = same::<E, S::Event>();
+}
 
 /// The number of subscribers of `E` in a list.
 #[doc(hidden)]
@@ -292,7 +296,7 @@ impl<E> Count<E> for Nil {
 }
 
 impl<E, S: Subscription> Count<E> for Sub<S> {
-    const COUNT: usize = SUBSCRIBES::<E, S> as usize;
+    const COUNT: usize = <Subscribes<E, S> as Test>::IS as usize;
 }
 
 impl<E, A: Count<E>, B: Count<E>> Count<E> for Both<A, B> {
@@ -462,13 +466,11 @@ impl<K, A: WithoutGroup<K>, B: WithoutGroup<K>> WithoutGroup<K> for Both<A, B> {
     type Output = Both<A::Output, B::Output>;
 }
 
-const SAME_GROUP<K, G>: bool = same::<K, G>();
-
 impl<K, G> WithoutGroup<K> for Group<G>
 where
-    Bool<{ gca!(SAME_GROUP::<K, G>) }>: KeepGroup<G>,
+    Bool<{ gca!(<Same<K, G> as Test>::IS) }>: KeepGroup<G>,
 {
-    type Output = <Bool<{ gca!(SAME_GROUP::<K, G>) }> as KeepGroup<G>>::Output;
+    type Output = <Bool<{ gca!(<Same<K, G> as Test>::IS) }> as KeepGroup<G>>::Output;
 }
 
 /// `Group<G>`, unless it is the group left out (`Bool<true>`).
@@ -485,16 +487,24 @@ impl<G> KeepGroup<G> for Bool<false> {
     type Output = Group<G>;
 }
 
-const NONE<E, L: Count<E>>: bool = L::COUNT == 0;
+/// Whether `L` has no subscriber of `E`.
+#[doc(hidden)]
+pub struct NoneOf<E, L>(PhantomData<fn() -> (E, L)>);
+impl<E, L: Count<E>> Test for NoneOf<E, L> {
+    const IS: bool = L::COUNT == 0;
+}
 
 /// Which sides of `Both<A, B>` have subscribers of `E`: a side without any is left out.
-type Sides<E, A, B> = (Bool<{ gca!(NONE::<E, A>) }>, Bool<{ gca!(NONE::<E, B>) }>);
+type Sides<E, A, B> = (
+    Bool<{ gca!(<NoneOf<E, A> as Test>::IS) }>,
+    Bool<{ gca!(<NoneOf<E, B> as Test>::IS) }>,
+);
 
 /// How a subscription runs when publishing `E`: whether it subscribes to `E`, and whether it is
 /// async.
 type Leaf<E, S> = (
-    Bool<{ gca!(SUBSCRIBES::<E, S>) }>,
-    Bool<{ gca!(IS_ASYNC::<S>) }>,
+    Bool<{ gca!(<Subscribes<E, S> as Test>::IS) }>,
+    Bool<{ gca!(<S as Subscription>::ASYNC) }>,
 );
 
 /// What a subscriber returns: `()`, or `Result<(), E>` if it can fail.

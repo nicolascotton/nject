@@ -10,7 +10,7 @@
 //! every field.
 
 use crate::resolve::{Bound, NoBound, Own, Request, Selection};
-use crate::type_selection::{At, Bool, ExportTree, Last, LastBelow, OfBorrow};
+use crate::type_selection::{At, Bool, ExportTree, Last, LastBelow, OfBorrow, Test};
 use core::any::TypeId;
 use core::marker::{PhantomData, gca};
 use core::mem::type_info::{self, Generic, TypeKind};
@@ -74,9 +74,9 @@ where
     S: [const] LastBelow<T, &'prov ()> + [const] LastBelow<T, Before<'prov, K>>,
 {
     fn last_below(bound: usize) -> Last {
-        if PRECEDES::<Max, K> {
+        if <Ahead<Max, K> as Test>::IS {
             <S as LastBelow<T, &'prov ()>>::last_below(bound)
-        } else if PRECEDES::<Min, K> {
+        } else if <Ahead<Min, K> as Test>::IS {
             <S as LastBelow<T, Before<'prov, K>>>::last_below(bound)
         } else {
             Last::NONE
@@ -152,16 +152,16 @@ const fn last_value<T, C, S: Values<C>>(field: usize, fixed: bool, below: usize)
 
 /// The number of the last source of `T` given to the field at index `K`: the values of the struct
 /// and of the fields before, which win, else the modules they import, in the tree `M`. `0` if none.
-const LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize = {
+const fn last_before<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>() -> usize {
     let value = last_value::<T, C, S>(K::N, false, usize::MAX);
     if value != 0 { value } else { M::LAST }
-};
+}
 
-/// `LAST_BEFORE`, among the sources that the field itself can get (see `ExportTree::FIXED_LAST`).
-const FIXED_LAST_BEFORE<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>: usize = {
+/// `last_before`, among the sources that the field itself can get (see `ExportTree::FIXED_LAST`).
+const fn fixed_last_before<T, C, CM, M: ExportTree<T, CM>, S: Values<C>, K: Index>() -> usize {
     let value = last_value::<T, C, S>(K::N, true, usize::MAX);
     if value != 0 { value } else { M::FIXED_LAST }
-};
+}
 
 /// Whether the source number `number` of a temporary provider is given as written with `ProvideAt`
 /// (see `AS_WRITTEN`).
@@ -215,8 +215,8 @@ where
     K: Index,
 {
     let number = match R::FIXED {
-        true => FIXED_LAST_BEFORE::<R::Value, C, CM, M, S, K>,
-        false => LAST_BEFORE::<R::Value, C, CM, M, S, K>,
+        true => fixed_last_before::<R::Value, C, CM, M, S, K>(),
+        false => last_before::<R::Value, C, CM, M, S, K>(),
     };
     selection::<R, C, S>(number)
 }
@@ -260,73 +260,83 @@ where
 
 /// Whether a type has a lifetime: a reference, or a lifetime arg, in it or in its type args, its
 /// elements or the types it points to. Function pointers and trait objects are not looked into.
-const HAS_LIFETIMES<T, const N: usize>: Option<bool> = {
-    // Reflection is restricted to const blocks. Save a cursor per pending branch, rather
-    // than a TypeId per sibling: wide tuples and chains of unary wrappers use one slot.
-    let mut stack = [(type_info::of::<T>(), 0); N];
-    let mut len = 1;
-    loop {
-        if len == 0 {
-            break Some(false);
-        }
-        len -= 1;
-        let (id, mut i) = stack[len];
-        let (child, more) = match id.info() {
-            TypeKind::Reference => break Some(true),
-            TypeKind::Tuple => {
-                let fields = id.fields(0);
-                if i == fields {
-                    continue;
-                }
-                (id.field(0, i).type_id(), i + 1 < fields)
+struct Walk<T, const N: usize>(PhantomData<fn() -> T>);
+impl<T, const N: usize> Walk<T, N> {
+    const HAS_LIFETIMES: Option<bool> = {
+        // Reflection is restricted to const blocks. Save a cursor per pending branch, rather
+        // than a TypeId per sibling: wide tuples and chains of unary wrappers use one slot.
+        let mut stack = [(type_info::of::<T>(), 0); N];
+        let mut len = 1;
+        loop {
+            if len == 0 {
+                break Some(false);
             }
-            TypeKind::Array | TypeKind::Slice => (id.element_ty().unwrap(), false),
-            TypeKind::Pointer => (id.points_to().unwrap(), false),
-            _ => {
-                let generics = id.generics();
-                while i < generics.len()
-                    && !matches!(&generics[i], Generic::Lifetime(_) | Generic::Type(_))
-                {
-                    i += 1;
+            len -= 1;
+            let (id, mut i) = stack[len];
+            let (child, more) = match id.info() {
+                TypeKind::Reference => break Some(true),
+                TypeKind::Tuple => {
+                    let fields = id.fields(0);
+                    if i == fields {
+                        continue;
+                    }
+                    (id.field(0, i).type_id(), i + 1 < fields)
                 }
-                if i == generics.len() {
-                    continue;
+                TypeKind::Array | TypeKind::Slice => (id.element_ty().unwrap(), false),
+                TypeKind::Pointer => (id.points_to().unwrap(), false),
+                _ => {
+                    let generics = id.generics();
+                    while i < generics.len()
+                        && !matches!(&generics[i], Generic::Lifetime(_) | Generic::Type(_))
+                    {
+                        i += 1;
+                    }
+                    if i == generics.len() {
+                        continue;
+                    }
+                    let Generic::Type(t) = &generics[i] else {
+                        break Some(true);
+                    };
+                    (t.ty, i + 1 < generics.len())
                 }
-                let Generic::Type(t) = &generics[i] else {
-                    break Some(true);
-                };
-                (t.ty, i + 1 < generics.len())
+            };
+            if more {
+                if len + 1 == N {
+                    break None;
+                }
+                stack[len] = (id, i + 1);
+                len += 1;
             }
-        };
-        if more {
-            if len + 1 == N {
-                break None;
-            }
-            stack[len] = (id, i + 1);
+            stack[len] = (child, 0);
             len += 1;
         }
-        stack[len] = (child, 0);
-        len += 1;
-    }
-};
+    };
+}
+impl<T, const N: usize> Test for Walk<T, N> {
+    const IS: bool = Self::HAS_LIFETIMES.is_some();
+}
 
 // Use a small buffer for ordinary types. Only instantiate the next size when a traversal
 // actually needs it. Branching at the type level avoids eager evaluation of a recursive const.
-const DOUBLE<const N: usize>: usize = N.saturating_mul(2);
-const DONE<T, const N: usize>: bool = HAS_LIFETIMES::<T, N>.is_some();
+trait Doubled {
+    const N: usize;
+}
+impl<const N: usize> Doubled for At<N> {
+    const N: usize = N.saturating_mul(2);
+}
 struct Buffer<T, const N: usize, const DONE: bool>(PhantomData<fn() -> T>);
-type Attempt<T, const N: usize> = Buffer<T, N, { gca!(DONE::<T, N>) }>;
+type Attempt<T, const N: usize> = Buffer<T, N, { gca!(<Walk<T, N> as Test>::IS) }>;
 trait Scan {
     const FOUND: bool;
 }
 impl<T, const N: usize> Scan for Buffer<T, N, true> {
-    const FOUND: bool = HAS_LIFETIMES::<T, N>.unwrap();
+    const FOUND: bool = Walk::<T, N>::HAS_LIFETIMES.unwrap();
 }
 impl<T, const N: usize> Scan for Buffer<T, N, false>
 where
-    Attempt<T, { gca!(DOUBLE::<N>) }>: Scan,
+    Attempt<T, { gca!(<At<N> as Doubled>::N) }>: Scan,
 {
-    const FOUND: bool = Attempt::<T, { gca!(DOUBLE::<N>) }>::FOUND;
+    const FOUND: bool = Attempt::<T, { gca!(<At<N> as Doubled>::N) }>::FOUND;
 }
 
 // Keep the bound on a dedicated marker. A blanket impl on T would force rustdoc to
@@ -342,10 +352,15 @@ where
     const FOUND: bool = Attempt::<T, 16>::FOUND;
 }
 
-const PRECEDES<I: Index, K: Index>: bool = I::N < K::N;
+/// Whether `I` is before `K`.
+#[doc(hidden)]
+pub struct Ahead<I, K>(PhantomData<fn() -> (I, K)>);
+impl<I: Index, K: Index> Test for Ahead<I, K> {
+    const IS: bool = I::N < K::N;
+}
 
-/// Whether the field at index `Self` is before the field at index `K`, as an associated type: a
-/// `gca!` call takes no projection.
+/// Whether the field at index `Self` is before the field at index `K`, as an associated type, which
+/// the bounds of several impls name.
 #[doc(hidden)]
 pub trait Precedes<K> {
     /// `Bool<true>` if it is before.
@@ -353,7 +368,7 @@ pub trait Precedes<K> {
 }
 
 impl<I: Index, K: Index> Precedes<K> for I {
-    type Found = Bool<{ gca!(PRECEDES::<I, K>) }>;
+    type Found = Bool<{ gca!(<Ahead<I, K> as Test>::IS) }>;
 }
 
 /// A provider giving a reference to the scope `S` it was created in: the scope, and the temporary

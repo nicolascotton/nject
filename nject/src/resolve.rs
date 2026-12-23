@@ -218,6 +218,8 @@ where
 pub trait ExportBefore<R, C, F, const I: usize> {
     /// The number of the export, or `0`.
     const NUMBER: usize;
+    /// Whether there is one.
+    const FOUND: bool = Self::NUMBER != 0;
 }
 
 impl<R: Request<C>, C, F: OfBorrow<C>, E, Imports, const I: usize> ExportBefore<R, C, F, I>
@@ -236,9 +238,6 @@ where
     };
 }
 
-const EXPORT_FOUND<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize>: bool = E::NUMBER != 0;
-const EXPORT_NUMBER<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize>: usize = E::NUMBER;
-
 /// The key of the selection of `ExportBefore`: `(Bool<found>, At<N>)`, for `ExportInput`.
 #[doc(hidden)]
 pub trait ExportKey<R, C, F, const I: usize> {
@@ -247,8 +246,8 @@ pub trait ExportKey<R, C, F, const I: usize> {
 
 impl<R, C, F, E: ExportBefore<R, C, F, I>, const I: usize> ExportKey<R, C, F, I> for E {
     type K = (
-        Bool<{ gca!(EXPORT_FOUND::<R, C, F, E, I>) }>,
-        At<{ gca!(EXPORT_NUMBER::<R, C, F, E, I>) }>,
+        Bool<{ gca!(<E as ExportBefore<R, C, F, I>>::FOUND) }>,
+        At<{ gca!(<E as ExportBefore<R, C, F, I>>::NUMBER) }>,
     );
 }
 
@@ -317,11 +316,10 @@ impl<'p, P, N, B> Resolve<'p, P, NoRequest, (Bool<false>, N, B, At<0>)> for Noth
 #[doc(hidden)]
 pub trait Sources<R, C> {
     const SELECTION: Selection;
+    const FOUND: bool = Self::SELECTION.number != 0;
+    const NUMBER: usize = Self::SELECTION.number;
+    const BORROWED: bool = Self::SELECTION.borrow;
 }
-
-const FOUND<R, C, X: Sources<R, C>>: bool = X::SELECTION.number != 0;
-const NUMBER<R, C, X: Sources<R, C>>: usize = X::SELECTION.number;
-const BORROWED<R, C, X: Sources<R, C>>: bool = X::SELECTION.borrow;
 
 /// The key of the selection of a marker of sources (see `KeyOf`).
 #[doc(hidden)]
@@ -331,9 +329,9 @@ pub trait KeyFrom<R, C> {
 
 impl<R, C, X: Sources<R, C>> KeyFrom<R, C> for X {
     type K = (
-        Bool<{ gca!(FOUND::<R, C, X>) }>,
-        At<{ gca!(NUMBER::<R, C, X>) }>,
-        Bool<{ gca!(BORROWED::<R, C, X>) }>,
+        Bool<{ gca!(<X as Sources<R, C>>::FOUND) }>,
+        At<{ gca!(<X as Sources<R, C>>::NUMBER) }>,
+        Bool<{ gca!(<X as Sources<R, C>>::BORROWED) }>,
         At<0>,
     );
 }
@@ -447,13 +445,20 @@ where
 #[doc(hidden)]
 pub trait FieldSources<R, C, K> {
     const SELECTION: Selection;
+    const FOUND: bool = Self::SELECTION.number != 0;
+    const NUMBER: usize = Self::SELECTION.number;
+    const BORROWED: bool = Self::SELECTION.borrow;
 }
 
-const FIELD_FOUND<R, C, K, S: FieldSources<R, C, K>>: bool = S::SELECTION.number != 0;
-const FIELD_NUMBER<R, C, K, S: FieldSources<R, C, K>>: usize = S::SELECTION.number;
-const FIELD_BORROWED<R, C, K, S: FieldSources<R, C, K>>: bool = S::SELECTION.borrow;
-const FIXED_OF<R: Request<C>, C>: bool = R::FIXED;
-const OUTER_INJECTS<R: Request<C>, C>: bool = R::FIXED && Type::<R::Value>::FOUND where Type<R::Value>: Inspect;
+/// See `FieldKeyFrom`.
+#[doc(hidden)]
+pub struct OuterInjects<R, C>(PhantomData<fn() -> (R, C)>);
+impl<R: Request<C>, C> crate::type_selection::Test for OuterInjects<R, C>
+where
+    Type<R::Value>: Inspect,
+{
+    const IS: bool = R::FIXED && Type::<R::Value>::FOUND;
+}
 
 /// The key of the selection of a temporary provider among its own sources, with what it does
 /// without one (see `Merge`): `(Bool<found>, At<N>, Bool<borrow>, Bool<fixed>,
@@ -468,11 +473,11 @@ where
     Type<R::Value>: Inspect,
 {
     type K = (
-        Bool<{ gca!(FIELD_FOUND::<R, C, K, S>) }>,
-        At<{ gca!(FIELD_NUMBER::<R, C, K, S>) }>,
-        Bool<{ gca!(FIELD_BORROWED::<R, C, K, S>) }>,
-        Bool<{ gca!(FIXED_OF::<R, C>) }>,
-        Bool<{ gca!(OUTER_INJECTS::<R, C>) }>,
+        Bool<{ gca!(<S as FieldSources<R, C, K>>::FOUND) }>,
+        At<{ gca!(<S as FieldSources<R, C, K>>::NUMBER) }>,
+        Bool<{ gca!(<S as FieldSources<R, C, K>>::BORROWED) }>,
+        Bool<{ gca!(<R as Request<C>>::FIXED) }>,
+        Bool<{ gca!(<OuterInjects<R, C> as crate::type_selection::Test>::IS) }>,
     );
 }
 
