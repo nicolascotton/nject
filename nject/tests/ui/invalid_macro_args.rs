@@ -12,6 +12,7 @@ struct BadModule;
 #[provider(bogus)]
 struct BadProvider;
 
+#[injectable]
 #[module]
 struct ValidModule;
 

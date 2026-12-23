@@ -45,3 +45,27 @@ error: unexpected token
    |
 30 | #[scope(#[provide(u8 1)] #[arg] u8)]
    |                      ^
+
+error: `#[arg]` does not take arguments
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:43:9
+   |
+43 | #[scope(#[arg(1)] u8)]
+   |         ^^^^^^^^^
+
+error: `#[import]` does not take arguments
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:44:9
+   |
+44 | #[scope(#[import(ScopeModule)] ScopeModule)]
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
+error: Unable to parse scope field.
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:51:1
+   |
+51 | #[scope(#[arg])]
+   | ^^^^^^^^^^^^^^^^
+
+error: unexpected end of input, expected one of: `for`, parentheses, `unsafe`, `fn`, `extern`, identifier, `::`, `<`, `dyn`, square brackets, `*`, `&`, `!`, `impl`, `_`, lifetime
+  --> tests/ui/invalid_attrs_only_report_themselves.rs:51:8
+   |
+51 | #[scope(#[arg])]
+   |        ^^^^^^^^

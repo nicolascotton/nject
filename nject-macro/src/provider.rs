@@ -164,6 +164,8 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         ),
         false => quote! {},
     };
+    // An invalid scope is reported alone: the provider is still generated, rather than its
+    // fallback, so that its uses add no misleading errors.
     let scope_output = gen_scope_output(GenScopeOuptutInput {
         visibility: &input.vis,
         ident,
@@ -178,7 +180,8 @@ pub(crate) fn handle_provider(input: &DeriveInput) -> syn::Result<proc_macro2::T
         lazies: &lazies,
         short: &short,
         lint_attrs: &lint_attrs,
-    })?;
+    })
+    .unwrap_or_else(|e| e.to_compile_error());
 
     let core_output = gen_provider_core(input);
     Ok(quote! {
@@ -1181,7 +1184,7 @@ fn gen_scope_output(
     let mut scope_generic_keys = vec![quote! {'scope}];
     scope_generic_keys.extend_from_slice(generic_keys);
 
-    let scope_fields = scope_input_attr
+    let mut scope_fields = scope_input_attr
         .iter()
         .map(|a| {
             a.parse_args_with(parse_scope_field).map_err(|e| {
@@ -1192,15 +1195,21 @@ fn gen_scope_output(
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
-    for field in &scope_fields {
-        for attr in &field.attrs {
-            if attr.path().is_ident("import") {
-                ensure_path_only_attr(attr, "import")?;
-            } else if attr.path().is_ident("arg") {
-                ensure_path_only_attr(attr, "arg")?;
+    // An `#[import]` or `#[arg]` with args is reported, and taken without them: the scope is still
+    // generated, as for an invalid `#[provide]` (see `provide_errors`).
+    let mut attr_errors = Vec::new();
+    for attr in scope_fields.iter_mut().flat_map(|f| &mut f.attrs) {
+        for name in ["import", "arg"] {
+            if !attr.path().is_ident(name) {
+                continue;
+            }
+            if let Err(e) = ensure_path_only_attr(attr, name) {
+                attr_errors.push(e.to_compile_error());
+                attr.meta = syn::Meta::Path(attr.path().clone());
             }
         }
     }
+    let scope_fields = scope_fields;
     // The `#[provide]`s of the scope fields are generated with the provider's. An invalid one is
     // reported and skipped: the provider and its scopes are still generated, so their uses don't
     // add misleading errors.
@@ -1438,7 +1447,7 @@ fn gen_scope_output(
             #(#scope_provide_outputs)*
         })
     }).collect::<syn::Result<Vec<_>>>()?;
-    Ok(quote! {#(#scope_outputs)* #(#provide_errors)*})
+    Ok(quote! {#(#scope_outputs)* #(#provide_errors)* #(#attr_errors)*})
 }
 
 // Converts a snake case string to a pascal case string

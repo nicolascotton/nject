@@ -29,19 +29,19 @@ error: `#[provider]` does not take arguments
    |            ^^^^^
 
 error: `#[import]` does not take arguments
-  --> tests/ui/invalid_macro_args.rs:19:18
+  --> tests/ui/invalid_macro_args.rs:20:18
    |
-19 | struct BadImport(#[import(bogus)] ValidModule);
+20 | struct BadImport(#[import(bogus)] ValidModule);
    |                  ^^^^^^^^^^^^^^^^
 
 error: `#[arg]` does not take arguments
-  --> tests/ui/invalid_macro_args.rs:22:9
+  --> tests/ui/invalid_macro_args.rs:23:9
    |
-22 | #[scope(#[arg(bogus)] u8)]
+23 | #[scope(#[arg(bogus)] u8)]
    |         ^^^^^^^^^^^^^
 
 error: `#[import]` does not take arguments
-  --> tests/ui/invalid_macro_args.rs:26:9
+  --> tests/ui/invalid_macro_args.rs:27:9
    |
-26 | #[scope(#[import(bogus)] ValidModule)]
+27 | #[scope(#[import(bogus)] ValidModule)]
    |         ^^^^^^^^^^^^^^^^
