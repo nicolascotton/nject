@@ -39,17 +39,17 @@ builds the library with `--emit asm`, and reports whether each nject function co
 machine code as its handwritten twin (the compiler then merges them), or their instruction counts
 and calls. Add `--show NAME` to print a function.
 
-On an Apple M-series machine, with the nightly of `rust-toolchain.toml` (2026-11):
+On an Apple M-series machine, with `nightly-2026-12-22`:
 
 | Operation | nject | By hand | Assembly |
 | --- | ---: | ---: | --- |
-| `send`, sync handler | 8.3 µs | 8.3 µs | Identical |
-| `send`, async handler | 31.6 µs | 31.7 µs | Identical |
-| `send` on a new scope, sending again | 41.5 µs | 40.3 µs | 15 and 14 instructions |
-| `publish(..).now()`, sync subscribers | 68.5 µs | 67.3 µs | Identical |
-| `publish(..).now()`, fallible subscribers | 66.2 µs | 66.8 µs | 74 and 75 instructions, same calls |
-| `publish(..).await`, async subscribers | 179.7 µs | 181.9 µs | 52 and 60 instructions, same calls |
-| Without `messaging`: iterating over `&dyn` exports | 60.7 µs | | Ten direct calls |
+| `send`, sync handler | 8.2 µs | 8.2 µs | Identical |
+| `send`, async handler | 32.4 µs | 32.8 µs | Identical |
+| `send` on a new scope, sending again | 42.1 µs | 41.3 µs | 15 and 14 instructions |
+| `publish(..).now()`, sync subscribers | 70.0 µs | 68.9 µs | Identical |
+| `publish(..).now()`, fallible subscribers | 67.6 µs | 66.6 µs | 74 and 75 instructions, same calls |
+| `publish(..).await`, async subscribers | 185.4 µs | 188.1 µs | 52 and 60 instructions, same calls |
+| Without `messaging`: iterating over `&dyn` exports | 62.0 µs | | Ten direct calls |
 
 These are the means of three runs. Functions compiled to identical machine code differ by up to 2%,
 with where each bench's code is: smaller differences are noise. The benches keep their apps on the
@@ -77,10 +77,10 @@ objects, which `iter()` gives. Median release build times, on the machine above:
 
 | Subscribers (events) | `publish` | `publish-async` | `fan-out` |
 | --- | ---: | ---: | ---: |
-| 50 (10) | 0.30 s | 0.51 s | 0.25 s |
-| 200 (40) | 1.26 s | 2.43 s | 1.56 s |
-| 400 (80) | 2.78 s | 5.19 s | 5.75 s |
-| 800 (160) | 6.87 s | 12.14 s | 23.67 s |
+| 50 (10) | 0.32 s | 0.49 s | 0.25 s |
+| 200 (40) | 1.32 s | 2.29 s | 1.55 s |
+| 400 (80) | 2.95 s | 5.00 s | 5.67 s |
+| 800 (160) | 7.28 s | 11.63 s | 23.30 s |
 
 Before the subscribers that a module lists became one `Group` in the lists of providers, 800
 subscribers took 29.6 s with `publish`, and 66.8 s with `publish-async`: compare revisions with
