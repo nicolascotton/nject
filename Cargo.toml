@@ -6,6 +6,8 @@ default-members = ["nject", "nject-macro"]
 [workspace.package]
 version = "1.0.0-alpha.1"
 edition = "2024"
+# Nightly only. An older one misses what nject uses of the standard library (ex: `core::marker::gca`).
+rust-version = "1.103"
 license = "MIT"
 repository = "https://github.com/nicolascotton/nject"
 

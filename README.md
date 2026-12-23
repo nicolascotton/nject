@@ -12,8 +12,9 @@ No runtime registry or heap allocation is required. `no_std` works out of the bo
 
 ## Installation
 
-**v1 is unreleased and requires nightly Rust (1.103.0-nightly or later).** For the published crate, see the
-[release documentation](https://docs.rs/nject/latest/nject/).
+**v1 is unreleased and requires nightly Rust, 1.103.0-nightly or later.** It uses unstable
+features, which any nightly can change: it was last tested with `nightly-2026-12-22`. For
+the published crate, see the [release documentation](https://docs.rs/nject/latest/nject/).
 
 To try v1 from a local checkout, point your application at the `nject` subdirectory:
 

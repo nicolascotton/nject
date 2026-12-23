@@ -4,6 +4,7 @@ description = "Zero cost dependency injection module"
 keywords = ["dependency", "injection", "dependency-injection", "ioc"]
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 exclude = [
