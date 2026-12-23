@@ -791,6 +791,29 @@ mod generic_messages {
     }
 
     #[test]
+    fn a_handler_should_be_generic_over_the_types_that_its_bounds_give() {
+        struct With<F>(F);
+        #[handler]
+        fn with<F: FnOnce(&Config) -> R, R>(message: With<F>, config: &Config) -> R {
+            (message.0)(config)
+        }
+        struct Join<I>(I);
+        #[handler]
+        async fn join<I, T>(message: Join<I>, config: &Config) -> String
+        where
+            I: IntoIterator<Item = T>,
+            T: Display,
+        {
+            let items = message.0.into_iter().map(|item| item.to_string());
+            items.collect::<Vec<_>>().join(config.greeting)
+        }
+
+        let length = store().send(With(|config: &Config| config.greeting.len()));
+        assert_eq!(length, 5);
+        assert_eq!(block_on(store().send(Join([1, 2]))), "1Hello2");
+    }
+
+    #[test]
     fn an_inject_attribute_should_name_the_types_of_a_generic_handler() {
         struct Describe<T>(PhantomData<T>);
         #[handler]

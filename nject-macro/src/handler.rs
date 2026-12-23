@@ -1061,9 +1061,13 @@ fn ensure_nameable(ty: &Type, kind: Kind) -> syn::Result<()> {
     Err(syn::Error::new(span, message))
 }
 
-/// The type of the message tells what the generic params of its handler are: it names each of them,
-/// and isn't one itself.
+/// The type of the message tells what the generic params of its handler are: it isn't one itself, nor
+/// a reference to one, and it names each of them, unless a bound gives it (see `GivenParams`).
 fn ensure_found_by_message(generics: &Generics, message_ty: &Type) -> syn::Result<()> {
+    let mut found = FoundParams::default();
+    found.visit_type(message_ty);
+    let mut given = GivenParams::default();
+    given.visit_generics(generics);
     for param in &generics.params {
         let (ident, example) = match param {
             GenericParam::Type(t) => {
@@ -1076,7 +1080,7 @@ fn ensure_found_by_message(generics: &Generics, message_ty: &Type) -> syn::Resul
             }
             GenericParam::Lifetime(_) => continue,
         };
-        if matches!(message_ty, Type::Path(p) if p.path.is_ident(ident)) {
+        if matches!(referent(message_ty), Type::Path(p) if p.path.is_ident(ident)) {
             return Err(syn::Error::new(
                 message_ty.span(),
                 format!(
@@ -1084,16 +1088,92 @@ fn ensure_found_by_message(generics: &Generics, message_ty: &Type) -> syn::Resul
                 ),
             ));
         }
-        if !names_ident(message_ty.to_token_stream(), ident) {
-            return Err(syn::Error::new(
-                ident.span(),
-                format!(
-                    "`{ident}` isn't in the type of the message: `send` finds a handler, and its generic parameters, from its message. Add it there (ex: `{example}`)"
-                ),
-            ));
+        if found.named.contains(ident) || given.0.named.contains(ident) {
+            continue;
         }
+        let message = match found.projected.contains(ident) {
+            true => format!(
+                "the type of the message only names an associated type of `{ident}`, which other types can share: `send` finds a handler, and its generic parameters, from its message. Add `{ident}` itself (ex: `{example}`)"
+            ),
+            false => format!(
+                "`{ident}` isn't in the type of the message: `send` finds a handler, and its generic parameters, from its message. Add it there (ex: `{example}`)"
+            ),
+        };
+        return Err(syn::Error::new(ident.span(), message));
     }
     Ok(())
+}
+
+/// The type that references point to, or the type itself.
+fn referent(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference(reference) => referent(&reference.elem),
+        Type::Paren(paren) => referent(&paren.elem),
+        Type::Group(group) => referent(&group.elem),
+        ty => ty,
+    }
+}
+
+/// The params that a bound gives, as an associated type of another: `T` in `I: Iterator<Item = T>`, or
+/// `R` in `F: Fn() -> R`. Rust checks that the message names the other.
+#[derive(Default)]
+struct GivenParams(FoundParams);
+
+impl<'ast> Visit<'ast> for GivenParams {
+    fn visit_assoc_type(&mut self, assoc: &'ast syn::AssocType) {
+        self.0.visit_type(&assoc.ty);
+    }
+    fn visit_parenthesized_generic_arguments(
+        &mut self,
+        args: &'ast syn::ParenthesizedGenericArguments,
+    ) {
+        self.0.visit_return_type(&args.output);
+    }
+}
+
+/// The params that knowing a type gives: `T` in `Save<T>`, though not in `Save<T::Id>`,
+/// `Save<<T as Entity>::Id>` nor `Save<module::T>`.
+#[derive(Default)]
+struct FoundParams {
+    named: Vec<Ident>,
+    /// Those only used to name an associated type.
+    projected: Vec<Ident>,
+}
+
+impl<'ast> Visit<'ast> for FoundParams {
+    fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+        if let Some(ident) = ty.path.get_ident() {
+            self.named.push(ident.clone());
+        } else if ty.qself.is_some() {
+            // Nothing in a projection is found from it, neither its type nor the args of its trait.
+            let mut within = Self::default();
+            visit::visit_type_path(&mut within, ty);
+            self.projected.extend(within.named);
+            self.projected.extend(within.projected);
+        } else {
+            if ty.path.segments.len() > 1 {
+                self.projected.push(ty.path.segments[0].ident.clone());
+            }
+            visit::visit_type_path(self, ty);
+        }
+    }
+    /// A constant (ex: `[u8; N]`, `Page<{ N }>`).
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        self.named.extend(expr.path.get_ident().cloned());
+    }
+    /// Its type is only known once expanded: any name in its tokens can be a param.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        fn names(tokens: TokenStream, named: &mut Vec<Ident>) {
+            for token in tokens {
+                match token {
+                    TokenTree::Ident(ident) => named.push(ident),
+                    TokenTree::Group(group) => names(group.stream(), named),
+                    _ => {}
+                }
+            }
+        }
+        names(mac.tokens.clone(), &mut self.named);
+    }
 }
 
 /// Two arguments that the function takes at related lifetimes: the same one, or `'longer: 'shorter`.

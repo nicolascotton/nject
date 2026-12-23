@@ -22,64 +22,76 @@ error: a handler's message can't be any type: `send` finds the handler from it. 
 18 | fn any_message<T>(_: T) {}
    |                      ^
 
-error: a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
-  --> tests/ui/messaging/handler_invalid_signatures.rs:21:1
+error: a handler's message can't be any type: `send` finds the handler from it. Take a type of your own holding it (ex: `struct Save<T>(T)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:21:24
    |
-21 | unsafe fn not_safe(_: Message) {}
+21 | fn any_reference<T>(_: &T) {}
+   |                        ^^
+
+error: the type of the message only names an associated type of `T`, which other types can share: `send` finds a handler, and its generic parameters, from its message. Add `T` itself (ex: `struct Save<T>(PhantomData<T>)`)
+  --> tests/ui/messaging/handler_invalid_signatures.rs:26:20
+   |
+26 | fn associated_type<T: Iterator>(_: Holding<T::Item>) {}
+   |                    ^
+
+error: a handler can't be `unsafe`: `send` calls it without an `unsafe` block. Make the function safe, and call the unsafe code from its body
+  --> tests/ui/messaging/handler_invalid_signatures.rs:29:1
+   |
+29 | unsafe fn not_safe(_: Message) {}
    | ^^^^^^
 
 error: `'a` is the lifetime of both the message and this dependency, and the output names it: it borrows one or the other. Give the dependency a lifetime of its own, or elide it
-  --> tests/ui/messaging/handler_invalid_signatures.rs:26:51
+  --> tests/ui/messaging/handler_invalid_signatures.rs:34:51
    |
-26 | fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
+34 | fn shared_lifetime<'a>(message: Borrowing<'a>, _: &'a Dependency) -> &'a str {
    |                                                   ^^^^^^^^^^^^^^
 
 error: `'a` is the lifetime of both the message and this dependency, and a trait bound names it: it is for one or the other. Give the dependency a lifetime of its own, or elide it
-  --> tests/ui/messaging/handler_invalid_signatures.rs:35:71
+  --> tests/ui/messaging/handler_invalid_signatures.rs:43:71
    |
-35 | fn shared_lifetime_of_a_bound<'a, T: Parse<'a>>(_: Parsing<'a, T>, _: &'a Dependency) {}
+43 | fn shared_lifetime_of_a_bound<'a, T: Parse<'a>>(_: Parsing<'a, T>, _: &'a Dependency) {}
    |                                                                       ^^^^^^^^^^^^^^
 
 error: `'d: 'm` ties this dependency to the message, and the output names `'m`: it borrows one or the other. Remove that bound
-  --> tests/ui/messaging/handler_invalid_signatures.rs:40:60
+  --> tests/ui/messaging/handler_invalid_signatures.rs:48:60
    |
-40 | fn outlived_lifetime<'m, 'd: 'm>(message: Outlived<'m>, _: &'d Dependency) -> &'m str {
+48 | fn outlived_lifetime<'m, 'd: 'm>(message: Outlived<'m>, _: &'d Dependency) -> &'m str {
    |                                                            ^^^^^^^^^^^^^^
 
 error: `'m: 'd` ties this dependency to the message, and a trait bound names `'d`: it is for one or the other. Remove that bound
-  --> tests/ui/messaging/handler_invalid_signatures.rs:47:58
+  --> tests/ui/messaging/handler_invalid_signatures.rs:55:58
    |
-47 | fn outliving_lifetime<'m, 'd, T>(_: Outliving<'m, T>, _: &'d Dependency)
+55 | fn outliving_lifetime<'m, 'd, T>(_: Outliving<'m, T>, _: &'d Dependency)
    |                                                          ^^^^^^^^^^^^^^
 
 error: a handler's message can't be `impl Trait`: `send` finds the handler from the type of the message. Name the type it holds with a generic parameter (ex: `fn save<T: Entity>(message: Save<T>)`)
-  --> tests/ui/messaging/handler_invalid_signatures.rs:55:22
+  --> tests/ui/messaging/handler_invalid_signatures.rs:63:22
    |
-55 | fn opaque_message(_: impl Sized) {}
+63 | fn opaque_message(_: impl Sized) {}
    |                      ^^^^
 
 error: a handler's dependency can't be `impl Trait`: the provider creates a value of a known type. Use that type, or a trait object (ex: `&dyn Trait`)
-  --> tests/ui/messaging/handler_invalid_signatures.rs:58:37
+  --> tests/ui/messaging/handler_invalid_signatures.rs:66:37
    |
-58 | fn opaque_dependency(_: Message, _: impl Sized) {}
+66 | fn opaque_dependency(_: Message, _: impl Sized) {}
    |                                     ^^^^
 
 error: `#[handler]` does not take arguments
-  --> tests/ui/messaging/handler_invalid_signatures.rs:60:11
+  --> tests/ui/messaging/handler_invalid_signatures.rs:68:11
    |
-60 | #[handler(Message)]
+68 | #[handler(Message)]
    |           ^^^^^^^
 
 error: `#[handler]` goes on a free function, which can't take `self`
-  --> tests/ui/messaging/handler_invalid_signatures.rs:67:15
+  --> tests/ui/messaging/handler_invalid_signatures.rs:75:15
    |
-67 |     fn method(&self, _: Message) {}
+75 |     fn method(&self, _: Message) {}
    |               ^^^^^
 
 error: `#[handler]` goes on a function, taking the message it handles first
-  --> tests/ui/messaging/handler_invalid_signatures.rs:70:1
+  --> tests/ui/messaging/handler_invalid_signatures.rs:78:1
    |
-70 | #[handler]
+78 | #[handler]
    | ^^^^^^^^^^
    |
    = note: this error originates in the attribute macro `handler` (in Nightly builds, run with -Z macro-backtrace for more info)

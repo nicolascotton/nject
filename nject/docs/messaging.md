@@ -158,7 +158,8 @@ assert_eq!(app.send(Save(User("Bob"))), "2 users");
 ```
 
 The type of the message names each generic parameter, which is how `send` finds
-them: hold a `PhantomData<T>` for one that no field uses. A type that a dependency
+them: hold a `PhantomData<T>` for one that no field uses. A bound can also give one,
+as `R` for a message holding an `F: FnOnce(&Config) -> R`. A type that a dependency
 uses is `'static`, since the handler can be created from any borrow of the
 provider. One that only the message uses can borrow.
 

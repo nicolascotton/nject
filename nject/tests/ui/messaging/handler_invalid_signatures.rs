@@ -18,6 +18,14 @@ fn generic_constant<const N: usize>(_: Message) -> [u8; N] {
 fn any_message<T>(_: T) {}
 
 #[handler]
+fn any_reference<T>(_: &T) {}
+
+struct Holding<T>(T);
+
+#[handler]
+fn associated_type<T: Iterator>(_: Holding<T::Item>) {}
+
+#[handler]
 unsafe fn not_safe(_: Message) {}
 
 struct Borrowing<'a>(&'a str);
