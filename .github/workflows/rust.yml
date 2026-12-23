@@ -2,9 +2,9 @@ name: Rust
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "v1"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "v1"]
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      # nject needs nightly (with rustfmt and clippy), set in `rust-toolchain.toml`.
+      # nject needs nightly (with its components), set in `rust-toolchain.toml`.
       - name: Install the toolchain
         run: rustup toolchain install
       - name: Check formatting
@@ -67,6 +67,6 @@ jobs:
         # A publish holds the futures of its async subscribers in storage of its own, with `unsafe`
         # code: Miri checks its tests for undefined behavior, with both aliasing models.
         run: |
-          rustup component add miri rust-src
+          rustup component add miri
           cargo miri test -p nject --features messaging --test event --test handler
           MIRIFLAGS=-Zmiri-tree-borrows cargo miri test -p nject --features messaging --test event --test handler

@@ -1,6 +1,7 @@
 # nject needs unstable features (compile-time type comparison and generic const args), so it builds
 # with nightly. The UI tests compare compiler output, which can change between nightlies: review
-# and update them with `TRYBUILD=overwrite cargo test --test ui`.
+# and update them with `TRYBUILD=overwrite cargo test --test ui`. They need `rust-src`: some errors
+# quote the standard library.
 [toolchain]
 channel = "nightly"
-components = ["rustfmt", "clippy"]
+components = ["rustfmt", "clippy", "rust-src"]
