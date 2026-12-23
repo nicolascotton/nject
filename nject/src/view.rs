@@ -363,7 +363,8 @@ where
     }
 }
 
-/// See `IteratedBelow`.
+/// Whether the `#[provide]` number `K`, giving `G` (see `OfBorrow`), is iterated over `T` from a view
+/// at the `#[provide]` number `N`, giving `F`.
 #[doc(hidden)]
 pub struct Iterated<T, C, G, F, const K: usize, const N: usize>(PhantomData<(T, C, G, F)>);
 impl<T, C, G: OfBorrow<C>, F: OfBorrow<C>, const K: usize, const N: usize> Test
