@@ -16,12 +16,6 @@ help: the following other types implement trait `nject::__private::Resolve<'p, P
   |   `&'nject_out PScope<'prov>` implements `nject::__private::Resolve<'prov, NjectInScope, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
   |   `PScope<'scope>` implements `nject::__private::Resolve<'prov, NjectProvider, NjectRequest, (nject::__private::Bool<false>, NjectNumber, NjectBorrow, nject::__private::At<0>)>`
   |
- ::: src/init_context.rs
-  |
-  | / impl<'p: 'out, 'out, M, S: Lookup<N, Module = M>, R, const N: usize>
-  | |     Resolve<'p, WithModules<S>, R, (Bool<true>, Entry<N, true>, Bool<false>, At<0>)> for &'out M
-  | |________________________________________________________________________________________________^ `&'out M` implements `nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, true>, nject::__private::Bool<false>, nject::__private::At<0>)>`
-  |
  ::: src/type_selection.rs
   |
   | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>

@@ -464,6 +464,8 @@ impl<M, S: Lookup<N, Module = M>, const N: usize> Mounted<Number<N>, M> for With
     }
 }
 
+// Not listed by the errors about a missing dependency, among the types that can be provided.
+#[diagnostic::do_not_recommend]
 impl<'p: 'out, 'out, M, S: Lookup<N, Module = M>, R, const N: usize>
     Resolve<'p, WithModules<S>, R, (Bool<true>, Entry<N, true>, Bool<false>, At<0>)> for &'out M
 {

@@ -22,12 +22,6 @@ help: the following other types implement trait `nject::__private::Resolve<'p, P
    | / impl<'prov, P: Provider<'prov, T>, T, R, N, B>
    | |     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
    | |______________________________________________________________________________________________________^ `&'prov (dyn nject::Provider<'prov, T> + 'prov)` implements `nject::__private::Resolve<'prov, P, R, (nject::__private::Bool<false>, N, B, nject::__private::At<0>)>`
-   |
-  ::: src/init_context.rs
-   |
-   | / impl<'p: 'out, 'out, M, S: Lookup<N, Module = M>, R, const N: usize>
-   | |     Resolve<'p, WithModules<S>, R, (Bool<true>, Entry<N, true>, Bool<false>, At<0>)> for &'out M
-   | |________________________________________________________________________________________________^ `&'out M` implements `nject::__private::Resolve<'p, nject::__private::WithModules<S>, R, (nject::__private::Bool<true>, nject::init_context::Entry<N, true>, nject::__private::Bool<false>, nject::__private::At<0>)>`
 note: required for `Service` to implement `nject::__private::Resolve<'_, Provider, nject::__private::Dep<Service>, (nject::__private::Bool<false>, nject::__private::At<0>, nject::__private::Bool<false>, nject::__private::At<0>)>`
   --> tests/ui/missing_dependency.rs:5:1
    |

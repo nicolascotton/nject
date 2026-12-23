@@ -633,6 +633,8 @@ where
     }
 }
 
+// Without `#[diagnostic::do_not_recommend]`, though errors list it: they would report this trait
+// object as missing, rather than the `T` that `P` can't provide.
 impl<'prov, P: Provider<'prov, T>, T, R, N, B>
     crate::resolve::Resolve<'prov, P, R, (Bool<false>, N, B, At<0>)> for &'prov dyn Provider<'prov, T>
 {
