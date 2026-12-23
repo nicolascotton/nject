@@ -1164,13 +1164,13 @@ fn gen_scope_output(
         return Ok(proc_macro2::TokenStream::new());
     }
     for param in generic_params {
-        if let GenericParam::Lifetime(l) = param {
-            if l.lifetime.ident == "scope" {
-                return Err(syn::Error::new(
-                    l.lifetime.span(),
-                    "lifetime name `'scope` is reserved for `#[scope]` on this provider",
-                ));
-            }
+        if let GenericParam::Lifetime(l) = param
+            && l.lifetime.ident == "scope"
+        {
+            return Err(syn::Error::new(
+                l.lifetime.span(),
+                "lifetime name `'scope` is reserved for `#[scope]` on this provider",
+            ));
         }
     }
     let scope_lifetime = &GenericParam::Lifetime(LifetimeParam {

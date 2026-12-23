@@ -19,7 +19,7 @@ would write by hand, as the [benchmarks][bench] show. `no_std` is supported (see
 nject = "0.7"
 ```
 
-`nject` works on stable Rust, from 1.85. Its `std` feature, on by default, only adds
+`nject` works on stable Rust, from 1.88. Its `std` feature, on by default, only adds
 `LazyLock`: without it (`default-features = false, features = ["macro"]`), `nject`
 is `no_std`.
 

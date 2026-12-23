@@ -348,13 +348,13 @@ pub fn elide_to(ty: &Type, lifetime: &str) -> Type {
 /// Fails if the struct declares a lifetime that the generated impls declare too.
 pub fn ensure_unreserved_lifetimes(generics: &syn::Generics) -> syn::Result<()> {
     for param in &generics.params {
-        if let GenericParam::Lifetime(l) = param {
-            if l.lifetime.ident == "prov" {
-                return Err(syn::Error::new(
-                    l.lifetime.span(),
-                    "lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)",
-                ));
-            }
+        if let GenericParam::Lifetime(l) = param
+            && l.lifetime.ident == "prov"
+        {
+            return Err(syn::Error::new(
+                l.lifetime.span(),
+                "lifetime name `'prov` is reserved: nject declares it for the provider borrow (ex: `#[export(&'prov T, ...)]`). Rename this lifetime (ex: `'a`)",
+            ));
         }
     }
     Ok(())
@@ -371,17 +371,17 @@ pub fn shorten_shared_ref(
     value: TokenStream,
     short: &Lifetime,
 ) -> (TokenStream, TokenStream, TokenStream, TokenStream) {
-    if let Type::Reference(r) = ty {
-        if let (None, Some(long)) = (&r.mutability, &r.lifetime) {
-            let mut shortened = r.clone();
-            shortened.lifetime = Some(short.clone());
-            return (
-                quote! { #short, },
-                quote! { #long: #short, },
-                quote! { #shortened },
-                quote! { ::core::convert::identity::<#ty>({ #value }) },
-            );
-        }
+    if let Type::Reference(r) = ty
+        && let (None, Some(long)) = (&r.mutability, &r.lifetime)
+    {
+        let mut shortened = r.clone();
+        shortened.lifetime = Some(short.clone());
+        return (
+            quote! { #short, },
+            quote! { #long: #short, },
+            quote! { #shortened },
+            quote! { ::core::convert::identity::<#ty>({ #value }) },
+        );
     }
     (quote! {}, quote! {}, quote! { #ty }, value)
 }

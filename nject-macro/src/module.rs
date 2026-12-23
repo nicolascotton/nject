@@ -419,10 +419,10 @@ impl<'ast> Visit<'ast> for ConstrainingParams<'_> {
     }
 
     fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
-        if expr.qself.is_none() {
-            if let Some(ident) = expr.path.get_ident() {
-                self.missing.remove(&ident.to_string());
-            }
+        if expr.qself.is_none()
+            && let Some(ident) = expr.path.get_ident()
+        {
+            self.missing.remove(&ident.to_string());
         }
     }
 }
