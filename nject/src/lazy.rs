@@ -19,6 +19,8 @@ use crate::view::View;
 use core::cell::OnceCell;
 use core::fmt;
 use core::marker::PhantomData;
+#[cfg(feature = "std")]
+use core::mem::DropGuard;
 
 /// A value created on first use and cached: the type of a field marked `#[lazy]` on a provider,
 /// a module or a scope, which then gives `&T` (see the `provider` and `module` macros).
@@ -205,15 +207,9 @@ impl<T> LazyLock<T> {
             panic!("reentrant init: a `LazyLock` value was requested by its own factory");
         }
         self.cell.get_or_init(|| {
-            // Cleared on return, and when `init` panics, so that a later request can retry.
-            struct Creating<'a>(&'a core::sync::atomic::AtomicUsize);
-            impl Drop for Creating<'_> {
-                fn drop(&mut self) {
-                    self.0.store(0, Relaxed);
-                }
-            }
             self.creator.store(thread, Relaxed);
-            let _creating = Creating(&self.creator);
+            // Cleared on return, and when `init` panics, so that a later request can retry.
+            let _creating = DropGuard::new(&self.creator, |creator| creator.store(0, Relaxed));
             init()
         })
     }
