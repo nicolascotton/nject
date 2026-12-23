@@ -166,6 +166,25 @@ fn a_handler_generic_over_lifetimes_should_get_its_dependencies_from_the_same_pr
 }
 
 #[test]
+fn a_handler_should_get_a_dependency_with_its_borrow_named_and_elided() {
+    struct Same;
+    #[handler]
+    fn same<'a>(_: Same, named: &'a Config, elided: &Config, anonymous: &'_ Config) -> &'a str {
+        assert!(std::ptr::eq(named, elided) && std::ptr::eq(named, anonymous));
+        named.greeting
+    }
+    struct Greeters;
+    #[handler]
+    async fn greeters<'a>(_: Greeters, named: Greeter<'a>, elided: Greeter<'_>) -> bool {
+        named.config.greeting == elided.config.greeting
+    }
+
+    let app = app();
+    assert_eq!(app.send(Same), "Hello");
+    assert!(block_on(app.send(Greeters)));
+}
+
+#[test]
 #[allow(elided_lifetimes_in_paths)]
 fn a_sync_handler_should_accept_lifetimes_hidden_in_paths() {
     struct Welcome(&'static str);

@@ -43,7 +43,7 @@
 //! on the field of any `#[injectable]` struct, and so does a `#[cfg_attr]` applying only it: the
 //! function keeps its other attributes.
 
-use crate::core::{fresh_ident, names_lifetime, rename_lifetime};
+use crate::core::{elide_to_prov, fresh_ident, names_lifetime, rename_lifetime};
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::punctuated::Punctuated;
@@ -203,7 +203,12 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
             rename_lifetime(tokens, &lifetime.to_string(), &borrow_name)
         })
     };
-    let renamed = |ty: &Type| rename(ty.to_token_stream());
+    // A dependency, with its elided lifetimes named: written both ways (`&Config`, `&'a Config`), the
+    // same request would be ambiguous.
+    let at_borrow = |ty: &Type| {
+        let ty = rename(elide_to_prov(ty).to_token_stream());
+        rename_lifetime(ty, "prov", &borrow_name)
+    };
     // The message, or the event, at any lifetimes: the function's lifetimes that it names are its
     // own, rather than the provider borrow.
     let borrowed = Borrowed::new(message_ty, &function_lifetimes, &tokens);
@@ -224,7 +229,7 @@ pub(crate) fn expand(function: &ItemFn, kind: Kind) -> syn::Result<TokenStream> 
         .enumerate()
         .map(|(i, dependency)| Field {
             name: field_name(dependency, i, &tokens),
-            ty: renamed(&dependency.ty),
+            ty: at_borrow(&dependency.ty),
             // Its value, given by `#[inject(..)]`, names the function's lifetimes as its type does.
             injects: dependency
                 .attrs
